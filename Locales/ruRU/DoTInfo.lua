@@ -151,6 +151,9 @@ BIT.RegisterLocale("ruRU", {
   ["Estimate during casting"] = "Оценивать во время применения",
   ["Shows a DoT with a cast time while you're still casting it. Once the cast lands the normal estimate takes over; an interrupted or failed cast removes it."] =
     "Показывает DoT с временем применения, пока вы ещё его применяете. После попадания отображается обычная оценка; при прерывании или неудаче она удаляется.",
+  ["Count crits"] = "Учитывать криты",
+  ["Raises remaining-damage estimates by your observed DoT crit rate (blended with your character sheet). Off by default so the kill icon stays conservative; tick learning always excludes crits."] =
+    "Увеличивает оценку оставшегося урона с учётом наблюдаемого шанса крита DoT (в сочетании с параметрами персонажа). По умолчанию выключено, чтобы значок убийства оставался консервативным; при обучении размеров тиков криты всегда исключаются.",
   ["Echo trace log to chat"] = "Выводить журнал событий в чат",
   ["Prints each DoT cast, matched tick and estimate to chat."] =
     "Выводит в чат каждое применение DoT, соответствующий тик и оценку.",
@@ -337,8 +340,11 @@ BIT.RegisterLocale("ruRU", {
   ["Pixels right (+) or left (-) of the chosen nameplate position."] = "Пиксели вправо (+) или влево (−) от выбранного положения на индикаторе.",
   ["Pixels up (+) or down (-) from the chosen nameplate position."] = "Пиксели вверх (+) или вниз (−) от выбранного положения на индикаторе.",
   ["Execute icon is not available on this client."] = "Значок добивания недоступен на этом клиенте.",
+  ["Party DoTs are not available on this client."] = "Групповые DoT недоступны на этом клиенте.",
   ["/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds"] =
     "/dotinfo exec — показать отслеживаемую способность добивания и проверить значок на 5 секунд",
+  ["/dotinfo party - show Party DoTs peers, message counts, and GUID aliases"] =
+    "/dotinfo party — показать участников групповых DoT, счётчики сообщений и псевдонимы GUID",
   ["No execute ability found (Execute, Hammer of Wrath, Shadow Word: Death, Shadowburn, Ferocious Bite or Eviscerate)."] =
     "Способность добивания не найдена («Казнь», «Молот гнева», «Слово Тьмы: Смерть», «Ожог Тьмы», «Свирепый укус» или «Потрошение»).",
   ["No estimate."] = "Нет оценки.",

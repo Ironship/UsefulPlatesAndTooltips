@@ -666,6 +666,9 @@ local function buildTabs()
             ns.print(BIT.L("Rogue bleed and poison icons use WoW's aura timers. DoT damage is estimated from your casts and spell descriptions; dispels, immunities, procs and damage modifiers may change it."))
         end, { tooltip = "The skull means estimated damage exceeds health. It is a prediction, not a confirmed kill." })
     else
+        behavior:checkbox("countCrits", "Count crits", { tooltip = "Raises remaining-damage estimates by your "
+            .. "observed DoT crit rate (blended with your character sheet). Off by default so the kill icon stays "
+            .. "conservative; tick learning always excludes crits." })
         behavior:action("Learned tick sizes", "View", function() ns.toggleTickViewer() end, { tooltip = "What each of "
             .. "your DoTs really ticks for, learned from earlier casts and used instead of the tooltip's number. "
             .. "You can also type /dotinfo ticks." })

@@ -44,10 +44,22 @@ local SPECS = {
         window = 1.5, textPattern = "(%d+)%%[^%.]-over (%d+) sec" },
 }
 
-local armed          -- an armed trap: { spellID, name, total, school, duration, interval, placedAt, expiresAt }
-local trapPreview    -- early target UNIT_AURA preview for armed trap: { key, dot } (DoesItDie PR #38)
+local armed          -- an armed trap or Nature's Grasp: { spellID, name, total, school, duration, interval, placedAt, expiresAt, grasp?, charges?, triggeredAt? }
+local trapPreview    -- early target preview for armed trap / Nature's Grasp: { key, dot }
 local TRAP_AURA_MIN_AGE = 0.1
 local TRAP_MATCH_WINDOW = 0.45
+
+-- Nature's Grasp (DoesItDie 192a6ac): buff casts Entangling Roots when a melee attack strikes the druid.
+-- Shares the trap preview/spring machinery; only springs within `window` of triggeredAt + interval (so Wrath/Moonfire
+-- Nature hits don't spring it early).
+local GRASP = {
+    spells = { ["Nature's Grasp"] = true },
+    roots = "Entangling Roots",
+    rankIDs = { 339, 1062, 5195, 5196, 9852, 9853 },
+    procIDs = { 19975, 19974, 19973, 19972, 19971, 19970 },
+    window = 0.75,
+}
+if ns.registerNameTable then ns.registerNameTable(GRASP.spells) end
 local recent = {}    -- [mob key] = when you last cast at it
 local lastCast       -- { key, at }
 local pending        -- an unattributed crit, kept for a moment: { key, unit, amount, school, at }
@@ -127,17 +139,99 @@ local function recordTick(dot, amount, isCrit, index, now)
     dot.ticksSeen = dot.ticksSeen + 1
     dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, 1, isCrit
     dot.offBeatCandidate = nil
-    if not isCrit and amount > 0 then
-        dot.tickSum = dot.tickSum + amount
+    if ns.Crit and amount > 0 then ns.Crit.Note(dot, isCrit) end
+    local doubtful = ns.Amps and ns.Amps.Doubtful(dot)
+    if not isCrit and amount > 0 and not doubtful then
+        local factor = ns._tickFactor and ns._tickFactor(dot, index, now) or 1
+        dot.tickSum = dot.tickSum + amount / factor
         dot.normalTicks = dot.normalTicks + 1
         internals.saveLearnedTick(dot)
+    elseif doubtful and ns.Learn then
+        ns.Learn.MarkAmpDoubt(dot)
     end
     return internals.anchorTick(dot, index, now)
 end
 
 ---------------------------------------------------------------------------------------------
--- Traps
+-- Traps & Nature's Grasp
 ---------------------------------------------------------------------------------------------
+
+-- Consumes one charge of the armed trap / Nature's Grasp, clearing it when exhausted.
+local function useTrap()
+    if armed and armed.grasp and (armed.charges or 1) > 1 then
+        armed.charges = armed.charges - 1
+        armed.triggeredAt = nil
+    else
+        armed = nil
+    end
+    chains = {}
+end
+
+-- Earliest / latest window for the armed trap or Grasp's first tick:
+-- Traps can fire any time after `placedAt + interval - slack`; Grasp only within `GRASP.window` of `triggeredAt + interval`.
+local function firstTickInWindow(trap, now)
+    if trap.grasp then
+        if not trap.triggeredAt then return false end
+        return math.abs(now - (trap.triggeredAt + trap.interval)) <= GRASP.window
+    end
+    return now >= trap.placedAt + trap.interval - TRAP_MATCH_WINDOW
+end
+
+-- Commits a newly sprung or preview-confirmed trap/Grasp DoT into dotsByTarget and meter learning.
+local function commitTrapDot(key, dot, isGrasp)
+    local internals = I()
+    dot.targetKey = key
+    internals.dotsByTarget[key] = internals.dotsByTarget[key] or {}
+    internals.dotsByTarget[key][dot.name] = dot
+    if ns.Learn then
+        if isGrasp then
+            -- Grasp's proc uses a separate spellID (19970-19975) from Entangling Roots (339..9853);
+            -- mark Untracked so meter learning stays conservative if both share one meter bucket.
+            ns.Learn.Untracked(dot.spellID)
+        else
+            ns.Learn.Cast(dot, 0, dot.name)
+        end
+    end
+end
+
+-- Confirms an active trap or Grasp preview on its first tick (amount == nil for hidden-amount combat hits).
+local function confirmTrapPreview(key, unit, amount, school, isCrit, now)
+    local preview = trapPreview
+    if not preview or preview.key ~= key or preview.dot.school ~= school then return false end
+    local dot = preview.dot
+    local isGrasp = armed and armed.grasp
+    local window = isGrasp and GRASP.window or TRAP_MATCH_WINDOW
+    local reached = math.abs(now - (dot.appliedAt + dot.interval))
+    if reached > window then return false end
+    if amount ~= nil and amount ~= 0 then
+        local internals = I()
+        if db().ticks[dot.spellID] then
+            if not internals.plausibleTickAmount(dot, amount, isCrit, 1, now) then return false end
+        else
+            local share = dot.total / dot.totalTicks
+            local low, high = share * 0.5, share * 2.5
+            if isCrit then low, high = low * 1.3, high * 2.3 end
+            if amount < low or amount > high then return false end
+        end
+    end
+    local placedAt = armed and armed.placedAt
+    trapPreview = nil
+    useTrap()
+    commitTrapDot(key, dot, isGrasp)
+    local tickIndex
+    if amount == nil then
+        dot.ticksSeen = 1
+        dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = 0, 1, false
+        tickIndex = I().anchorTick(dot, 1, now)
+    else
+        tickIndex = recordTick(dot, amount, isCrit, 1, now)
+    end
+    trace(string.format("%s %s: first tick %d/%d on %s, %.1fs after %s (preview confirmed%s)",
+        isGrasp and "GRASP" or "TRAP", dot.name, tickIndex, dot.totalTicks, unit,
+        placedAt and (now - placedAt) or 0, isGrasp and "cast" or "placing",
+        amount == nil and ", hidden" or string.format(", %d%s", amount, isCrit and " CRIT" or "")))
+    return true
+end
 
 -- Placing a trap: arms it (a new Fire trap replaces the armed one; Explosive Trap does too, see NoteCast).
 -- Returns true when the cast was a trap and is handled.
@@ -161,21 +255,92 @@ function P.ArmTrap(spellID, name, desc, total, school, duration, statedInterval)
     return true
 end
 
--- An armed trap's first tick: an unmatched hit of its school and a plausible size on any mob, at least one tick
--- after the trap was placed. Without a learned size the description's share is only a rough guide (it leaves out
--- attack power), so the range is wide. If the trapped mob's first tick went unseen (not the target, focus or a
--- visible nameplate), a later tick is taken for the first and the estimate runs high for that trap.
+-- Nature's Grasp (druid buff): looks up the player's highest known Entangling Roots rank, parses its damage
+-- using Core's parseDot, and arms Grasp with its charges and duration (45s default).
+function P.ArmGrasp(spellID, name, desc)
+    if not I() or not name or not GRASP.spells[name] then return false end
+    if not enabled() then return true end
+    local internals = I()
+    local rootsName = GRASP.roots
+    if C_Spell and type(C_Spell.GetSpellName) == "function" then
+        local ok, localized = pcall(C_Spell.GetSpellName, GRASP.rankIDs[1])
+        if ok and type(localized) == "string" and not isSecret(localized) and localized ~= "" then
+            rootsName = localized
+        end
+    end
+    local rootsID
+    if C_Spell and type(C_Spell.GetSpellInfo) == "function" then
+        local ok, info = pcall(C_Spell.GetSpellInfo, rootsName)
+        if ok and type(info) == "table" and type(info.spellID) == "number" and not isSecret(info.spellID) then
+            rootsID = info.spellID
+        end
+    end
+    if not rootsID and type(IsPlayerSpell) == "function" then
+        for i = #GRASP.rankIDs, 1, -1 do
+            local ok, known = pcall(IsPlayerSpell, GRASP.rankIDs[i])
+            if ok and known then rootsID = GRASP.rankIDs[i]; break end
+        end
+    end
+    rootsID = rootsID or GRASP.rankIDs[1]
+    local rName, rDesc = internals.spellNameAndDescription(rootsID)
+    local total, parsedSchool, duration, statedInterval = internals.parseDot(rDesc)
+    if not total or not duration then
+        trace("GRASP skipped: could not read " .. tostring(rootsName) .. " (id " .. tostring(rootsID) .. ")")
+        return true
+    end
+    local now = GetTime()
+    local interval = statedInterval or internals.defaultTickInterval or 3
+    local school = parsedSchool or (internals.schoolByName and internals.schoolByName[rName or rootsName]) or 8
+    local charges = type(desc) == "string" and not isSecret(desc) and tonumber(desc:match("(%d+) charges")) or 1
+    local lasts = type(desc) == "string" and not isSecret(desc) and tonumber(desc:match("[Ll]asts (%d+) sec")) or 45
+    armed = {
+        spellID = rootsID, name = rName or rootsName, total = total, school = school,
+        duration = duration, interval = interval, placedAt = now, expiresAt = now + lasts,
+        grasp = true, charges = charges,
+    }
+    trapPreview, chains = nil, {}
+    trace(string.format("GRASP armed (%d charge%s, %ds): %s (id %d) %.0f dmg over %ss",
+        charges, charges == 1 and "" or "s", lasts, armed.name, rootsID, total, duration))
+    return true
+end
+
+-- UNIT_COMBAT on "player": a melee hit while Nature's Grasp is armed triggers its preview on the target.
+function P.OnPlayerHit(action, school, now)
+    if not I() or not enabled() then return nil end
+    local trap = armed
+    if not trap or not trap.grasp then return nil end
+    now = now or GetTime()
+    if now > trap.expiresAt then armed, trapPreview, chains = nil, nil, {}; return nil end
+    if trap.triggeredAt then return nil end
+    if action ~= "WOUND" and action ~= "ABSORB" and action ~= "BLOCK" then return nil end
+    if not isSecret(school) and school ~= PHYSICAL then return nil end
+    local key = I().unitKey("target")
+    if not key then return nil end
+    local ok, attackable = pcall(UnitCanAttack, "player", "target")
+    if not ok or isSecret(attackable) or not attackable then return nil end
+    trap.triggeredAt = now
+    local dot = I().newDot(trap.spellID, trap.spellID, trap.name, trap.total, trap.school, trap.duration,
+        trap.interval, now)
+    dot.targetKey = key
+    trapPreview = { key = key, dot = dot }
+    trace(string.format("GRASP triggered by %s on player: previewing %s on %s (%.0f over %ss)",
+        tostring(action), trap.name, key, trap.total, trap.duration))
+    return key
+end
+
+-- An armed trap's (or triggered Grasp's) first tick: an unmatched hit of its school and a plausible size.
 local function springTrap(key, unit, amount, school, isCrit, now)
     local trap = armed
     if not trap or school ~= trap.school then return false end
     if now > trap.expiresAt + trap.interval + 0.45 then armed = nil return false end
-    if now < trap.placedAt + trap.interval - 0.45 then return false end
+    if not firstTickInWindow(trap, now) then return false end
     local internals = I()
     local dot = internals.newDot(trap.spellID, trap.spellID, trap.name, trap.total, trap.school, trap.duration,
         trap.interval, now - trap.interval)
+    dot.targetKey = key
     if amount ~= 0 then
         if db().ticks[trap.spellID] then
-            if not internals.plausibleTickAmount(dot, amount, isCrit, 1) then return false end
+            if not internals.plausibleTickAmount(dot, amount, isCrit, 1, now) then return false end
         else
             local share = trap.total / dot.totalTicks
             local low, high = share * 0.5, share * 2.5
@@ -183,13 +348,14 @@ local function springTrap(key, unit, amount, school, isCrit, now)
             if amount < low or amount > high then return false end
         end
     end
-    armed, trapPreview = nil, nil
-    internals.dotsByTarget[key] = internals.dotsByTarget[key] or {}
-    internals.dotsByTarget[key][trap.name] = dot
-    if ns.Learn then ns.Learn.Cast(dot, 0, trap.name) end
+    local isGrasp = trap.grasp
+    trapPreview = nil
+    useTrap()
+    commitTrapDot(key, dot, isGrasp)
     local tickIndex = recordTick(dot, amount, isCrit, 1, now)
-    trace(string.format("TRAP %s sprung on %s: first tick %d%s %.1fs after placing (tick %d/%d)", trap.name, unit,
-        amount, isCrit and " CRIT" or "", now - trap.placedAt, tickIndex, dot.totalTicks))
+    trace(string.format("%s %s sprung on %s: first tick %d%s %.1fs after %s (tick %d/%d)",
+        isGrasp and "GRASP" or "TRAP", trap.name, unit, amount, isCrit and " CRIT" or "",
+        now - trap.placedAt, isGrasp and "cast" or "placing", tickIndex, dot.totalTicks))
     return true
 end
 
@@ -198,7 +364,7 @@ end
 function P.StartTrapPreview()
     if not I() or not enabled() or P.nativeTraps then return false end
     local trap = armed
-    if not trap or trapPreview then return false end
+    if not trap or trap.grasp or trapPreview then return false end
     local now = GetTime()
     if now - trap.placedAt < TRAP_AURA_MIN_AGE then return false end
     if now > trap.expiresAt then armed = nil return false end
@@ -207,7 +373,7 @@ function P.StartTrapPreview()
     if trap.noPreview and trap.noPreview[key] then return false end
     local dot = I().newDot(trap.spellID, trap.spellID, trap.name, trap.total, trap.school, trap.duration,
         trap.interval, now)
-    dot.name = trap.name
+    dot.targetKey = key
     trapPreview = { key = key, dot = dot }
     trace(string.format("TRAP %s fired (target aura) %.1fs after placing: showing %.0f over %ss from now",
         trap.name, now - trap.placedAt, trap.total, trap.duration))
@@ -217,11 +383,18 @@ end
 local function expireTrapPreview(now)
     local p = trapPreview
     if not p then return false end
-    if now <= p.dot.appliedAt + p.dot.interval + TRAP_MATCH_WINDOW then return false end
-    trace(string.format("TRAP %s aura preview expired without a tick; trap stays armed", p.dot.name or "?"))
-    if armed then
-        armed.noPreview = armed.noPreview or {}
-        armed.noPreview[p.key] = true
+    local isGrasp = armed and armed.grasp
+    local window = isGrasp and GRASP.window or TRAP_MATCH_WINDOW
+    if now <= p.dot.appliedAt + p.dot.interval + window then return false end
+    if isGrasp then
+        trace(string.format("GRASP %s preview expired without a tick (resisted, broken, or indoors)", p.dot.name or "?"))
+        useTrap()
+    else
+        trace(string.format("TRAP %s aura preview expired without a tick; trap stays armed", p.dot.name or "?"))
+        if armed then
+            armed.noPreview = armed.noPreview or {}
+            armed.noPreview[p.key] = true
+        end
     end
     trapPreview = nil
     return true
@@ -234,30 +407,30 @@ function P.TrapPreviewFor(key)
     return trapPreview.key == key and trapPreview.dot or nil
 end
 
--- Single-tick hidden-amount trap spring (DoesItDie PR #38): in Forever combat UNIT_COMBAT amounts are secret, so an
--- armed trap's first hit of its school after one interval starts the DoT and enters MeterLearning's tally.
+-- Single-tick hidden-amount trap/Grasp spring (DoesItDie PR #38 + 192a6ac): in Forever combat UNIT_COMBAT amounts
+-- are secret, so an armed trap or triggered Grasp's first hit of its school in window starts the DoT.
 local function springTrapHidden(key, unit, school, now)
     local trap = armed
     if not trap or school ~= trap.school then return false end
     local age = now - trap.placedAt
     if now > trap.expiresAt + trap.interval + TRAP_MATCH_WINDOW then
-        trace(string.format("TRAP %s expired after %.0fs with no first tick", trap.name, age))
+        trace(string.format("%s %s expired after %.0fs with no first tick", trap.grasp and "GRASP" or "TRAP", trap.name, age))
         armed, trapPreview, chains = nil, nil, {}
         return false
     end
-    if now < trap.placedAt + trap.interval - TRAP_MATCH_WINDOW then return false end
+    if not firstTickInWindow(trap, now) then return false end
     local internals = I()
     local dot = internals.newDot(trap.spellID, trap.spellID, trap.name, trap.total, trap.school, trap.duration,
         trap.interval, now - trap.interval)
-    armed, trapPreview, chains = nil, nil, {}
-    internals.dotsByTarget[key] = internals.dotsByTarget[key] or {}
-    internals.dotsByTarget[key][trap.name] = dot
-    if ns.Learn then ns.Learn.Cast(dot, 0, trap.name) end
+    local isGrasp = trap.grasp
+    trapPreview = nil
+    useTrap()
+    commitTrapDot(key, dot, isGrasp)
     dot.ticksSeen = 1
     dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = 0, 1, false
     local tickIndex = internals.anchorTick(dot, 1, now)
-    trace(string.format("TRAP %s sprung on %s (amount hidden): %.1fs after placing, tick %d/%d", trap.name, unit,
-        age, tickIndex, dot.totalTicks))
+    trace(string.format("%s %s sprung on %s (amount hidden): %.1fs after %s, tick %d/%d",
+        isGrasp and "GRASP" or "TRAP", trap.name, unit, age, isGrasp and "cast" or "placing", tickIndex, dot.totalTicks))
     return true
 end
 
@@ -285,6 +458,7 @@ end
 local function startFromChain(key, spellID, name, total, school, duration, interval, first, now)
     local internals = I()
     local dot = internals.newDot(spellID, spellID, name, total, school, duration, interval, first - interval)
+    dot.targetKey = key
     internals.dotsByTarget[key] = internals.dotsByTarget[key] or {}
     internals.dotsByTarget[key][name] = dot
     for index, at in ipairs({ first, now }) do
@@ -339,27 +513,7 @@ end
 function P.OnHiddenHit(key, unit, school, now)
     if not I() or not enabled() then return false end
     if delayed[key] and springDelayed(key, unit, nil, school, false, now) then return true end
-    -- Confirm an early UNIT_AURA trap preview on its scheduled first tick (DoesItDie PR #38).
-    local preview = trapPreview
-    if preview and preview.key == key and preview.dot.school == school then
-        local dot = preview.dot
-        local reached = math.abs(now - (dot.appliedAt + dot.interval))
-        trapPreview = nil
-        if reached <= TRAP_MATCH_WINDOW then
-            local placedAt = armed and armed.placedAt
-            armed, chains = nil, {}
-            local internals = I()
-            internals.dotsByTarget[key] = internals.dotsByTarget[key] or {}
-            internals.dotsByTarget[key][dot.name] = dot
-            if ns.Learn then ns.Learn.Cast(dot, 0, dot.name) end
-            dot.ticksSeen = 1
-            dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = 0, 1, false
-            local tickIndex = internals.anchorTick(dot, 1, now)
-            trace(string.format("TRAP %s: first tick %d/%d on %s, %.1fs after placing (aura preview confirmed)",
-                dot.name, tickIndex, dot.totalTicks, unit, placedAt and (now - placedAt) or 0))
-            return true
-        end
-    end
+    if confirmTrapPreview(key, unit, nil, school, false, now) then return true end
     if armed and springTrapHidden(key, unit, school, now) then return true end
     return false
 end
@@ -412,6 +566,7 @@ local function light(s, key, amount, now)
     local old = dots[s.name]
     local owed = old and internals.remainingDamage(old) or 0
     local dot = internals.newDot(s.spellID, nil, s.name, owed + base, s.school, duration, s.interval, now)
+    dot.targetKey = key
     dot.unsure = true -- the crit's owner is a guess until the first tick lands
     dot.procDot = true
     dot.segmentOrder = old and old.segmentOrder
@@ -530,7 +685,8 @@ end
 function P.NoteCast(key, spellID, name, desc)
     if not I() or not enabled() then return end
     local now = GetTime()
-    if armed and (ns.FIRE_TRAPS[name] or (type(desc) == "string" and not isSecret(desc) and desc:find("Fire trap"))) then
+    if armed and not armed.grasp
+        and (ns.FIRE_TRAPS[name] or (type(desc) == "string" and not isSecret(desc) and desc:find("Fire trap"))) then
         armed, trapPreview = nil, nil
         trace("TRAP disarmed by " .. tostring(name) .. " (only one Fire trap can be active)")
     end
@@ -576,6 +732,7 @@ end
 function P.OnUnmatchedHit(key, unit, amount, school, isCrit, now)
     if not I() or not enabled() then return false end
     if delayed[key] and springDelayed(key, unit, amount, school, isCrit, now) then return true end
+    if confirmTrapPreview(key, unit, amount, school, isCrit, now) then return true end
     if armed and springTrap(key, unit, amount, school, isCrit, now) then return true end
     if not isCrit then return false end
     local s = spec()
@@ -598,7 +755,18 @@ function P.Housekeep(now)
         return
     end
     expireTrapPreview(now)
-    if armed and now > armed.expiresAt + armed.interval + 0.45 then armed, trapPreview, chains = nil, nil, {} end
+    if armed then
+        if armed.grasp then
+            if armed.triggeredAt and now > armed.triggeredAt + armed.interval + GRASP.window then
+                trace("GRASP " .. armed.name .. " missed its first tick")
+                useTrap()
+            elseif not armed.triggeredAt and now > armed.expiresAt then
+                armed, trapPreview, chains = nil, nil, {}
+            end
+        elseif now > armed.expiresAt + armed.interval + TRAP_MATCH_WINDOW then
+            armed, trapPreview, chains = nil, nil, {}
+        end
+    end
     for key, d in pairs(delayed) do
         if now > d.expiresAt then delayed[key], delayedChains[key] = nil, nil end
     end

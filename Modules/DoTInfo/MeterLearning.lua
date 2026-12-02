@@ -27,12 +27,23 @@ local MIN_FACTORS = 2                   -- at least two (average) ticks' worth t
 local RATIO_MIN, RATIO_MAX = 0.5, 2.5   -- real against the description's: outside this something else got mixed in
 local WEIGHT_CAP = 20                   -- older fights count as at most this many ticks, so a change of gear catches up
 
--- [learned-size key] = what this fight counted for it, { spellID, name, factors, ticks, direct, descTick, dots, unclear }
+-- [learned-size key] = what this fight counted for it, { spellID, name, school, factors, critFactors, unknownFactors,
+--   ticks, crits, descTick, dots, unclear, ampDoubt, wrackDoubt }
 local tally = {}
 local untracked = {}   -- [spellID] = true: a cast at no known mob (the meter still counts what it deals)
 local readable = {}    -- [key] = true: a readable tick taught this key this fight (the meter's total then holds ticks
                        -- the tally did not count)
+local wrackByTarget = {} -- [targetKey] = expiresAt of active Wrack channel (speeds up Corruption/Agony/Siphon Life)
 local inCombat = false
+
+-- Wrack (Forever warlock channel): speeds up Siphon Life, Corruption, and Bane of Agony ticks on its target,
+-- producing extra ticks the timer does not count; mark their tallies doubtful so the meter doesn't learn high.
+local WRACK = { ["Wrack"] = true }
+local WRACK_SPEEDS = { ["Siphon Life"] = true, ["Corruption"] = true, ["Bane of Agony"] = true, ["Curse of Agony"] = true }
+if ns.registerNameTable then
+  ns.registerNameTable(WRACK)
+  ns.registerNameTable(WRACK_SPEEDS)
+end
 
 local function trace(message)
   if ns.trace then ns.trace(message) end
@@ -41,7 +52,7 @@ end
 -- This fight's counts, and fresh ones for the next (a new pull right after must not mix into it).
 local function take()
   local counted = { keys = tally, untracked = untracked, readable = readable }
-  tally, untracked, readable = {}, {}, {}
+  tally, untracked, readable, wrackByTarget = {}, {}, {}, {}
   return counted
 end
 
@@ -49,11 +60,51 @@ local function tallyFor(dot, name)
   if not dot.tickKey then return nil end
   local t = tally[dot.tickKey]
   if not t then
-    t = { spellID = dot.spellID, name = name, factors = 0, ticks = 0,
+    t = { spellID = dot.spellID, name = name or dot.name, school = dot.school, factors = 0,
+      critFactors = 0, unknownFactors = 0, ticks = 0, crits = 0,
       descTick = dot.total / dot.totalTicks, dots = {} }
     tally[dot.tickKey] = t
   end
   return t
+end
+
+-- Marks a DoT's combat tally doubtful for one reason (DRY helper shared by amp & Wrack guards).
+local function markDoubt(dot, field, message)
+  local t = tallyFor(dot)
+  if t and not t[field] then
+    t[field] = true
+    if message then trace(message) end
+  end
+end
+
+function Learn.MarkAmpDoubt(dot)
+  markDoubt(dot, "ampDoubt")
+end
+
+-- Called when the player starts casting a spell (before IGNORED_SPELLS): if it is Wrack, record its window on
+-- `key` and flag every active sped-up DoT already on that mob so the meter skips learning them this fight.
+function Learn.NoteWrack(key, name, dots, desc, now)
+  if not key or not name or not WRACK[name] then return false end
+  now = now or GetTime()
+  local duration = type(desc) == "string" and tonumber(desc:match("for (%d+%.?%d*) sec")) or 6
+  wrackByTarget[key] = now + duration
+  if dots then
+    for dotName, other in pairs(dots) do
+      if WRACK_SPEEDS[dotName] and other.expiresAt and other.expiresAt > now then
+        markDoubt(other, "wrackDoubt",
+          string.format("WRACK speeds up %s on %s: not learned from the meter this combat", tostring(dotName), tostring(key)))
+      end
+    end
+  end
+  return true
+end
+
+function Learn.ClearKey(key)
+  if key then wrackByTarget[key] = nil end
+end
+
+function Learn.Reset()
+  wrackByTarget = {}
 end
 
 -- The upfront hit of a spell's cast, as its description states it: 0 for a finisher (its point table is no upfront
@@ -80,6 +131,12 @@ function Learn.Cast(dot, upfront, name)
     -- Keep upfront per cast so an avoided cast's upfront hit isn't subtracted from the meter total (FromMeter).
     t.dots[#t.dots + 1] = { dot = dot, direct = upfront }
   end
+  if ns.Amps and ns.Amps.Doubtful(dot) then t.ampDoubt = true end
+  local dotName = name or dot.name
+  if dotName and WRACK_SPEEDS[dotName] and dot.targetKey and (wrackByTarget[dot.targetKey] or 0) > GetTime() then
+    markDoubt(dot, "wrackDoubt",
+      string.format("WRACK speeds up %s on %s: not learned from the meter this combat", tostring(dotName), tostring(dot.targetKey)))
+  end
 end
 
 -- A cast whose mob was not known: the meter has its damage, the tally has not.
@@ -88,11 +145,19 @@ function Learn.Untracked(spellID)
 end
 
 -- A tick was matched by its timing, its amount hidden; factor is its share of an average tick.
-function Learn.HiddenTick(dot, factor)
+-- isCrit: true/false when the CRITICAL flag was readable, nil when secret (estimated via ns.Crit.Rate).
+function Learn.HiddenTick(dot, factor, isCrit)
   local t = tallyFor(dot)
-  if t then
-    t.factors = t.factors + (factor or 1)
-    t.ticks = t.ticks + 1
+  if not t then return end
+  if ns.Amps and ns.Amps.Doubtful(dot) then t.ampDoubt = true end
+  factor = factor or 1
+  t.factors = t.factors + factor
+  t.ticks = t.ticks + 1
+  if isCrit then
+    t.critFactors = t.critFactors + factor
+    t.crits = t.crits + 1
+  elseif isCrit == nil then
+    t.unknownFactors = t.unknownFactors + factor
   end
 end
 
@@ -108,6 +173,8 @@ local function skipReason(key, t, counted, totals, keysPerSpell)
   end
   if counted.readable[key] then return "a readable tick already taught it" end
   if t.unclear then return "its upfront hit can't be told apart, it was cast with a buff on its ticks, or it is a bleed" end
+  if t.ampDoubt then return "a damage bonus let go early may still be on its mob" end
+  if t.wrackDoubt then return "Wrack sped up its ticks, so the meter has more of them than were counted" end
   -- Ticks of a DoT cast before this fight (Feign Death, an evade) or by a trap: the casts that fed the meter are not in
   -- this tally, so nothing can say whether every tick was seen.
   if #t.dots == 0 then return "not cast this fight" end
@@ -141,9 +208,15 @@ function Learn.FromMeter(totals, counted)
     else
       local direct = 0
       for _, entry in ipairs(t.dots) do
-        if not entry.dot.avoided then direct = direct + entry.direct end
+        if not entry.dot.avoided then
+          direct = direct + entry.direct * (entry.dot.directFactor or 1)
+        end
       end
-      local ratio = total / (direct + t.descTick * t.factors)
+      -- Subtract crits so the learned tick size stays the normal (non-crit) average.
+      local extra = (ns.Crit and ns.Crit.Multiplier(t.school) or 1.5) - 1
+      local unknownRate = (t.unknownFactors or 0) > 0 and ns.Crit and ns.Crit.Rate(t.name, t.school) or 0
+      local critFactors = (t.critFactors or 0) + (t.unknownFactors or 0) * unknownRate
+      local ratio = total / (direct + t.descTick * (t.factors + critFactors * extra))
       if ratio < RATIO_MIN or ratio > RATIO_MAX then
         trace(string.format("LEARN %s skipped: meter %d over %d tick(s) is %.2fx the description", name, total, t.ticks, ratio))
       else
@@ -155,8 +228,9 @@ function Learn.FromMeter(totals, counted)
         db.tickWeights[key] = weight + t.factors
         if ns.dropSnapshots then ns.dropSnapshots(key) end
         learned = learned + 1
-        trace(string.format("LEARN %s: meter %d over %d tick(s)%s = %.1f per tick (description %.1f), saved %.1f", name, total,
-          t.ticks, direct > 0 and " minus the upfront hit" or "", tick, t.descTick, db.ticks[key]))
+        trace(string.format("LEARN %s: meter %d over %d tick(s)%s%s = %.1f per tick (description %.1f), saved %.1f", name, total,
+          t.ticks, direct > 0 and " minus the upfront hit" or "",
+          critFactors > 0 and string.format(", %d crit(s) out", t.crits or 0) or "", tick, t.descTick, db.ticks[key]))
       end
     end
   end

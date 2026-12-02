@@ -95,6 +95,7 @@ local IGNORED_SPELLS = {
     ["Consecration"] = true, ["Hurricane"] = true, ["Volley"] = true,
     ["Drain Life"] = true, ["Drain Soul"] = true, ["Drain Mana"] = true, ["Health Funnel"] = true,
     ["Mind Flay"] = true, ["Arcane Missiles"] = true, ["Starshards"] = true,
+    ["Wrack"] = true, -- channel handled by CastPrediction; MeterLearning still notes its cast to guard tick learning
     ["Explosive Trap"] = true,
 }
 
@@ -124,11 +125,22 @@ ns.STACKING_DOTS = {
     ["Lacerate"] = { cap = 5, class = "DRUID" },
     ["Scorpid Poison"] = { cap = 5 }, -- hunter pet DoT (DoesItDie PR #55)
 }
+-- Roots that can break on any hit: a single missed tick while observable means the root broke early (DoesItDie 70ae01c).
+ns.BREAKABLE_ROOTS = { ["Entangling Roots"] = true }
 
 local NAME_TABLES = { KNOWN_TICK_INTERVALS, TICK_SHAPES, SCHOOL_BY_NAME, IGNORED_SPELLS, PROJECTILE_DOTS, ns.refreshNames,
-    ns.TRAP_DOTS, ns.FIRE_TRAPS, ns.DELAYED_DOTS, ns.AMPLIFY_USES, ns.CONFIRM_PROJECTILE_DOTS, ns.STACKING_DOTS }
+    ns.TRAP_DOTS, ns.FIRE_TRAPS, ns.DELAYED_DOTS, ns.AMPLIFY_USES, ns.CONFIRM_PROJECTILE_DOTS, ns.STACKING_DOTS,
+    ns.BREAKABLE_ROOTS }
 ns.locale.addNames(NAME_TABLES)
 ns.KNOWN_TICK_INTERVALS = KNOWN_TICK_INTERVALS
+
+-- Lets sub-modules loaded after Core.lua (Modifiers, MeterLearning, ProcDots) own their own spell-name tables
+-- while still receiving both locale-file aliases immediately and client spell-name aliases on ADDON_LOADED.
+function ns.registerNameTable(tbl)
+    if type(tbl) ~= "table" then return end
+    NAME_TABLES[#NAME_TABLES + 1] = tbl
+    ns.locale.addNames({ tbl })
+end
 
 local SCHOOL_MASKS = {
     Physical = 1, Holy = 2, Fire = 4, Nature = 8, Frost = 16, Shadow = 32, Arcane = 64,
@@ -190,6 +202,7 @@ local DEFAULTS = {
     -- Accuracy
     waitFirstTick = "off",
     estimateDuringCast = true,
+    countCrits = false, -- Forever: scale remaining-damage estimates by observed/sheet crit rate (Modifiers.lua)
     swingKill = true, -- a weapon icon shows when the DoTs plus one average weapon hit (melee swing, wand or ranged shot) kill
     killMargin = 90, -- % of the estimate the kill icon trusts: heals, regen and estimate error eat the rest
     targetOverMouseover = false, -- a same-named mob under the mouse doesn't blank a target cast (_namedEnemyKey)
@@ -289,6 +302,13 @@ local function isSecret(v)
     if type(issecretvalue) ~= "function" then return false end
     local ok, r = pcall(issecretvalue, v)
     return ok and r or false
+end
+
+-- Creature/Vehicle NPC ID from a WoW GUID (shared by Modifiers.Immune and Party GUID aliasing).
+function ns.npcID(guid)
+    if type(guid) ~= "string" or isSecret(guid) then return nil end
+    return guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+        or guid:match("^Vehicle%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
 end
 
 -- ponytail: known shields/immunities only; extend this list when another relevant aura is identified.
@@ -484,8 +504,11 @@ local function parseDot(desc, comboPoints)
         amount, every = text:match("(%d+) health.-every (%d+%.?%d*) sec")
         words = ""
     end
-    -- Saber Slash states the time after the interval: "to bleed for 100 damage every 2 sec for 12 sec".
-    local lasts = text:match("[Ll]asts (%d+%.?%d*) sec") or text:match("damage every %d+%.?%d* sec for (%d+%.?%d*) sec")
+    -- Saber Slash states the time after the interval ("to bleed for 100 damage every 2 sec for 12 sec"),
+    -- and channels like Wrack state it before ("for 6 sec, inflicting ... damage every 1 sec").
+    local lasts = text:match("[Ll]asts (%d+%.?%d*) sec")
+        or text:match("damage every %d+%.?%d* sec for (%d+%.?%d*) sec")
+        or text:match("for (%d+%.?%d*) sec,? inflicting")
     if amount and every and lasts then
         every, lasts = tonumber(every), tonumber(lasts)
         if every > 0 and lasts > 0 then
@@ -527,6 +550,15 @@ local function tickShape(dot, number)
     if not shape then return stacks end
     local i = math.ceil(math.min(math.max(number, 1), dot.totalTicks) / dot.totalTicks * #shape)
     return shape[math.max(1, math.min(i, #shape))] * stacks
+end
+
+-- Combined per-tick multiplier: tick shape & stacks times any active target damage amplifier (Hemorrhage, CoE).
+function ns._tickFactor(dot, number, when)
+    local f = tickShape(dot, number)
+    if not ns.Retail and ns.Amps then
+        f = f * ns.Amps.Factor(dot, when)
+    end
+    return f
 end
 
 -- A waiting DoT doesn't count toward the marker until its first tick lands (see WAIT_MODES).
@@ -843,8 +875,9 @@ local function removeAvoidedDot(cast, action, school)
     local dots = dotsByTarget[cast.key]
     if not dots or dots[cast.name] ~= dot then return true end
     local spellSchool = type(school) == "number" and not isSecret(school) and school == dot.school
-    if dot.school ~= SCHOOL_MASKS.Physical and not spellSchool then
+    if dot.school ~= SCHOOL_MASKS.Physical and not spellSchool and not cast.pet then
         -- Spells can't be dodged, parried or deflected: next to a spell DoT, these were someone's melee.
+        -- Pet abilities (Scorpid Poison) are excluded: they deal Nature damage yet can be dodged/parried/missed.
         if action == "DODGE" or action == "PARRY" or action == "DEFLECT" then
             trace(string.format("AVOID %s (school %s) right after %s: not the spell, ignored", action,
                 tostring(school), cast.name))
@@ -908,6 +941,14 @@ local function onTargetAvoided(action, key, school)
             if removeAvoidedDot(lastDotCast, action, school) then lastDotCast = nil end
         end
     end
+    if ns._lastPetCast and ns._lastPetCast.key == key then
+        if now - ns._lastPetCast.at > window then
+            ns._lastPetCast = nil
+        elseif removeAvoidedDot(ns._lastPetCast, action, school) then
+            ns._lastPetCast = nil
+        end
+    end
+    if ns.Amps then ns.Amps.OnAvoided(key, action, school, now, window) end
 end
 
 -- A matching direct hit leaves the DoT pending for a possible IMMUNE on its periodic part.
@@ -927,6 +968,7 @@ local function onTargetHit(key, school)
             or (not isSecret(school) and lastDotCast.dot.school == school)) then
         lastDotCast.landedAt = now
     end
+    if ns.Amps then ns.Amps.OnHit(key, now) end
 end
 
 local function resetComboCount()
@@ -937,7 +979,8 @@ local function resetComboCount()
 end
 
 local function forgetPendingOutcomes()
-    lastBuilder, lastDotCast, lastOutcome = nil, nil, nil
+    lastBuilder, lastDotCast, lastOutcome, ns._lastPetCast = nil, nil, nil, nil
+    if ns.Amps then ns.Amps.ClearPending() end
 end
 
 -- Returns points and where they came from, or nil and "unknown".
@@ -962,6 +1005,7 @@ local function newDot(spellID, tickKey, name, total, school, duration, statedInt
     local interval = statedInterval or KNOWN_TICK_INTERVALS[name] or DEFAULT_TICK_INTERVAL
     local dot = {
         spellID = spellID,
+        name = name,
         familyID = ns.RogueEffects and ns.RogueEffects.Family(spellID),
         tickKey = tickKey,
         -- The size learned on earlier casts, as it stood when this DoT was applied. Same-slot collisions are
@@ -1152,6 +1196,16 @@ local function onPlayerCast(spellID, castGUID)
     local amplified = ns._amplifyCast(spellID, ok and name or nil)
     if not ok or not name or isSecret(name) then return end
     if ns.ProcDots then ns.ProcDots.NoteCast(key, spellID, name, desc) end
+    if not ns.Retail and ns.ProcDots and ns.ProcDots.ArmGrasp and ns.ProcDots.ArmGrasp(spellID, name, desc) then
+        return
+    end
+    if not ns.Retail and ns.Learn and ns.Learn.NoteWrack then
+        ns.Learn.NoteWrack(key, name, key and dotsByTarget[key], desc, GetTime())
+    end
+    if not ns.Retail and ns.Amps then
+        local avoided, avoidedSchool = avoidJustBefore(key, true)
+        ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"))
+    end
     local awarded
     local pointsBefore = ns._builderAtSend
     ns._builderAtSend = nil
@@ -1232,9 +1286,12 @@ local function onPlayerCast(spellID, castGUID)
     if not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name]
         and previous and now > previous.expiresAt + TICK_MATCH_WINDOW then previous = nil end
     local dot = newDot(spellID, tickKey, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     dot.boost = amplified
+    dot.directFactor = not ns.Retail and ns.Amps and ns.Amps.Factor(dot, now) or 1
     dot.confirmationPending = not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name] or nil
     if ns.Retail then ns.Retail.ApplyRefresh(dot, previous, now) end
+    if not ns.Retail and ns.Immune then ns.Immune.CheckOnCast(dot, key, name) end
     local stacking = not ns.Retail and ns.STACKING_DOTS[name] or nil
     if stacking and stacking.class then
         local okClass, _, playerClass = pcall(UnitClass, "player")
@@ -1307,9 +1364,11 @@ function ns._onPetCast(spellID)
     dotsByTarget[key] = dotsByTarget[key] or {}
     local previous = dotsByTarget[key][name]
     local dot = newDot(spellID, spellID, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     if previous then ns._stackOnto(dot, previous, stacking.cap) end
     dot.segmentOrder = previous and previous.segmentOrder
     dotsByTarget[key][name] = dot
+    ns._lastPetCast = { key = key, name = name, dot = dot, previous = previous, at = now, pet = true }
     if ns.Learn then ns.Learn.Cast(dot, 0, name) end
     local learned = db.ticks[spellID]
     dot.unsure = not learned
@@ -1317,6 +1376,11 @@ function ns._onPetCast(spellID)
         trace(string.format("PET CAST %s (id %d)%s: %d dmg over %ss, school %d, tick every %ss, per-tick %s",
             name, spellID, dot.stacks and (" stack " .. dot.stacks) or "", total, duration, dot.school, dot.interval,
             learned and ("learned " .. learned) or "from description"))
+    end
+    local avoided, avoidedSchool = avoidJustBefore(key, true)
+    if avoided and removeAvoidedDot(ns._lastPetCast, avoided, avoidedSchool) then
+        ns._lastPetCast = nil
+        return nil
     end
     return key
 end
@@ -1358,6 +1422,7 @@ local function onCastStart(castGUID, spellID)
     if not key then return end
     local now = GetTime()
     local dot = newDot(spellID, spellID, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     if ns.Retail then ns.Retail.ApplyRefresh(dot, dotsByTarget[key] and dotsByTarget[key][name], now) end
     local learned = not ns.Retail and db.ticks[spellID]
     dot.unsure = not learned
@@ -1408,7 +1473,7 @@ local function distanceToExpectedTick(dot, now)
     return math.abs(now - (anchor + k * dot.interval)), k
 end
 
-local function plausibleTickAmount(dot, amount, isCrit, number)
+local function plausibleTickAmount(dot, amount, isCrit, number, when)
     local known, tolerance
     if dot.normalTicks > 0 then
         known, tolerance = dot.tickSum / dot.normalTicks, TICK_AMOUNT_TOLERANCE
@@ -1430,7 +1495,7 @@ local function plausibleTickAmount(dot, amount, isCrit, number)
             return true
         end
     end
-    known = known * tickShape(dot, number)
+    known = known * ns._tickFactor(dot, number, when)
     if isCrit then
         return amount >= known * CRIT_MIN_RATIO - 1 and amount <= known * CRIT_MAX_RATIO + 1
     end
@@ -1454,6 +1519,10 @@ local function saveLearnedTick(dot)
     -- The learned size is the spell's own. A buffed DoT's ticks are not (Amplify Curse), and dividing them by a
     -- percentage that may be off would leave the next unbuffed cast with a wrong size, so a buffed DoT writes nothing.
     if dot.boost and dot.boost ~= 1 then return end
+    if ns.Amps and ns.Amps.Doubtful(dot) then
+        if ns.Learn then ns.Learn.MarkAmpDoubt(dot) end
+        return
+    end
     if dot.tickKey and dot.normalTicks > 0 then
         db.ticks[dot.tickKey] = math.floor(dot.tickSum / dot.normalTicks * 10 + 0.5) / 10
         if ns.Learn then ns.Learn.Readable(dot.tickKey) end -- the meter's total then holds ticks the tally didn't count
@@ -1509,7 +1578,7 @@ local function tryRelearn(dot, name, amount, isCrit, index, distance, now)
     local freshSlot = not dot.firstTickAt or index > dot.lastTickIndex
     if isCrit or amount <= 0 or not freshSlot or distance > window then return false end
     local previous = dot.offBeatCandidate
-    local factor = tickShape(dot, tickNumberAt(dot, now))
+    local factor = ns._tickFactor(dot, tickNumberAt(dot, now), now)
     local average = amount / factor
     dot.offBeatCandidate = { index = index, amount = amount, average = average, at = now }
     if not previous or index ~= previous.index + 1
@@ -1548,6 +1617,7 @@ local function tryRelearn(dot, name, amount, isCrit, index, distance, now)
     dot.tickSum, dot.normalTicks = previous.average + average, 2
     dot.ticksSeen = dot.ticksSeen + 2
     dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, factor, false
+    if ns.Immune then ns.Immune.Forget(dot) end
     saveLearnedTick(dot)
     if dot.tickKey then ns.dropSnapshots(dot.tickKey) end -- other mobs' DoTs that have not ticked yet must not keep the wrong size
     if not dot.firstTickAt then
@@ -1581,13 +1651,14 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
     if dot.oldRhythmAt and since > 0 and since < dot.interval + TICK_MATCH_WINDOW_ANCHORED then
         local k = math.floor((now - dot.oldRhythmAt) / dot.interval + 0.5)
         local size = dot.oldTickSize and dot.oldTickSize * boost or learned
+        local factor = ns._tickFactor(dot, 1, now)
         if k >= 1 and math.abs(now - (dot.oldRhythmAt + k * dot.interval)) <= TICK_MATCH_WINDOW_ANCHORED
-            and size and near(amount, size * tickShape(dot, 1)) then
+            and size and near(amount, size * factor) then
             dot.appliedAt = now - dot.interval
-            local factor = tickShape(dot, 1)
             dot.ticksSeen, dot.tickSum, dot.normalTicks = 1, amount / factor, 1
             dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, factor, false
             dot.offBeatCandidate, dot.rhythmCandidate, dot.oldRhythmAt = nil, nil, nil
+            if ns.Immune then ns.Immune.Forget(dot) end
             saveLearnedTick(dot)
             anchorTick(dot, 1, now)
             trace(string.format("RHYTHM %s: tick %d on the recast DoT's old rhythm, %.1fs after the cast", name,
@@ -1600,21 +1671,22 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
     local latest = earliest + 1.5
     if since < earliest or since > latest + dot.interval + TICK_MATCH_WINDOW_ANCHORED then return false end
     local share = dot.total / dot.totalTicks * boost
-    local function plausible(size, number)
-        local factor = tickShape(dot, number)
+    local function plausible(size, number, at)
+        local factor = ns._tickFactor(dot, number, at)
         if learned then return near(size, learned * factor) end
         return size >= share * factor * 0.5 - 1 and size <= share * factor * 2 + 1
     end
     local previous = dot.rhythmCandidate
     if previous and math.abs(now - previous.at - dot.interval) <= TICK_MATCH_WINDOW_ANCHORED
         and math.abs(amount - previous.amount) <= math.max(1, previous.amount * TICK_AMOUNT_TOLERANCE)
-        and plausible(amount, 2) then
+        and plausible(amount, 2, now) then
         dot.rhythmCandidate = nil
         dot.appliedAt = previous.at - dot.interval
-        local first, second = tickShape(dot, 1), tickShape(dot, 2)
+        local first, second = ns._tickFactor(dot, 1, previous.at), ns._tickFactor(dot, 2, now)
         dot.tickSum, dot.normalTicks, dot.ticksSeen = previous.amount / first + amount / second, 2, 2
         dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, second, false
         dot.offBeatCandidate = nil
+        if ns.Immune then ns.Immune.Forget(dot) end
         saveLearnedTick(dot)
         dot.firstTickAt, dot.lastTickIndex = previous.at, 0
         anchorTick(dot, 1, now)
@@ -1622,7 +1694,7 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
             previous.amount, amount, now - previous.at, since - (now - previous.at)))
         return true
     end
-    if since <= latest and plausible(amount, 1) then
+    if since <= latest and plausible(amount, 1, now) then
         dot.rhythmCandidate = { at = now, amount = amount }
     end
     return false
@@ -1642,7 +1714,7 @@ local combatFrameHits = {}
 -- Forever hides amounts, not schools (DoesItDie #26): match timing without learning damage.
 -- ponytail: foreign hits can consume a hidden tick slot, but physical hits must not move the cast's rhythm.
 -- Field, not local: this file is at Lua's 200-local limit.
-function ns.onHiddenAmountHit(key, unit, school, absorbed)
+function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
     local dots = dotsByTarget[key]
     local tracked = dots ~= nil
     -- An armed trap needs the hit even where no DoT runs (ProcDots.lua).
@@ -1686,6 +1758,7 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed)
     if school == SCHOOL_MASKS.Physical and best.firstTickAt then return end
     local wasWaiting = isWaiting(best)
     best.ticksSeen = best.ticksSeen + 1
+    if ns.Immune then ns.Immune.Forget(best) end
     -- lastTickAmount keeps the last readable tick (referenceTickSize subtracts it from tickSum); flagged like a
     -- crit so a readable hit in the same slot isn't judged against a size nobody saw (trySwapSameSlot).
     best.lastTickCrit = true
@@ -1699,10 +1772,12 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed)
         tickIndex = anchorTick(best, bestIndex, now)
     end
     hit.fed[bestName] = true
-    if ns.Learn then ns.Learn.HiddenTick(best, tickShape(best, tickIndex)) end
+    local factor = ns._tickFactor(best, tickIndex, now)
+    if ns.Crit and not absorbed then ns.Crit.Note(best, isCrit) end
+    if ns.Learn then ns.Learn.HiddenTick(best, factor, isCrit) end
     local nowShown = wasWaiting and not isWaiting(best)
-    trace(string.format("TICK %s (amount hidden) on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName,
-        unit, tickIndex, best.totalTicks, expectedTick(best) * tickShape(best, tickIndex),
+    trace(string.format("TICK %s (amount hidden%s) on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName,
+        isCrit and ", CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
     if nowShown then return key end
 end
@@ -1710,6 +1785,9 @@ end
 local function onUnitCombat(unit, action, flag, amount, school)
     if ns.Retail then return end -- No spell/source identity: other players' damage must not teach our estimate.
     if isSecret(action) then return end
+    if unit == "player" then
+        return ns.ProcDots and ns.ProcDots.OnPlayerHit and ns.ProcDots.OnPlayerHit(action, school) or nil
+    end
     local key = unitKey(unit)
     if not key then return end
     -- DOT-6: an absorbed tick still landed on the mob (the shield ate it),
@@ -1720,7 +1798,9 @@ local function onUnitCombat(unit, action, flag, amount, school)
     if action == "WOUND" or absorbed then onTargetHit(key, school) end
     if action ~= "WOUND" and not absorbed then return end
     if isSecret(amount) and not isSecret(school) and type(school) == "number" then
-        return ns.onHiddenAmountHit(key, unit, school, absorbed)
+        local hiddenCrit
+        if not isSecret(flag) then hiddenCrit = (flag == "CRITICAL") end
+        return ns.onHiddenAmountHit(key, unit, school, absorbed, hiddenCrit)
     end
     if isSecret(amount) or isSecret(school) or type(amount) ~= "number" then return end
     local isCrit = not isSecret(flag) and flag == "CRITICAL"
@@ -1760,7 +1840,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
     local candidates = 0
     for name, dot in pairs(dots) do
         if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school
-            and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now))) then
+            and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now), now)) then
             local distance, index = distanceToExpectedTick(dot, now)
             local window = dot.firstTickAt and TICK_MATCH_WINDOW_ANCHORED or TICK_MATCH_WINDOW
             -- Each tick slot takes one hit: a second hit near an already-matched tick is someone else's.
@@ -1807,14 +1887,19 @@ local function onUnitCombat(unit, action, flag, amount, school)
     end
 
     local wasWaiting = isWaiting(best)
-    local factor = tickShape(best, tickNumberAt(best, now))
+    local factor = ns._tickFactor(best, tickNumberAt(best, now), now)
     best.ticksSeen = best.ticksSeen + 1
+    if ns.Immune then ns.Immune.Forget(best) end
     best.lastTickAmount, best.lastTickShape, best.lastTickCrit = amount, factor, isCrit
     best.offBeatCandidate = nil
-    if not isCrit and amount > 0 then
+    if ns.Crit and amount > 0 then ns.Crit.Note(best, isCrit) end
+    local ampDoubt = ns.Amps and ns.Amps.Doubtful(best)
+    if not isCrit and amount > 0 and not ampDoubt then
         best.tickSum = best.tickSum + amount / factor
         best.normalTicks = best.normalTicks + 1
         saveLearnedTick(best)
+    elseif ampDoubt and ns.Learn then
+        ns.Learn.MarkAmpDoubt(best)
     end
     -- A shield ate (part of) our own tick: readable proof of an absorb even when the aura list is secret.
     if absorbed then
@@ -1987,11 +2072,14 @@ function ns._resolveComboCheck(now)
         readings, had, cast.comboRead and "spent" or "gained"))
 end
 
+ns._isObservable = function(key) return ns._unitForKey(key) ~= nil end
+
 local function housekeep(now)
     if ns.ProcDots then ns.ProcDots.Housekeep(now) end
     if not ns.Retail then
         ns._resolveComboCheck(now)
         ns._verifyAuras(now)
+        if ns.Amps then ns.Amps.Housekeep(now, dotsByTarget, ns._isObservable, TICK_MATCH_WINDOW) end
     end
     for guid, sent in pairs(ns._retailPending) do
         if (sent.stoppedAt and now - sent.stoppedAt > CAST_STOP_GRACE)
@@ -2021,8 +2109,14 @@ local function housekeep(now)
                 if onToken == nil then onToken = ns._unitForKey(key) ~= nil end
                 if not onToken then dot.missedUnseen = (dot.missedUnseen or 0) + 1 end
             end
-            if not dot.predictionOnly and not dot.auraObserved and dot.ticksSeen == 0 and dot.missed >= math.max(MISSED_TICKS_BEFORE_DROP, dot.totalTicks) then
+            local broke = ns.BREAKABLE_ROOTS[name] and not dot.predictionOnly and not dot.auraObserved
+                and (dot.missed - (dot.missedUnseen or 0)) >= 1
+            if broke then
                 dots[name] = nil
+                trace("DROP " .. name .. " broke early (missed a tick while observable)")
+            elseif not dot.predictionOnly and not dot.auraObserved and dot.ticksSeen == 0 and dot.missed >= math.max(MISSED_TICKS_BEFORE_DROP, dot.totalTicks) then
+                dots[name] = nil
+                if ns.Immune then ns.Immune.NoteDrop(dot) end
                 trace("DROP " .. name .. " never ticked (resisted or immune?)")
             -- Ticked, then went quiet on its known rhythm: dispelled or pushed off by the debuff cap. Its leftover
             -- ticks would keep the kill icon lit. Physical is left out: hidden-amount bleed ticks don't reset
@@ -2058,19 +2152,26 @@ local function remainingDamage(dot)
     end
     if dot.nextTickAt > dot.expiresAt + dot.interval / 2 then return 0 end
     local ticksLeft = math.floor((dot.expiresAt - dot.nextTickAt) / dot.interval + 0.5) + 1
-    if not dot.shape then return ticksLeft * expectedTick(dot) * (dot.stacks or 1) end
-    local average, total = expectedTick(dot), 0
-    for number = math.max(1, dot.totalTicks - ticksLeft + 1), dot.totalTicks do
-        total = total + average * tickShape(dot, number)
+    local critFactor = not ns.Retail and ns.Crit and ns.Crit.Factor(dot) or 1
+    local hasAmps = not ns.Retail and ns.Amps and ns.Amps.Has(dot.targetKey)
+    if not dot.shape and not hasAmps then
+        return ticksLeft * expectedTick(dot) * (dot.stacks or 1) * critFactor
     end
-    return total
+    local average, total = expectedTick(dot), 0
+    local start = math.max(1, dot.totalTicks - ticksLeft + 1)
+    for i = 0, ticksLeft - 1 do
+        total = total + average * ns._tickFactor(dot, start + i, dot.nextTickAt + i * dot.interval)
+    end
+    return total * critFactor
 end
 
--- What ProcDots.lua needs from the tracking (kept as fields: this file is at Lua's limit of local variables).
+-- What ProcDots.lua and Party.lua need from the tracking (kept as fields: this file is at Lua's limit of local variables).
 ns.Internals = {
     newDot = newDot, plausibleTickAmount = plausibleTickAmount, saveLearnedTick = saveLearnedTick,
     anchorTick = anchorTick, remainingDamage = remainingDamage, dotsByTarget = dotsByTarget, trace = trace,
     getDb = function() return db end, unitKey = unitKey,
+    parseDot = parseDot, spellNameAndDescription = spellNameAndDescription,
+    schoolByName = SCHOOL_BY_NAME, defaultTickInterval = DEFAULT_TICK_INTERVAL,
 }
 
 -- Known ticks first, description estimates next, own clocks last. Freeze each visible effect's position
@@ -3418,6 +3519,7 @@ function ns.bindTicks()
     if not ok or isSecret(guid) or type(guid) ~= "string" or guid == "" then
         db.ticks = type(db.ticks) == "table" and db.ticks or {}
         db.tickWeights = type(db.tickWeights) == "table" and db.tickWeights or {}
+        db.crits = type(db.crits) == "table" and db.crits or {}
         return false
     end
     if type(db.chars) ~= "table" then db.chars = {} end
@@ -3428,8 +3530,9 @@ function ns.bindTicks()
     end
     if type(mine.ticks) ~= "table" then mine.ticks = {} end
     if type(mine.weights) ~= "table" then mine.weights = {} end
+    if type(mine.crits) ~= "table" then mine.crits = {} end
     mine.seen = type(time) == "function" and time() or 0
-    db.ticks, db.tickWeights = mine.ticks, mine.weights
+    db.ticks, db.tickWeights, db.crits = mine.ticks, mine.weights, mine.crits
     local count = 0
     for other, entry in pairs(db.chars) do
         if type(other) ~= "string" or type(entry) ~= "table" then db.chars[other] = nil else count = count + 1 end
@@ -3459,6 +3562,7 @@ function ns.ensureDB()
     end
     ns.bindTicks()
     db.auras = db.auras or {} -- spell names whose debuff has been read on a mob (ns._verifyAuras)
+    db.immune = db.immune or {} -- per-NPC-ID immunity drop counts (Modifiers.lua)
     db.log = db.log or {}
     applyDefaults()
     ns.db = db
@@ -3665,6 +3769,8 @@ end
 function ns.resetLearnedTicks()
     wipe(db.ticks)
     if db.tickWeights then wipe(db.tickWeights) end
+    if ns.Crit then ns.Crit.Reset() end
+    if ns.Immune then ns.Immune.Reset() end
     if ns.forgetExecuteLearning then ns.forgetExecuteLearning() end
     ns.dropSnapshots()
     print(BIT.L("Learned tick sizes cleared."))
@@ -3818,6 +3924,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         wipe(dotsByTarget)
         if ns._absorbedAt then wipe(ns._absorbedAt) end
         if ns.ProcDots then ns.ProcDots.Reset() end
+        if ns.Amps then ns.Amps.Reset() end
+        if ns.Learn and ns.Learn.Reset then ns.Learn.Reset() end
         pendingCast, comboAtSend, ns._builderAtSend, ns._comboCheck = nil, nil, nil, nil
         forgetPendingOutcomes()
         resetComboCount()
@@ -3849,6 +3957,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local token = ...
         local old = type(token) == "string" and not isSecret(token) and ("plate:" .. token) or nil
         if old and ns._absorbedAt then ns._absorbedAt[old] = nil end
+        if old and ns.Amps then ns.Amps.ClearKey(old) end
+        if old and ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey(old) end
         if old and (dotsByTarget[old] or (pendingCast and pendingCast.key == old)
             or (castInProgress and castInProgress.key == old)) then
             trace("PLATE " .. token .. (event == "NAME_PLATE_UNIT_REMOVED" and " removed" or " reused")
@@ -3870,6 +3980,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
         dotsByTarget.target = nil -- only used when the target's GUID is secret
         if ns._absorbedAt then ns._absorbedAt.target = nil end
+        if ns.Amps then ns.Amps.ClearKey("target") end
+        if ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey("target") end
         if pendingCast and pendingCast.key == "target" then pendingCast.key = nil end
         resetComboCount() -- combo points belong to the target they were built on
         forgetPendingOutcomes()
@@ -3974,6 +4086,9 @@ SlashCmdList.BITDOTINFO = function(msg)
     elseif cmd == "exec" then
         if ns.executeCommand then ns.executeCommand()
         else print(BIT.L("Execute icon is not available on this client.")) end
+    elseif cmd == "party" then
+        if ns.party and ns.party.status then ns.party.status()
+        else print(BIT.L("Party DoTs are not available on this client.")) end
     elseif cmd == "debug" then
         db.debug = not db.debug
         print(BIT.L(db.debug and "Debug ON." or "Debug OFF."))
@@ -3990,6 +4105,7 @@ SlashCmdList.BITDOTINFO = function(msg)
         print(BIT.L("/dotinfo line - toggle health bar markers on/off"))
         print(BIT.L("/dotinfo skull - show the kill icon for 5 seconds to check its position"))
         if not ns.Retail then print(BIT.L("/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds")) end
+        if not ns.Retail then print(BIT.L("/dotinfo party - show Party DoTs peers, message counts, and GUID aliases")) end
         print(BIT.L("/dotinfo plates - check what the addon can reach on visible nameplates (logged)"))
         print(BIT.L("/dotinfo marker - report where the damage marker is (also logged); marker screen | marker bar choose what it hangs on"))
         print(BIT.L("/dotinfo debug - toggle echoing the trace log (casts, ticks, estimates) to chat"))
