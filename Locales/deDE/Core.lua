@@ -36,8 +36,8 @@ BIT.RegisterLocale("deDE", {
     "Die verbleibende Absorption eines Schilds auf Euren Fenstern und Namensplaketten.",
   ["Heals"] = "Heilung",
   ["Heal prediction"] = "Heilungsprognose",
-  ["Incoming healing on player, target, focus, target-of-target, party and raid frames (native direct heals and estimates for your own HoTs)."] =
-    "Eingehende Heilung auf Spieler-, Ziel-, Fokus-, Ziel-des-Ziels-, Gruppen- und Schlachtzugsfenstern (native direkte Heilung und Schätzungen für Eure eigenen HoTs).",
+  ["Incoming healing on player, target, focus, target-of-target, party, raid frames and nameplates (native direct heals and estimates for your own HoTs)."] =
+    "Eingehende Heilung auf Spieler-, Ziel-, Fokus-, Ziel-des-Ziels-, Gruppen-, Schlachtzugsfenstern und Namensplaketten (native direkte Heilung und Schätzungen für Eure eigenen HoTs).",
   ["Hunter"] = "Jäger",
   ["Hunter range"] = "Jägerreichweite",
   ["Six native dots tell a hunter the approximate range, 8-10 yd to 30-35 yd; a seventh past 35 yd with Hawk Eye."] =

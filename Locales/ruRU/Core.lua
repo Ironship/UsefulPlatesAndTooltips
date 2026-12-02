@@ -36,8 +36,8 @@ BIT.RegisterLocale("ruRU", {
     "Остаток поглощения щита на рамках и табличках.",
   ["Heals"] = "Исцеление",
   ["Heal prediction"] = "Прогноз исцеления",
-  ["Incoming healing on player, target, focus, target-of-target, party and raid frames (native direct heals and estimates for your own HoTs)."] =
-    "Входящее исцеление на рамках игрока, цели, фокуса, цели цели, группы и рейда (системное прямое исцеление и оценка ваших эффектов исцеления со временем).",
+  ["Incoming healing on player, target, focus, target-of-target, party, raid frames and nameplates (native direct heals and estimates for your own HoTs)."] =
+    "Входящее исцеление на рамках игрока, цели, фокуса, цели цели, группы, рейда и на табличках (системное прямое исцеление и оценка ваших эффектов исцеления со временем).",
   ["Hunter"] = "Охотник",
   ["Hunter range"] = "Дальность охотника",
   ["Six native dots tell a hunter the approximate range, 8-10 yd to 30-35 yd; a seventh past 35 yd with Hawk Eye."] =

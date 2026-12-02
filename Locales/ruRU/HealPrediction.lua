@@ -45,6 +45,8 @@ BIT.RegisterLocale("ruRU", {
   ["Raid frames"] = "Рамки рейда",
   ["The compact raid members (CompactRaidFrameContainer), including the EllesmereUI raid members."] =
     "Компактные рамки участников рейда (CompactRaidFrameContainer), включая рамки рейда EllesmereUI.",
+  ["Incoming heals and your HoTs on accessible nameplates."] =
+    "Входящее исцеление и ваши периодические эффекты на доступных табличках.",
 
   -- числовые значения
   ["THE NUMBERS"] = "ЧИСЛА",

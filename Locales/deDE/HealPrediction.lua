@@ -45,6 +45,8 @@ BIT.RegisterLocale("deDE", {
   ["Raid frames"] = "Schlachtzugsfenster",
   ["The compact raid members (CompactRaidFrameContainer), including the EllesmereUI raid members."] =
     "Die kompakten Schlachtzugsmitglieder (CompactRaidFrameContainer), einschließlich der Schlachtzugsmitglieder von EllesmereUI.",
+  ["Incoming heals and your HoTs on accessible nameplates."] =
+    "Eingehende Heilung und Eure HoTs auf zugänglichen Namensplaketten.",
 
   -- the numbers
   ["THE NUMBERS"] = "DIE ZAHLEN",

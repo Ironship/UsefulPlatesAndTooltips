@@ -23,6 +23,7 @@ local DEFAULTS = {
     targettarget = true,
     party = true,    -- classic and compact party frames
     raid = true,     -- raid frames (the compact container)
+    nameplates = true, -- accessible nameplates (Blizzard, Plater, Platynator, EllesmereUI, etc.)
     allHealers = false, -- ask for the client's total instead of only your own heals
     fillColor = "green",
     fillOpacity = 55,
@@ -165,11 +166,17 @@ local function healthBarHeight(healthBar)
     return height
 end
 
+local function plainLevel(frame)
+    local lvl = ask(frame.GetFrameLevel, frame)
+    if isSecret(lvl) or type(lvl) ~= "number" then return 200 end
+    return lvl
+end
+
 -- One band of the overlay: a clipping frame and the status bar inside it.
-local function newLayer(healthBar, levelOffset, withLabel)
-    local clip = CreateFrame("Frame", nil, healthBar)
+local function newLayer(parent, healthBar, levelOffset, withLabel)
+    local clip = CreateFrame("Frame", nil, parent)
     clip:SetClipsChildren(true)
-    clip:SetFrameLevel((healthBar:GetFrameLevel() or 0) + levelOffset)
+    clip:SetFrameLevel(plainLevel(healthBar) + levelOffset)
     local bar = CreateFrame("StatusBar", nil, clip)
     bar:SetStatusBarTexture(WHITE)
     -- The frame's own HealthBarMask keeps the segment inside the visible bar.
@@ -186,22 +193,73 @@ local function newLayer(healthBar, levelOffset, withLabel)
     return layer
 end
 
+local function plateHostFor(plate, healthBar)
+    if type(plate) ~= "table" then return healthBar end
+    local host = BIT.Plate and type(BIT.Plate.WidgetHost) == "function" and BIT.Plate.WidgetHost(plate) or plate
+    if usableBar(host) then return host end
+    return healthBar
+end
+
+-- Nameplates change strata/level dynamically (target selection, overlap): keep every band above
+-- the health bar and below kill icons (+20).
+local function keepPlateAbove(o, healthBar)
+    if not o.isPlate then return end
+    local strata = ask(healthBar.GetFrameStrata, healthBar)
+    if isSecret(strata) or type(strata) ~= "string" then strata = nil end
+    local lvl = plainLevel(healthBar)
+    if o.barStrata == strata and o.barLevel == lvl then return end
+    local function raise(layer, offset)
+        if not layer then return end
+        if strata and type(layer.clip.SetFrameStrata) == "function" then
+            pcall(layer.clip.SetFrameStrata, layer.clip, strata)
+        end
+        if type(layer.clip.SetFrameLevel) == "function" then
+            pcall(layer.clip.SetFrameLevel, layer.clip, lvl + offset)
+        end
+        if strata and type(layer.bar.SetFrameStrata) == "function" then
+            pcall(layer.bar.SetFrameStrata, layer.bar, strata)
+        end
+        if type(layer.bar.SetFrameLevel) == "function" then
+            pcall(layer.bar.SetFrameLevel, layer.bar, lvl + offset + 1)
+        end
+    end
+    raise(o.others, 4)
+    raise(o, 6)
+    raise(o.hot, 8)
+    o.barStrata, o.barLevel = strata, lvl
+end
+
 -- The overlay for one health bar, created once and reused: the other healers' band at the back, your own
 -- direct heal over it, and your heals over time after the direct heal's end. Creation can run in combat,
 -- where the client may refuse a child of a protected bar: the build is wrapped and nothing is
--- cached on failure, so the next tick retries.
-local function overlayFor(healthBar)
+-- cached on failure, so the next tick retries. Nameplate overlays are parented to the plate's widget host
+-- (not the native StatusBar) so they stay visible and remain creatable on plates in combat.
+local function overlayFor(healthBar, plate)
     if type(healthBar) ~= "table" then return nil end
     if not usableBar(healthBar) then return nil end
+    local isPlate = type(plate) == "table"
+    local parent = isPlate and plateHostFor(plate, healthBar) or healthBar
     local o = overlays[healthBar]
-    if o then return o end
-    if ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
+    if o then
+        if isPlate then
+            o.isPlate = true
+            if o.parent ~= parent then
+                pcall(o.clip.SetParent, o.clip, parent)
+                if o.others then pcall(o.others.clip.SetParent, o.others.clip, parent) end
+                if o.hot then pcall(o.hot.clip.SetParent, o.hot.clip, parent) end
+                o.parent = parent
+                o.layoutSignature, o.barLevel, o.barStrata = nil, nil, nil
+            end
+        end
+        return o
+    end
+    if not isPlate and ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
     local ok, built = pcall(function()
-        local others = newLayer(healthBar, 1, false)
-        local own = newLayer(healthBar, 2, true)
-        local hot = newLayer(healthBar, 3, false)
+        local others = newLayer(parent, healthBar, isPlate and 4 or 1, false)
+        local own = newLayer(parent, healthBar, isPlate and 6 or 2, true)
+        local hot = newLayer(parent, healthBar, isPlate and 8 or 3, false)
         return { clip = own.clip, bar = own.bar, label = own.label, others = others, hot = hot,
-            unit = nil, height = nil, colors = nil }
+            parent = parent, isPlate = isPlate, unit = nil, height = nil, colors = nil }
     end)
     if not ok or type(built) ~= "table" then return nil end
     overlays[healthBar] = built
@@ -215,11 +273,22 @@ end
 -- Anchors each band's clip cleanly after the previous band so own direct heals, other healers' share,
 -- and your heals over time never bleed into one another, and crops overheal at the bar's right end.
 local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
-    local width = healthBarWidth(healthBar)
-    local height = healthBarHeight(healthBar)
+    local scaleRatio = 1
+    if o.isPlate then
+        local barScale = ask(healthBar.GetEffectiveScale, healthBar)
+        local ownScale = ask(o.clip.GetEffectiveScale, o.clip)
+        if not isSecret(barScale) and not isSecret(ownScale)
+            and type(barScale) == "number" and barScale > 0
+            and type(ownScale) == "number" and ownScale > 0 then
+            scaleRatio = barScale / ownScale
+        end
+    end
+    local width = healthBarWidth(healthBar) * scaleRatio
+    local height = healthBarHeight(healthBar) * scaleRatio
     local topInset, bottomInset = 0, 0
     if BIT.Plate and type(BIT.Plate.BarInset) == "function" then
         topInset, bottomInset = BIT.Plate.BarInset(healthBar)
+        topInset, bottomInset = topInset * scaleRatio, bottomInset * scaleRatio
     end
     local visibleHeight = math.max(2, height - topInset - bottomInset)
     local fraction = (tonumber(db().heightPercent) or 100) / 100
@@ -351,6 +420,7 @@ local function setLabel(o, incoming, hot, everyone)
 end
 
 local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
+    keepPlateAbove(o, healthBar)
     paintOverlay(o)
     layoutOverlay(o, healthBar, not plainZero, everyone ~= nil)
     -- Keep the direct band empty while only the other bands carry healing.
@@ -370,13 +440,13 @@ end
 
 -- One unit's incoming heals on one health bar. Secret-safe: the reading (plain or secret) is
 -- fed only into SetMinMaxValues/SetValue; only a proven-plain zero hides the segment.
-local function updateBar(unit, healthBar, enabled)
+local function updateBar(unit, healthBar, enabled, plate)
     local o = type(healthBar) == "table" and overlays[healthBar] or nil
     if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
         hideOverlay(o)
         return
     end
-    if (unit == "target" or unit == "focus" or unit == "targettarget") and type(UnitExists) == "function"
+    if (unit == "target" or unit == "focus" or unit == "targettarget" or plate ~= nil) and type(UnitExists) == "function"
         and ask(UnitExists, unit) == false then
         hideOverlay(o)
         return
@@ -405,8 +475,8 @@ local function updateBar(unit, healthBar, enabled)
     if plainZero and everyone == nil and hot == nil then hideOverlay(o) return end
     local maxHealth = ask(UnitHealthMax, unit)
     if maxHealth == nil then hideOverlay(o) return end
-    if not o then
-        o = overlayFor(healthBar)
+    if not o or plate ~= nil then
+        o = overlayFor(healthBar, plate)
         if not o then return end
     end
     o.unit = unit
@@ -527,6 +597,66 @@ local function groupBars()
     return out
 end
 
+local MAX_PLATES = 40
+local PLATE_UNITS = {}
+for i = 1, MAX_PLATES do PLATE_UNITS[i] = "nameplate" .. i end
+
+local function nameplateHealthBar(plate)
+    if not usableBar(plate) then return nil end
+    if BIT.Plate and type(BIT.Plate.HealthBar) == "function" then
+        local bar = BIT.Plate.HealthBar(plate)
+        if type(bar) == "table" then return usableBar(bar) end
+    end
+    local uf = plate.UnitFrame
+    if type(uf) == "table" then
+        local container = uf.HealthBarsContainer
+        local bar = (type(container) == "table" and (container.healthBar or container.HealthBar))
+            or uf.healthBar or uf.HealthBar
+        if type(bar) == "table" then return usableBar(bar) end
+    end
+    return nil
+end
+
+local function nameplateBars()
+    local out, seenPlates, seenBars = {}, {}, {}
+    if type(C_NamePlate) ~= "table" then return out end
+    if type(C_NamePlate.GetNamePlateForUnit) == "function" then
+        for i = 1, MAX_PLATES do
+            local unit = PLATE_UNITS[i]
+            if type(UnitExists) ~= "function" or ask(UnitExists, unit) == true then
+                local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
+                if usableBar(plate) and not seenPlates[plate] then
+                    seenPlates[plate] = true
+                    local bar = nameplateHealthBar(plate)
+                    if bar and not seenBars[bar] then
+                        seenBars[bar] = true
+                        out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                    end
+                end
+            end
+        end
+        return out
+    end
+    if type(C_NamePlate.GetNamePlates) ~= "function" then return out end
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    if not ok or type(plates) ~= "table" then return out end
+    for _, plate in ipairs(plates) do
+        if usableBar(plate) and not seenPlates[plate] then
+            seenPlates[plate] = true
+            local uf = plate.UnitFrame
+            local unit = (type(uf) == "table" and (uf.unit or uf.displayedUnit)) or plate.namePlateUnitToken
+            if not isSecret(unit) and type(unit) == "string" and unit ~= "" then
+                local bar = nameplateHealthBar(plate)
+                if bar and not seenBars[bar] then
+                    seenBars[bar] = true
+                    out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                end
+            end
+        end
+    end
+    return out
+end
+
 ---------------------------------------------------------------------------------------------
 -- The mana a drink still has to give, on the player's mana bar
 ---------------------------------------------------------------------------------------------
@@ -613,7 +743,13 @@ local function updateAll()
             updateBar(entry.unit, entry.bar, wanted)
         end
     end
-    -- Replaced primary bars and departed group bars must both leave the display.
+    if settings.nameplates then
+        for _, entry in ipairs(nameplateBars()) do
+            if type(entry.bar) == "table" then seen[entry.bar] = true end
+            updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+        end
+    end
+    -- Replaced primary bars, departed group bars and hidden nameplates must all leave the display.
     -- (the settings window's sample bar is not one of them: its overlay belongs to the preview, which draws and hides it itself)
     for healthBar, o in pairs(overlays) do
         if not seen[healthBar] and not o.sample then hideOverlay(o) end
@@ -651,6 +787,8 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 for event in pairs(UNIT_EVENTS) do frame:RegisterEvent(event) end
 
 frame:SetScript("OnEvent", function(self, event, arg1)
@@ -670,6 +808,18 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         return
     end
     if not settings then return end
+    if event == "NAME_PLATE_UNIT_REMOVED" then
+        if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" and type(arg1) == "string" then
+            local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
+            local bar = nameplateHealthBar(plate)
+            if bar then hideOverlay(overlays[bar]) end
+        end
+        return
+    end
+    if event == "NAME_PLATE_UNIT_ADDED" then
+        if settings.nameplates then updateAll() end
+        return
+    end
     if UNIT_EVENTS[event] then
         -- The events fire for every unit and every change; one bounded pass on the tick keeps
         -- the group scans off the event path (a 40-man health tick storm stays cheap).
@@ -735,8 +885,29 @@ function ns.Probe()
         end
     end
     for i = 1, 4 do line("party" .. i) end
+    for _, entry in ipairs(nameplateBars()) do
+        local own = readIncoming(entry.unit, false)
+        local all = readIncoming(entry.unit, true)
+        local isTarget = ask(UnitIsUnit, entry.unit, "target") == true
+        local hasIncoming = isSecret(own) or (type(own) == "number" and own > 0)
+            or isSecret(all) or (type(all) == "number" and all > 0)
+        if isTarget or hasIncoming then line(entry.unit) end
+    end
     for _, text in ipairs(lines) do print(text) end
     return lines
+end
+
+local function findNameplateBar(unit)
+    local plates = nameplateBars()
+    for _, entry in ipairs(plates) do
+        if unit == "nameplate" then
+            if ask(UnitIsUnit, entry.unit, "target") == true then return entry.unit, entry.bar end
+        elseif entry.unit == unit then
+            return entry.unit, entry.bar
+        end
+    end
+    if unit == "nameplate" and plates[1] then return plates[1].unit, plates[1].bar end
+    return nil, nil
 end
 
 if BIT.RegisterCommand then
@@ -745,23 +916,32 @@ if BIT.RegisterCommand then
     BIT.RegisterCommand("healdebug", function(unit)
         if not unit or unit == "" then unit = "player" end
         local bars = { player = playerBar, target = targetBar, focus = focusBar, targettarget = targetTargetBar }
-        if not bars[unit] then print("/upt healdebug player|target|focus|targettarget") return end
+        local resolvedUnit, bar, enabledKey = unit, nil, unit
+        if bars[unit] then
+            bar = bars[unit]()
+        elseif unit == "nameplate" or unit:match("^nameplate%d+$") then
+            resolvedUnit, bar = findNameplateBar(unit)
+            enabledKey = "nameplates"
+            if not resolvedUnit then print("No matching nameplate visible.") return end
+        else
+            print("/upt healdebug player|target|focus|targettarget|nameplate")
+            return
+        end
         if not ns.Hots then print("Hots module not loaded") return end
-        for _, text in ipairs(ns.Hots.Debug(unit)) do print(text) end
+        for _, text in ipairs(ns.Hots.Debug(resolvedUnit)) do print(text) end
         -- what the client itself projects for the unit (a HoT's next tick may be in it) and what the bar can show
-        print(string.format("%s: client incoming own %s, all %s; health %s / %s; horizon used %s", unit,
-            probeValue(readIncoming(unit, false)), probeValue(readIncoming(unit, true)),
-            probeValue(ask(UnitHealth, unit)), probeValue(ask(UnitHealthMax, unit)),
+        print(string.format("%s: client incoming own %s, all %s; health %s / %s; horizon used %s", resolvedUnit,
+            probeValue(readIncoming(resolvedUnit, false)), probeValue(readIncoming(resolvedUnit, true)),
+            probeValue(ask(UnitHealth, resolvedUnit)), probeValue(ask(UnitHealthMax, resolvedUnit)),
             tostring(ns.HotHorizon())))
-        local bar = bars[unit]()
         local o = type(bar) == "table" and overlays[bar] or nil
         local function safe(value)
             if isSecret(value) then return "SECRET" end
             return tostring(value)
         end
         local function shown(f) local ok, v = pcall(f.IsShown, f) return ok and safe(v) or "?" end
-        print(string.format("%s bar=%s width=%s overlay=%s enabled=%s", unit, tostring(bar),
-            type(bar) == "table" and safe(ask(bar.GetWidth, bar)) or "-", o and "yes" or "no", tostring(settings and settings[unit])))
+        print(string.format("%s bar=%s width=%s overlay=%s enabled=%s", resolvedUnit, tostring(bar),
+            type(bar) == "table" and safe(ask(bar.GetWidth, bar)) or "-", o and "yes" or "no", tostring(settings and settings[enabledKey])))
         if o and o.label then
             local okText, text = pcall(o.label.GetText, o.label)
             print("number label: shown=" .. shown(o.label) .. " text=" .. (okText and safe(text) or "?")

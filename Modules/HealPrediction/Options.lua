@@ -123,6 +123,8 @@ local function buildSettings(parent)
         "Blizzard's classic party frames and the compact party members."), y)
     y = place(checkRow(parent, "Show on raid frames", "raid",
         "The compact raid members (CompactRaidFrameContainer), including the EllesmereUI raid members."), y)
+    y = place(checkRow(parent, "Show on nameplates", "nameplates",
+        "Incoming heals and your HoTs on accessible nameplates."), y)
     y = section(parent, y, "THE NUMBERS")
     y = place(checkRow(parent, "All healers", "allHealers",
         "Ask the client for its total incoming healing (every healer it tracks) instead of only your "
@@ -202,13 +204,19 @@ local function buildPreview(pane)
     local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 122)
     scene:SetPoint("TOP", pane, "TOP", 0, -44)
 
-    -- The frame the sample sits on: target, player or party, each with its own "Show on" switch.
+    -- The frame the sample sits on: target, player, party or nameplate, each with its own "Show on" switch.
     local kits = {
         target = BIT.UI.Preview.TargetFrame(scene, { name = "Murloc Raider", level = "12", health = 45 }),
         player = BIT.UI.Preview.PlayerFrame(scene, { name = "You", health = 45 }),
         party = BIT.UI.Preview.PartyBar(scene, { name = "Kaya", width = 190, health = 45 }),
+        nameplates = BIT.UI.Preview.Nameplate(scene, { name = "Kaya", level = "12", health = 45, hostile = false }),
     }
-    local FRAMES = { { id = "target", label = "Target" }, { id = "player", label = "Player" }, { id = "party", label = "Party" } }
+    local FRAMES = {
+        { id = "target", label = "Target" },
+        { id = "player", label = "Player" },
+        { id = "party", label = "Party" },
+        { id = "nameplates", label = "Nameplate" },
+    }
     local which = "target"
     local mock = kits.target
     for id, kit in pairs(kits) do
@@ -223,6 +231,7 @@ local function buildPreview(pane)
         target = "Show on target frame",
         player = "Show on player frame",
         party = "Show on party frames",
+        nameplates = "Show on nameplates",
     }
     local state = { health = 45, heal = 20, others = 10 }
     local sampleHotTotal, sampleHotDuration = 30, 12
@@ -313,7 +322,7 @@ local function buildPreview(pane)
     local left = 0
     for _, entry in ipairs(FRAMES) do
         local label = BIT.L(entry.label)
-        local button = BIT.UI.Button(switch, label, 66, function()
+        local button = BIT.UI.Button(switch, label, 54, function()
             if which == entry.id then return end
             if ns.HideSample then ns.HideSample(mock.bar) end
             kits[which].frame:Hide()
@@ -323,12 +332,12 @@ local function buildPreview(pane)
             redraw()
         end)
         local fs = button.GetFontString and button:GetFontString()
-        local w = math.max(66, math.ceil(fs and fs.GetStringWidth and fs:GetStringWidth() or 0) + 18)
+        local w = math.max(54, math.ceil(fs and fs.GetStringWidth and fs:GetStringWidth() or 0) + 14)
         button:SetSize(w, 20)
         button:SetPoint("TOPLEFT", switch, "TOPLEFT", left, 0)
         button:SetAlpha(entry.id == which and 1 or 0.55)
         switchButtons[entry.id] = button
-        left = left + w + 4
+        left = left + w + 3
     end
 
     -- The two sliders are the sample's own numbers, never settings.
@@ -432,7 +441,7 @@ end
 if BIT.RegisterTab then
     BIT.RegisterTab("HealPrediction", {
         title = "Heal prediction",
-        summary = "Incoming healing on player, target, focus, target-of-target, party and raid frames "
+        summary = "Incoming healing on player, target, focus, target-of-target, party, raid frames and nameplates "
             .. "(native direct heals and estimates for your own HoTs).",
         width = WINDOW_WIDTH, height = WINDOW_HEIGHT,
         build = function(parent)

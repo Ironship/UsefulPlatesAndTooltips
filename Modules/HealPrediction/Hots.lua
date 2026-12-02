@@ -198,6 +198,9 @@ local function recipientKey(targetName)
         for _, unit in ipairs({ "player", "target", "focus", "targettarget", "mouseover" }) do consider(unit) end
         for i = 1, 4 do consider("party" .. i) end
         for i = 1, 40 do consider("raid" .. i) end
+        if not found and not ambiguous then
+            for i = 1, 40 do consider("nameplate" .. i) end
+        end
         if ambiguous then return end
         if found then return found, alias end
         if named:find("-", 1, true) then return named, named end

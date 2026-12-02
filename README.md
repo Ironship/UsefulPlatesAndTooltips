@@ -40,7 +40,7 @@ Tracks your active DoTs on enemy nameplates and unit frames with remaining damag
 ## Shields & Incoming Heal Prediction (`ShieldsInfo` & `HealPrediction`)
 
 *   **Shield Overlays (`ShieldsInfo`):** Remaining absorb amounts displayed cleanly across player, target, focus, group, and nameplate health bars (combat-safe with secret HP/absorb values).
-*   **Incoming Heals (`HealPrediction`):** Client incoming-heal projection (`UnitGetIncomingHeals`), optional **All healers** band, targeted HoT estimates, and active **food/drink** health and mana projections on player, target, focus, target-of-target, party, and raid frames.
+*   **Incoming Heals (`HealPrediction`):** Client incoming-heal projection (`UnitGetIncomingHeals`), optional **All healers** band, targeted HoT estimates, and active **food/drink** health and mana projections on player, target, focus, target-of-target, party, raid frames, and nameplates.
 
 ![Shields and Heals on Nameplates](https://media.forgecdn.net/attachments/description/1724766/description_907b1f29-ed5f-4c90-92a7-c1178a630c92.png)
 

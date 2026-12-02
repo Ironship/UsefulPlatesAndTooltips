@@ -14,6 +14,7 @@ local api = { API_VERSION = 1 }
 local WATCHED = { "player", "target", "focus", "targettarget" }
 for i = 1, 4 do WATCHED[#WATCHED + 1] = "party" .. i end
 for i = 1, 40 do WATCHED[#WATCHED + 1] = "raid" .. i end
+for i = 1, 40 do WATCHED[#WATCHED + 1] = "nameplate" .. i end
 
 local lastSeen = {}
 local dirtyUnits = {}
