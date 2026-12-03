@@ -126,9 +126,11 @@ Modules\ResourceDing\Mana.lua
 Modules\ResourceDing\Settings.lua
 
 Modules\Range\Range.lua
+Modules\Range\Options.lua
 
 # Remaining absorbs on unit frames and nameplates (no floating HUD)
 Modules\ShieldsInfo\ShieldsInfo.lua
+Modules\ShieldsInfo\Options.lua
 
 # Incoming-heal projection (the client's own UnitGetIncomingHeals), redrawn on Blizzard's frames
 Modules\HealPrediction\Core.lua
@@ -138,6 +140,7 @@ Modules\HealPrediction\API.lua
 
 # Hunter-specific range ladder, beside the existing class range marker
 Modules\HunterRangeFinder\HunterRangeFinder.lua
+Modules\HunterRangeFinder\Options.lua
 
 # TriggerGlow (experimental): a glow on the action bar button of a spell whose moment has come
 Modules\TriggerGlow\Data.lua
