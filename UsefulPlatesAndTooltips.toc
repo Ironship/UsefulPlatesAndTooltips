@@ -66,6 +66,8 @@ Modules\SpellDamageInfo\Parser_koKR.lua
 Modules\SpellDamageInfo\Estimate.lua
 Modules\SpellDamageInfo\History.lua
 Modules\SpellDamageInfo\Core.lua
+Modules\SpellDamageInfo\ActionButtons.lua
+Modules\SpellDamageInfo\Tooltip.lua
 Modules\SpellDamageInfo\API.lua
 Modules\SpellDamageInfo\Options.lua
 
