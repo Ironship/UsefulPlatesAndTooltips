@@ -292,6 +292,12 @@ function Looks.Rgb(id)
     return nil
 end
 
+-- r, g, b, a (0..1) of a palette name or "#rrggbb" id, falling back to `fallbackId` (default "white").
+function Looks.Rgba(id, opacityPercent, fallbackId)
+    local rgb = Looks.Rgb(id) or Looks.Rgb(fallbackId or "white") or { 1, 1, 1 }
+    return rgb[1], rgb[2], rgb[3], (tonumber(opacityPercent) or 100) / 100
+end
+
 -- The palette as a menu list: `extra` entries (a module's "Spell school") first, "Custom colour..." last. A new
 -- table every call, so a module can add its own rows without touching the shared palette.
 function Looks.ColorList(extra)

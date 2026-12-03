@@ -989,7 +989,8 @@ end
 ---------------------------------------------------------------------------------------------
 
 local function colorOf(id, opacityPercent)
-    local rgb = COLOR_BY_ID[id] or (BIT.Looks and BIT.Looks.Rgb(id)) or COLOR_BY_ID.white
+    if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(id, opacityPercent, "white") end
+    local rgb = COLOR_BY_ID[id] or COLOR_BY_ID.white
     return rgb[1], rgb[2], rgb[3], (opacityPercent or 100) / 100
 end
 
@@ -1352,7 +1353,7 @@ local function attach()
 end
 
 -- Keeps our frames above everything on the target frame; Blizzard can re-layer it at any time.
-local STRATA_RANK = {
+local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
 local layerCheckedAt, lastStrata, lastLevel = 0, nil, nil

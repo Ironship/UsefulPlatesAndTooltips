@@ -241,18 +241,8 @@ local function auraForceRow(parent, entry, tooltip)
         end, tooltip, function(s) return s.useAuras end)
 end
 
--- A section header, with room above it once there is something above it.
-local function section(parent, y, text)
-    if y > 0 then y = y + 8 end
-    return place(BIT.UI.Header(parent, text), y, 28)
-end
-
--- A wrapped note; the next row starts below its measured height.
-local NOTE_WIDTH = 470
-local function noteRow(parent, y, text)
-    local row = BIT.UI.Note(parent, text, NOTE_WIDTH)
-    return place(row, y + 4, row:GetHeight() + 10)
-end
+local section = BIT.UI.PlaceSection
+local noteRow = BIT.UI.PlaceNote
 
 local function colorList(school)
     return BIT.Looks.ColorList(school and { { id = "school", label = "Spell school" } } or nil)

@@ -203,45 +203,23 @@ local function applyPreset(preset)
   styleChanged()
 end
 
-local resetButton
+local resetButton, subTabs
 local function selectTab(tab)
-  closeMenu()
-  activeTab = tab
-  for _, other in ipairs(tabs) do
-    local selected = other == tab
-    other.column:SetShown(selected)
-    BIT.UI.TabSelected(other.button, selected)
-  end
-  if resetButton then resetButton:SetShown(not (tab and tab.hasOwnReset)) end
+  if subTabs then subTabs:Select(tab) end
 end
 
 -- A tab whose methods add rows top to bottom and remember the setting keys, for "Reset this
--- tab". A tab may add resetExtra for the style keys its rows write. Every tab uses the shared
--- UI.ScrollColumn so overflow gets the same vertical scrollbar as every other module.
+-- tab". A tab may add resetExtra for the style keys its rows write.
 local function addTab(name, area)
-  local tab = { keys = {}, y = 0 }
-  local column = BIT.UI.ScrollColumn(area)
-  column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-  column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-  column:Hide()
-  local inner = column.content
-  tab.column, tab.content, tab.inner = column, column.scroll, inner
-
-  local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
-  button:SetText(name)
-  button.text = button:GetFontString()
-  button:SetSize(BIT.UI.TabWidth(button.text), 26)
-  button.text:SetPoint("CENTER")
-  BIT.UI.SkinTabButton(button, button.text)
-  local previous = tabs[#tabs]
-  if previous then
-    button:SetPoint("LEFT", previous.button, "RIGHT", BIT.UI.TAB_GAP, 0)
-  else
-    button:SetPoint("TOPLEFT", area, "TOPLEFT", 8, -8)
+  if not subTabs then
+    subTabs = BIT.UI.SubTabs(area, {
+      list = tabs,
+      getResetButton = function() return resetButton end,
+      onSelect = function(tab) closeMenu(); activeTab = tab end,
+    })
   end
-  button:SetScript("OnClick", function() selectTab(tab) end)
-  tab.button = button
-
+  local tab = subTabs:Add(name, { raw = true })
+  local inner = tab.inner
   local function place(row, height, key)
     row:SetPoint("TOPLEFT", inner, "TOPLEFT", 0, -tab.y)
     tab.y = tab.y + math.max(height or ROW_HEIGHT, type(row.GetHeight) == "function" and row:GetHeight() or 0)
@@ -249,19 +227,9 @@ local function addTab(name, area)
     return row
   end
   function tab:add(row, height, key) return place(row, height, key) end
-  function tab:header(text)
-    if self.y > 0 then self.y = self.y + 8 end
-    local row = BIT.UI.Header(self.inner, text)
-    row:SetPoint("TOPLEFT", self.inner, "TOPLEFT", 6, -self.y)
-    row:SetPoint("RIGHT", self.inner, "RIGHT", -6, 0)
-    self.y = self.y + 24
-    return row
-  end
-  function tab:gap(n) self.y = self.y + (n or 8) end
-  -- The scroll child grows to the rows just added; a tab that fits never scrolls.
-  function tab:finish() self.column:Fit(math.max(self.y + 12, 1)) end
-
-  tabs[#tabs + 1] = tab
+  function tab:header(text) return self:Header(text) end
+  function tab:gap(n) self:Gap(n) end
+  function tab:finish() self:Finish() end
   return tab
 end
 

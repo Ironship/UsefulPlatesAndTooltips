@@ -639,3 +639,81 @@ function UI.PlaceNote(parent, y, text, width)
   local note = UI.Note(parent, text, width or 470)
   return UI.PlaceRow(note, y + 4, note:GetHeight() + 10)
 end
+
+-- Shared sub-tab strip + scroll columns inside a module's right-hand settings area.
+-- opts: { topInset, bottomInset, tabHeight, perRow, list, onSelect, getResetButton }
+-- Returns a host:
+--   host:Add(label, tabOpts) -> tab { name, button, column, scroll, content, inner, keys, y, :Header(text), :Gap(n), :Finish() }
+--   host:Select(tabOrIndex)
+--   host:Active()
+function UI.SubTabs(area, opts)
+  opts = opts or {}
+  local topInset = opts.topInset or 40
+  local bottomInset = opts.bottomInset or 40
+  local tabHeight = opts.tabHeight or 26
+  local perRow = opts.perRow
+  local tabs = opts.list or {}
+  local host = { tabs = tabs }
+
+  function host:Select(tab)
+    if type(tab) == "number" then tab = tabs[tab] end
+    if not tab then return end
+    self.active = tab
+    for _, other in ipairs(tabs) do
+      local selected = other == tab
+      other.column:SetShown(selected)
+      UI.TabSelected(other.button, selected)
+      if other.footer then other.footer:SetShown(selected) end
+    end
+    local resetBtn = opts.getResetButton and opts.getResetButton() or opts.resetButton
+    if resetBtn then resetBtn:SetShown(not tab.hasOwnReset) end
+    if opts.onSelect then opts.onSelect(tab) end
+  end
+
+  function host:Active()
+    return self.active
+  end
+
+  function host:Add(label, tabOpts)
+    tabOpts = tabOpts or {}
+    local tab = { name = label, keys = {}, y = 0 }
+    local column = UI.ScrollColumn(area)
+    column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -topInset)
+    column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, bottomInset)
+    column:Hide()
+    tab.column, tab.scroll, tab.content, tab.inner = column, column.scroll, column.content, column.content
+
+    local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
+    button:SetText(tabOpts.raw and label or BIT.L(label))
+    button.text = button:GetFontString()
+    button.caption = button.text
+    button:SetSize(UI.TabWidth(button.text), tabHeight)
+    button.text:SetPoint("CENTER")
+    UI.SkinTabButton(button, button.text)
+    local previous = tabs[#tabs]
+    if previous and (not perRow or (#tabs % perRow ~= 0)) then
+      button:SetPoint("LEFT", previous.button, "RIGHT", UI.TAB_GAP, 0)
+    else
+      local row = perRow and math.floor(#tabs / perRow) or 0
+      button:SetPoint("TOPLEFT", area, "TOPLEFT", 8, -8 - row * tabHeight)
+    end
+    button:SetScript("OnClick", function() host:Select(tab) end)
+    tab.button = button
+
+    function tab:Header(text)
+      if self.y > 0 then self.y = self.y + 8 end
+      local row = UI.Header(self.content, text)
+      row:SetPoint("TOPLEFT", self.content, "TOPLEFT", 6, -self.y)
+      row:SetPoint("RIGHT", self.content, "RIGHT", -6, 0)
+      self.y = self.y + 24
+      return row
+    end
+    function tab:Gap(n) self.y = self.y + (n or 8) end
+    function tab:Finish() self.column:Fit(math.max(self.y + 12, 1)) end
+
+    tabs[#tabs + 1] = tab
+    return tab
+  end
+
+  return host
+end

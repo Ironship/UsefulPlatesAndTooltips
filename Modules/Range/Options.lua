@@ -161,41 +161,20 @@ end
 -- Tabs
 ---------------------------------------------------------------------------------------------
 
+local subTabs
 local function selectTab(tab)
-  activeTab = tab
-  for _, other in ipairs(tabs) do
-    local selected = other == tab
-    other.column:SetShown(selected)
-    BIT.UI.TabSelected(other.button, selected)
-    if other.footer then other.footer:SetShown(selected) end
-  end
+  if subTabs then subTabs:Select(tab) end
 end
 
 -- A tab whose methods add rows top to bottom and remember the setting keys, for "Reset this tab".
 local function addTab(name)
-  local area = window.settingsArea
-  local tab = { keys = {}, y = 0 }
-  tab.column = BIT.UI.ScrollColumn(area)
-  tab.column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-  tab.column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-  tab.column:Hide()
-  tab.content = tab.column.content
-
-  local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
-  button:SetText(BIT.L(name))
-  button.text = button:GetFontString()
-  button:SetSize(BIT.UI.TabWidth(button.text), 26)
-  button.text:SetPoint("CENTER")
-  BIT.UI.SkinTabButton(button, button.text)
-  local previous = tabs[#tabs]
-  if previous then
-    button:SetPoint("LEFT", previous.button, "RIGHT", BIT.UI.TAB_GAP, 0)
-  else
-    button:SetPoint("TOPLEFT", area, "TOPLEFT", 8, -8)
+  if not subTabs then
+    subTabs = BIT.UI.SubTabs(window.settingsArea, {
+      list = tabs,
+      onSelect = function(tab) activeTab = tab end,
+    })
   end
-  button:SetScript("OnClick", function() selectTab(tab) end)
-  tab.button = button
-
+  local tab = subTabs:Add(name)
   local function place(row, key)
     row:SetPoint("TOPLEFT", tab.content, "TOPLEFT", 0, -tab.y)
     tab.y = tab.y + (row.standard and row:GetHeight() or ROW_HEIGHT)
@@ -206,10 +185,8 @@ local function addTab(name)
   function tab:slider(key, ...) return place(slider(self.content, key, ...), key) end
   function tab:choice(key, ...) return place(choice(self.content, key, ...), key) end
   function tab:edit(key, ...) return place(editRow(self.content, key, ...), key) end
-  function tab:gap() self.y = self.y + 8 end
-  function tab:finish() self.column:Fit(math.max(self.y + 12, 1)) end
-
-  table.insert(tabs, tab)
+  function tab:gap() self:Gap(8) end
+  function tab:finish() self:Finish() end
   return tab
 end
 

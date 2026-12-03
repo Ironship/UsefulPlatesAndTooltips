@@ -98,7 +98,8 @@ function ns.HotHorizon()
 end
 
 local function colorOf(id, opacityPercent)
-    local rgb = COLOR_BY_ID[id] or (BIT.Looks and BIT.Looks.Rgb(id)) or COLOR_BY_ID.green
+    if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(id, opacityPercent, "green") end
+    local rgb = COLOR_BY_ID[id] or COLOR_BY_ID.green
     return rgb[1], rgb[2], rgb[3], (tonumber(opacityPercent) or 100) / 100
 end
 ns.ColorOf = colorOf

@@ -521,40 +521,18 @@ BIT.RegisterTab("StatsInfo", {
 
     local tabs, active = {}, nil
     local resetButton
-    local function selectTab(tab)
-      if not tab then return end
-      if BIT.Looks and BIT.Looks.ClosePickList then BIT.Looks.ClosePickList() end
-      active = tab
-      for _, other in ipairs(tabs) do
-        local on = other == tab
-        -- Show/Hide under pcall, one tab at a time: a raising widget must not leave two contents up.
-        pcall(on and other.column.Show or other.column.Hide, other.column)
-        pcall(UI.TabSelected, other.button, on)
-      end
-      if resetButton then resetButton:SetShown(#tab.keys > 0) end
-    end
+    local subTabs = UI.SubTabs(area, {
+      list = tabs,
+      onSelect = function(tab)
+        if BIT.Looks and BIT.Looks.ClosePickList then BIT.Looks.ClosePickList() end
+        active = tab
+        if resetButton then resetButton:SetShown(#tab.keys > 0) end
+      end,
+    })
+    local function selectTab(tab) subTabs:Select(tab) end
     local function addTab(name)
-      local tab = { keys = {}, y = 0 }
-      tab.column = UI.ScrollColumn(area)
-      tab.column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-      tab.column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-      tab.column:Hide()
-      tab.content = tab.column.content
-      local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
-      -- "caption", not "text": the settings read a frame's .text as the string it shows
-      button:SetText(BIT.L(name))
-      button.caption = button:GetFontString()
-      button:SetSize(UI.TabWidth(button.caption), 26)
-      button.caption:SetPoint("CENTER")
-      UI.SkinTabButton(button, button.caption)
-      local previous = tabs[#tabs]
-      if previous then
-        button:SetPoint("LEFT", previous.button, "RIGHT", UI.TAB_GAP, 0)
-      else
-        button:SetPoint("TOPLEFT", area, "TOPLEFT", 8, -8)
-      end
-      button:SetScript("OnClick", function() selectTab(tab) end)
-      tab.button = button
+      local tab = subTabs:Add(name)
+      tab.button.text = nil -- keep .caption only: settings search reads a frame's .text
 
       function tab:place(row, height)
         self.y = UI.PlaceRow(row, self.y, row.standard and row:GetHeight() or height or 26)
@@ -596,8 +574,7 @@ BIT.RegisterTab("StatsInfo", {
         row:SetHeight(h)
         return self:place(row, h + 8)
       end
-      function tab:finish() self.column:Fit(self.y + 12) end
-      tabs[#tabs + 1] = tab
+      function tab:finish() self:Finish() end
       return tab
     end
 

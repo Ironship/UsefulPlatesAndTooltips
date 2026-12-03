@@ -386,7 +386,7 @@ end
 -- Mob GUIDs are secret in Forever's instances (Does It Die PR #8, verified in a dungeon), but a mob keeps its
 -- nameplate token from NAME_PLATE_UNIT_ADDED to NAME_PLATE_UNIT_REMOVED, and C_NamePlate.GetNamePlateForUnit
 -- still finds the target's plate. So the token stands in for the GUID while the plate is up; the nameplate events
--- drop its DoTs before the token goes to another mob. A field on ns: this chunk is at Lua 5.1's 200-local limit.
+-- drop its DoTs before the token goes to another mob. A field on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._plateTokenFor(unit)
     if type(unit) == "string" and unit:match("^nameplate%d+$") then return unit end
     if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
@@ -748,7 +748,7 @@ end
 -- Readable SENT name, Forever. Same rule as Retail.Recipient: the name must pick one
 -- attackable unit among target, softenemy, mouseover and focus. Two keys, or a match
 -- whose key can't be read, is unknown. A field on ns: this chunk is at Lua 5.1's
--- 200-local limit, so it cannot gain another local function.
+-- Lua 5.1 local budget (kept on ns for headroom).
 function ns._namedEnemyKey(sentName)
     local matched, hardTarget
     -- targetOverMouseover: the mouseover only counts when nothing else has the name.
@@ -1044,7 +1044,7 @@ end
 -- A stacking DoT cast on a mob that already has it: one more application (up to `cap`), on the running tick
 -- rhythm. The refreshed duration is counted from the latest tick slot, so a partial tick at the very end isn't
 -- counted and the estimate errs low. `previous` is kept so an avoided stack puts it back (removeAvoidedDot).
--- Field on ns: this file is at Lua 5.1's 200-local limit.
+-- Field on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._stackOnto(dot, previous, cap)
     local castAt = dot.appliedAt
     local anchor = previous.firstTickAt or previous.appliedAt
@@ -1349,7 +1349,7 @@ local function onPlayerCast(spellID, castGUID)
     return key, isWaiting(dot)
 end
 
--- Pet DoT casts (Scorpid Poison, DoesItDie PR #55). Kept as a field on ns (file is at Lua 5.1's 200-local limit).
+-- Pet DoT casts (Scorpid Poison, DoesItDie PR #55). Kept as a field on ns (kept on ns to preserve Lua 5.1 local headroom).
 function ns._onPetCast(spellID)
     if ns.Retail or not db or isSecret(spellID) or type(spellID) ~= "number" then return nil end
     local ok, name, desc = pcall(spellNameAndDescription, spellID)
@@ -1644,7 +1644,7 @@ end
 --   plausible size, the first between the missed window and 1.5 s after it. Physical and proc DoTs are left
 --   out (melee white hits keep a rhythm), and without a learned size a hit may be at most twice the
 --   description's share: a Shadow Bolt next to a resisted Corruption must not become its ticks.
--- Field, not local: this file is at Lua's 200-local limit.
+-- Field, not local: kept on ns to preserve Lua 5.1 local headroom.
 function ns.discoverRhythm(dot, name, amount, isCrit, now)
     if dot.firstTickAt or dot.ticksSeen > 0 or isCrit or amount <= 0 or dot.procDot then return false end
     local since = now - dot.appliedAt
@@ -1720,7 +1720,7 @@ local combatFrameHits = {}
 
 -- Forever hides amounts, not schools (DoesItDie #26): match timing without learning damage.
 -- ponytail: foreign hits can consume a hidden tick slot, but physical hits must not move the cast's rhythm.
--- Field, not local: this file is at Lua's 200-local limit.
+-- Field, not local: kept on ns to preserve Lua 5.1 local headroom.
 function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
     local dots = dotsByTarget[key]
     local tracked = dots ~= nil
@@ -1933,7 +1933,7 @@ end
 --   * not there: the cast did not land and the DoT is dropped. Only for spells whose debuff has been read under
 --     the cast's name before (db.auras): a DoT whose debuff carries another name is never judged this way.
 --   * unreadable (secret auras, mob on no unit token): nothing is decided, the outcome events stand alone.
--- Fields on ns: this chunk is at Lua 5.1's 200-local limit.
+-- Fields on ns: kept on ns to preserve Lua 5.1 local headroom.
 ns._auraCheck = { delay = 0.4, giveUp = 3, startSlack = 0.75 }
 
 -- A unit token that currently shows the mob behind `key`, or nil.
@@ -2390,7 +2390,8 @@ local function findById(list, id)
 end
 
 local function colorOf(id, opacityPercent)
-    local rgb = COLOR_BY_ID[id] or (BIT.Looks and BIT.Looks.Rgb(id)) or COLOR_BY_ID.white
+    if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(id, opacityPercent, "white") end
+    local rgb = COLOR_BY_ID[id] or COLOR_BY_ID.white
     return rgb[1], rgb[2], rgb[3], (opacityPercent or 100) / 100
 end
 
@@ -2691,7 +2692,7 @@ end
 
 -- The marker starts at the bar's "no health" end. That is the left edge, except on a bar that drains the other
 -- way: a mirrored unit frame (reverse fill) or X-Perl's inverse bars. "Fill direction" follows the bar or is set
--- by hand. Fields on ns: this chunk is at Lua 5.1's 200-local limit.
+-- by hand. Fields on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._markerReversed()
     if db.fillDirection == "rtl" then return true end
     if db.fillDirection == "ltr" or previewHost or not healthBar then return false end
@@ -3047,7 +3048,7 @@ local function attach()
     return portrait ~= nil
 end
 
-local STRATA_RANK = {
+local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
 

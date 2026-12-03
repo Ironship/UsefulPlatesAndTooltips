@@ -49,7 +49,7 @@ end
 
 -- Highest strata/level anywhere in the focus frame: the bar's own level isn't enough, since Blizzard's focus frame
 -- (like the target frame) has art layered far above its health bar, and can re-layer it any time.
-local STRATA_RANK = {
+local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
 local layerCheckedAt, layerBar, topStrata, topLevel, slowLayerLogged = -math.huge, nil, nil, nil, false
