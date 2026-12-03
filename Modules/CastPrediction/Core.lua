@@ -17,30 +17,41 @@
 local ADDON_NAME, BIT = ...
 local ns = BIT.Module("CastPrediction")
 
-local UPDATE_INTERVAL = 0.1
-local MAX_PLATES = 40
-local CAST_MAX_SECONDS = 15 -- a lost end event never leaves a marker behind
-local CAST_STOP_GRACE = 0.5 -- STOP and SUCCEEDED can arrive in either order, a hair apart
-local PROJECTILE_GRACE = 1.5 -- keep the marker after a successful cast while the hit flies in
-local LANDED_GRACE = 0.35 -- a landed hit flashes and the marker lingers this long
-local RECHECK = 5 -- re-read a spell's description no more often than this
+local CFG = {
+    UPDATE_INTERVAL = 0.1,
+    MAX_PLATES = 40,
+    CAST_MAX_SECONDS = 15,
+    CAST_STOP_GRACE = 0.5,
+    PROJECTILE_GRACE = 1.5,
+    LANDED_GRACE = 0.35,
+    RECHECK = 5,
+    LEARN_TOLERANCE = 0.35,
+    LEARN_FLOOR = 0.2,
+    LEARN_SHRINK = 2,
+    LEARN_SCHEMA = 2,
+    LEARNED_LINES_MAX = 40,
+    COMBAT_FRAME = 0.05,
+    MAX_LOG = 500,
+    AVOID_LOOKBACK = 0.25,
+    HIDDEN_HIT_WINDOW = 0.25,
+    KILL_BAR_LENGTH = 10000,
+    DOT_GATE_LENGTH = 9999,
+    FALLBACK_PLATE_LEVEL = 200,
+    FINISHER_SCAN_EVERY = 5,
+    CRIT_MIN_RATIO = 1.3,
+    CRIT_MAX_RATIO = 2.3,
+    LEARN_MIN_FACTOR = 0.25,
+    LEARN_MAX_FACTOR = 4,
+}
+
 -- Calibration from UNIT_COMBAT hits: a hit is this spell's when its amount sits within the
 -- predicted range with tolerance, or within the crit band of the prediction (crits still count
 -- as "landed", they just never teach the estimate).
-local LEARN_TOLERANCE = 0.35
-local CRIT_MIN_RATIO, CRIT_MAX_RATIO = 1.3, 2.3
 -- The learned factor of a spell is the running mean of what its hits say (each hit a sample of the true factor),
 -- weighted 1/n until LEARN_FLOOR, so a long-lived factor still follows gear and buff changes (a smaller floor
 -- steadies it, a larger one follows a change sooner: 0.2 is about nine hits' memory). LEARN_SHRINK is how many
 -- samples' worth of "no information" (a factor of 1) a cast's number is pulled toward: one hit of a spell that rolls
 -- 14-23 must not swing the estimate by the full roll.
-local LEARN_FLOOR = 0.2
-local LEARN_SHRINK = 2
-local LEARN_MIN_FACTOR, LEARN_MAX_FACTOR = 0.25, 4
-local LEARN_SCHEMA = 2 -- entries saved by the first versions carry no `v`: see ensureDB
-local LEARNED_LINES_MAX = 40 -- chat lines /upt castpred learned prints
-local COMBAT_FRAME = 0.05 -- two UNIT_COMBAT events this close are one hit on several unit tokens
-local MAX_LOG = 500
 
 -- School names (SpellDamageInfo's parser) to the bit the combat log/UNIT_COMBAT reports.
 local SCHOOL_MASKS = {
@@ -166,7 +177,7 @@ end
 local function trace(msg)
     if not settings then return end
     table.insert(settings.log, string.format("%.1f %s", GetTime(), msg))
-    if #settings.log > MAX_LOG then table.remove(settings.log, 1) end
+    if #settings.log > CFG.MAX_LOG then table.remove(settings.log, 1) end
     if settings.debug then print("|cff888888" .. msg .. "|r") end
 end
 ns.trace = trace
@@ -359,7 +370,7 @@ local function buildView(spellID, channel)
     if isSecret(spellID) or type(spellID) ~= "number" then return false end
     local cacheKey = channel and (spellID .. ":channel") or spellID
     local cached = viewCache[cacheKey]
-    if cached and not isSecret(cached.checked) and GetTime() - cached.checked < RECHECK then
+    if cached and not isSecret(cached.checked) and GetTime() - cached.checked < CFG.RECHECK then
         return cached.view
     end
     local module = sdi()
@@ -440,8 +451,8 @@ local function learnedSamples(spellID)
 end
 
 local function clampFactor(factor)
-    if factor < LEARN_MIN_FACTOR then return LEARN_MIN_FACTOR end
-    if factor > LEARN_MAX_FACTOR then return LEARN_MAX_FACTOR end
+    if factor < CFG.LEARN_MIN_FACTOR then return CFG.LEARN_MIN_FACTOR end
+    if factor > CFG.LEARN_MAX_FACTOR then return CFG.LEARN_MAX_FACTOR end
     return factor
 end
 
@@ -465,7 +476,7 @@ local function factorFor(spellID)
     local entry = learnedEntry(spellID)
     local own, samples = entry and tonumber(entry.factor), entry and tonumber(entry.samples) or 0
     if not own or samples <= 0 then return 1 end
-    return clampFactor((own * samples + LEARN_SHRINK) / (samples + LEARN_SHRINK))
+    return clampFactor((own * samples + CFG.LEARN_SHRINK) / (samples + CFG.LEARN_SHRINK))
 end
 
 -- The prediction the marker shows: { min, max, value } scaled by what earlier hits taught, by
@@ -521,7 +532,7 @@ local function noteRefused(spellID)
     if not learnsFrom(spellID) then return end
     local entry = learnedEntry(spellID)
     if not entry then
-        entry = { factor = 1, samples = 0, v = LEARN_SCHEMA }
+        entry = { factor = 1, samples = 0, v = CFG.LEARN_SCHEMA }
         settings.learned[spellID] = entry
     end
     entry.refused = (tonumber(entry.refused) or 0) + 1
@@ -542,13 +553,13 @@ local function noteHit(spellID, amount, isCrit, expected, applied)
     local ratio = amount / expected
     -- Outside the window it is someone else's damage or a wildly different rank; refuse it
     -- (crits already left above: only the marked CRITICAL flag is trusted for those).
-    if ratio < 1 - LEARN_TOLERANCE or ratio > 1 + LEARN_TOLERANCE then
+    if ratio < 1 - CFG.LEARN_TOLERANCE or ratio > 1 + CFG.LEARN_TOLERANCE then
         noteRefused(spellID)
         return
     end
     local entry = learnedEntry(spellID)
     if not entry then
-        entry = { factor = 1, samples = 0, v = LEARN_SCHEMA }
+        entry = { factor = 1, samples = 0, v = CFG.LEARN_SCHEMA }
         settings.learned[spellID] = entry
     end
     local target = clampFactor(ratio * (tonumber(applied) or 1))
@@ -557,11 +568,11 @@ local function noteHit(spellID, amount, isCrit, expected, applied)
     if samples == 1 then
         own = target
     else
-        own = own + (target - own) * math.max(1 / samples, LEARN_FLOOR)
+        own = own + (target - own) * math.max(1 / samples, CFG.LEARN_FLOOR)
     end
     entry.factor = clampFactor(own)
     entry.samples = samples
-    entry.v = LEARN_SCHEMA
+    entry.v = CFG.LEARN_SCHEMA
     trace(string.format("LEARN %s: hit %d vs expected %d -> factor %.2f (%d sample(s))",
         spellName(spellID) or tostring(spellID), math.floor(amount + 0.5), math.floor(expected + 0.5),
         entry.factor, entry.samples))
@@ -578,8 +589,8 @@ function ns.LearnedLines()
     end
     table.sort(ids)
     for index, id in ipairs(ids) do
-        if index > LEARNED_LINES_MAX then
-            lines[#lines + 1] = string.format(BIT.L("... and %d more"), #ids - LEARNED_LINES_MAX)
+        if index > CFG.LEARNED_LINES_MAX then
+            lines[#lines + 1] = string.format(BIT.L("... and %d more"), #ids - CFG.LEARNED_LINES_MAX)
             break
         end
         local entry = settings.learned[id]
@@ -658,7 +669,7 @@ local function findRecipient(name)
         if not (unit == "softenemy" and hardTarget) and not consider(unit) then return nil end
     end
     if found then return found end
-    for i = 1, MAX_PLATES do
+    for i = 1, CFG.MAX_PLATES do
         if not consider("nameplate" .. i) then return nil end
     end
     return found
@@ -674,7 +685,7 @@ local function findUnitByKey(key)
     for _, unit in ipairs({ "target", "focus", "mouseover", "softenemy" }) do
         if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
     end
-    for i = 1, MAX_PLATES do
+    for i = 1, CFG.MAX_PLATES do
         local unit = "nameplate" .. i
         if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
     end
@@ -723,7 +734,7 @@ local function onCastSent(targetName, castGUID, spellID)
     if not unit then key = nil end
     local now = GetTime()
     for oldToken, sent in pairs(recipients) do
-        if now - sent.at > CAST_MAX_SECONDS then recipients[oldToken] = nil end
+        if now - sent.at > CFG.CAST_MAX_SECONDS then recipients[oldToken] = nil end
     end
     recipients[token] = { key = key, at = now }
 end
@@ -797,8 +808,6 @@ end
 -- in another school is someone else's. Taking another's avoid for ours only ends a marker a moment early.
 local AVOIDS = { MISS = true, RESIST = true, IMMUNE = true, REFLECT = true, EVADE = true,
     DODGE = true, PARRY = true, DEFLECT = true }
-local AVOID_LOOKBACK = 0.25
-local HIDDEN_HIT_WINDOW = 0.25 -- a hit with a hidden amount counts as the cast landing only this soon after its success
 local lastAvoid -- { key, action, school, at }: the latest avoid on any mob, for a success that comes just after
 
 local function avoidEndsCast(cast, avoid)
@@ -816,7 +825,7 @@ end
 -- UNIT_SPELLCAST_SUCCEEDED (player): the cast went through; the marker stays while the hit flies.
 -- An instant cast (no START) shows briefly too, when the option allows it.
 local function onCastSucceeded(castGUID, spellID)
-    local avoided = lastAvoid and GetTime() - lastAvoid.at <= AVOID_LOOKBACK and lastAvoid or nil
+    local avoided = lastAvoid and GetTime() - lastAvoid.at <= CFG.AVOID_LOOKBACK and lastAvoid or nil
     lastAvoid = nil
     if castInProgress and sameCast(castInProgress, castGUID, spellID) then
         if castInProgress.channel then return true end -- channels succeed at their start
@@ -893,7 +902,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
         -- its mob right on the cast's success is taken as the cast landing. Only right on it: later in the grace
         -- a tick of a DoT of the same school cannot be told from the projectile, and ending the marker on the
         -- wrong hit misleads more than a marker that waits. Nothing is learned from a hidden hit.
-        if GetTime() - castInProgress.succeededAt > HIDDEN_HIT_WINDOW then return end
+        if GetTime() - castInProgress.succeededAt > CFG.HIDDEN_HIT_WINDOW then return end
         local hiddenMask = number(school)
         local hiddenExpects = castInProgress.view and castInProgress.view.school and SCHOOL_MASKS[castInProgress.view.school]
         if not (hiddenMask and hiddenExpects and schoolMatches(hiddenExpects, hiddenMask)) then return end
@@ -905,7 +914,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
     amount = number(amount)
     if not amount then return end
     local nowHit = GetTime()
-    if nowHit - lastCombatAt > COMBAT_FRAME then
+    if nowHit - lastCombatAt > CFG.COMBAT_FRAME then
         combatFrameHits = {}
         lastCombatAt = nowHit
     end
@@ -919,10 +928,10 @@ local function onUnitCombat(unit, action, flag, amount, school)
 
     local isCrit = not isSecret(flag) and flag == "CRITICAL"
     local prediction = castInProgress.prediction
-    local lo = prediction.min * (1 - LEARN_TOLERANCE)
-    local hi = prediction.max * (1 + LEARN_TOLERANCE)
+    local lo = prediction.min * (1 - CFG.LEARN_TOLERANCE)
+    local hi = prediction.max * (1 + CFG.LEARN_TOLERANCE)
     local withinRange = amount >= lo and amount <= hi
-    local withinCrit = amount >= prediction.value * CRIT_MIN_RATIO and amount <= prediction.value * CRIT_MAX_RATIO
+    local withinCrit = amount >= prediction.value * CFG.CRIT_MIN_RATIO and amount <= prediction.value * CFG.CRIT_MAX_RATIO
     if absorbed then
         -- The shield ate the hit: this cast landed; nothing to learn from a 0 or a partial.
         castInProgress.landedAt = nowHit
@@ -962,15 +971,15 @@ local function housekeep(now)
         cast.prediction = { min = total.min * remaining, max = total.max * remaining,
             value = total.value * remaining }
     elseif castInProgress.landedAt then
-        if now - castInProgress.landedAt > LANDED_GRACE then dropCast("impact faded") end
+        if now - castInProgress.landedAt > CFG.LANDED_GRACE then dropCast("impact faded") end
     elseif castInProgress.succeededAt then
-        if now - castInProgress.succeededAt > PROJECTILE_GRACE then
+        if now - castInProgress.succeededAt > CFG.PROJECTILE_GRACE then
             if castInProgress.nearMiss then noteRefused(castInProgress.spellID) end
             dropCast("no hit seen")
         end
     elseif castInProgress.stoppedAt then
-        if now - castInProgress.stoppedAt > CAST_STOP_GRACE then dropCast("stopped without succeeding") end
-    elseif now - castInProgress.startedAt > CAST_MAX_SECONDS then
+        if now - castInProgress.stoppedAt > CFG.CAST_STOP_GRACE then dropCast("stopped without succeeding") end
+    elseif now - castInProgress.startedAt > CFG.CAST_MAX_SECONDS then
         dropCast("never finished")
     end
 end
@@ -1147,8 +1156,6 @@ end
 -- The kill icon: addon code cannot compare the (secret) health with the prediction, but a
 -- StatusBar can position it, but clipping alone reveals part of it before lethal.
 -- Readable health gates visibility exactly; secret health retains the native clipping transition.
-local KILL_BAR_LENGTH = 10000
-local DOT_GATE_LENGTH = 9999 -- distinct from KILL_BAR_LENGTH; drives secret-safe suppression when DoTs already kill
 local killHealthUnavailableReported = false
 
 -- Secret-safe suppression of CastPrediction's kill icon whenever DoTInfo's own kill icon is active
@@ -1183,7 +1190,7 @@ local function applyDotKillSuppression(window, bar, icon, health, dotLethal)
         gate = CreateFrame("StatusBar", nil, window)
         gate:SetPoint("TOPRIGHT", window, "TOPRIGHT")
         gate:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT")
-        gate:SetWidth(DOT_GATE_LENGTH)
+        gate:SetWidth(CFG.DOT_GATE_LENGTH)
         gate:SetStatusBarTexture(WHITE)
         gate:SetStatusBarColor(0, 0, 0, 0)
         window._dotGate = gate
@@ -1492,7 +1499,7 @@ local function applyAppearance(state)
     killIcon:SetTexture(spellIcon or icon.path)
     killIcon:SetSize(size, size)
     killWindow:SetSize(size, size)
-    killBar:SetSize(KILL_BAR_LENGTH, size)
+    killBar:SetSize(CFG.KILL_BAR_LENGTH, size)
     if settings.showKillIcon then killPulse:Play() else killPulse:Stop() end
     positionKill()
 
@@ -1841,7 +1848,7 @@ local function drawFrameWidgets(w, entry, now)
     w.killIcon:SetTexture((settings.showKillSpellIcon and spellTexture(cast.spellID)) or icon.path)
     local size = settings.killIconSize
     w.killWindow:SetSize(size, size)
-    w.killBar:SetSize(KILL_BAR_LENGTH, size)
+    w.killBar:SetSize(CFG.KILL_BAR_LENGTH, size)
     w.killIcon:SetSize(size, size)
     setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value)
     w.killWindow:SetShown(settings.showKillIcon)
@@ -1948,7 +1955,7 @@ local function applyPlateStyle(w, state)
     end
     local size = settings.plateIconSize
     w.iconWindow:SetSize(size, size)
-    w.iconBar:SetSize(KILL_BAR_LENGTH, size)
+    w.iconBar:SetSize(CFG.KILL_BAR_LENGTH, size)
     w.icon:SetSize(size, size)
     w.icon:SetTexture((settings.showKillSpellIcon and spellTexture(state and state.spellID))
         or findById(KILL_ICONS, settings.killIcon).path)
@@ -1977,11 +1984,10 @@ end
 -- Above the plate's health bar, in its strata, on every draw: the client re-levels plates while
 -- they live (the target's, overlapping ones) and can otherwise cover a marker levelled once. The
 -- level can be secret on Forever; then a fixed high level.
-local FALLBACK_PLATE_LEVEL = 200
 local function keepPlateAbove(w)
     local healthBar = w.healthBar
     local ok, level = pcall(healthBar.GetFrameLevel, healthBar)
-    if not ok or isSecret(level) or type(level) ~= "number" then level = FALLBACK_PLATE_LEVEL end
+    if not ok or isSecret(level) or type(level) ~= "number" then level = CFG.FALLBACK_PLATE_LEVEL end
     local okStrata, strata = pcall(healthBar.GetFrameStrata, healthBar)
     if not okStrata or isSecret(strata) or type(strata) ~= "string" then strata = nil end
     if level == w.barLevel and strata == w.barStrata then return end
@@ -2066,7 +2072,7 @@ local function findTargetPlate(unit)
     if type(plate) == "table" then return plate end
     local cast = shownCast()
     if not cast then return nil end
-    for i = 1, MAX_PLATES do
+    for i = 1, CFG.MAX_PLATES do
         local unit = "nameplate" .. i
         if UnitExists(unit) then
             local key = unitKey(unit)
@@ -2124,7 +2130,6 @@ end
 -- Finisher preview: what the finisher on your action bars would deal to the target right now
 ---------------------------------------------------------------------------------------------
 
-local FINISHER_SCAN_EVERY = 5 -- the bars are re-read no more often than this, and only after a change
 local ACTION_SLOTS = 180
 
 -- Every direct-damage finisher on the action bars (Eviscerate, Ferocious Bite, a rogue rune's Between the Eyes: any
@@ -2171,7 +2176,7 @@ local function refreshFinisherPreview(now)
     if not hostileTarget("target") then return end
     local module = sdi()
     if not module or type(module.Compute) ~= "function" then return end
-    if finisherScan.dirty and now - finisherScan.at >= FINISHER_SCAN_EVERY then
+    if finisherScan.dirty and now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY then
         finisherScan.at, finisherScan.dirty = now, false
         finisherScan.ids = scanFinishers(module)
     end
@@ -2270,7 +2275,7 @@ function ns.ensureDB()
             local factor = tonumber(entry.factor)
             if factor then entry.factor = clampFactor(factor * factor) end
             entry.samples = math.min(tonumber(entry.samples) or 0, 5)
-            entry.v = LEARN_SCHEMA
+            entry.v = CFG.LEARN_SCHEMA
         end
     end
     if type(settings.log) ~= "table" then settings.log = {} end
@@ -2442,7 +2447,7 @@ local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
     sinceUpdate = sinceUpdate + elapsed
-    if sinceUpdate < UPDATE_INTERVAL then return end
+    if sinceUpdate < CFG.UPDATE_INTERVAL then return end
     sinceUpdate = 0
     safeRefresh()
 end)
@@ -2535,107 +2540,6 @@ function ns.dumpLayers()
     for i = 1, math.min(12, #found) do say("  " .. info(found[i].frame)) end
 end
 
----------------------------------------------------------------------------------------------
--- Commands (/upt castpred, /upt castprobe, ...)
----------------------------------------------------------------------------------------------
-
-if BIT.RegisterCommand then
-    BIT.RegisterCommand("castpred", function(rest)
-        local cmd = strlower(strtrim(rest or ""))
-        if cmd == "" or cmd == "options" or cmd == "config" then
-            if BIT.OpenSettings then BIT.OpenSettings("CastPrediction") end
-        elseif cmd == "line" then
-            settings.showMarker = not settings.showMarker
-            print(settings.showMarker and BIT.L("Health bar marker ON.") or BIT.L("Health bar marker OFF."))
-        elseif cmd == "reset" then
-            ns.resetLearned()
-        elseif cmd == "census" or cmd == "census clear" then
-            if not ns.Talents or type(ns.Talents.Census) ~= "function" then
-                print("Talents file not loaded.")
-            elseif cmd == "census clear" then
-                ns.Talents.ClearCensus()
-                print("The talent census is cleared from the saved settings.")
-            else
-                local census, why = ns.Talents.Census()
-                if not census then
-                    print("No census: " .. tostring(why))
-                else
-                    print(string.format("%d talents read; %d carry a percent next to damage or healing that the lists do not use. "
-                        .. "Kept in the saved settings (CastPrediction, census) until /upt castpred census clear.",
-                        #census.nodes, census.candidates))
-                    if census.unread > 0 then
-                        print(string.format("%d talents have no text yet (not loaded): run it again in a minute.", census.unread))
-                    end
-                    if census.truncated then print("The tree is bigger than the census keeps: the last talents are missing.") end
-                    local shown = 0
-                    for _, node in ipairs(census.nodes) do
-                        if node.c and shown < 12 then
-                            shown = shown + 1
-                            print(string.format("  %s %d/%d: %s", tostring(node.n), node.r or 0, node.m or 0, node.t))
-                        end
-                    end
-                end
-            end
-        elseif cmd == "learned" then
-            for _, line in ipairs(ns.LearnedLines()) do print(line) end
-        elseif cmd == "talents" then
-            if ns.Talents and type(ns.Talents.ProbeLines) == "function" then
-                for _, line in ipairs(ns.Talents.ProbeLines()) do print(line) end
-            else
-                print("Talents file not loaded.")
-            end
-        elseif cmd == "auras" then
-            if ns.Auras and type(ns.Auras.ProbeLines) == "function" then
-                for _, line in ipairs(ns.Auras.ProbeLines()) do print(line) end
-            else
-                print("Auras file not loaded.")
-            end
-        elseif cmd == "layers" then
-            ns.dumpLayers()
-        elseif cmd == "debug" then
-            settings.debug = not settings.debug
-            print("Debug " .. (settings.debug and "ON" or "OFF") .. ".")
-        elseif cmd == "help" then
-            print(BIT.L("/upt castpred - open the settings; line - toggle the marker; talents - what the talent tree "
-                .. "answers; auras - what buffs/debuffs are readable; learned - what the hits taught; census - read the whole talent tree into the saved settings (census clear removes it); reset - forget learned factors; debug - echo the trace log"))
-        else
-            print("CastPrediction: /upt castpred [line|talents|auras|learned|census|census clear|reset|debug|layers]")
-        end
-    end)
-end
-
--- What spell is on the player's cast bar right now (diagnostics).
-local function probeSpellID()
-    if type(UnitChannelInfo) == "function" then
-        local ok, _, _, _, _, _, _, _, spellID = pcall(UnitChannelInfo, "player")
-        if ok and number(spellID) then return spellID, true end
-    end
-    if type(UnitCastingInfo) == "function" then
-        local ok, _, _, _, _, _, _, _, _, spellID = pcall(UnitCastingInfo, "player")
-        if ok then return number(spellID), false end
-    end
-end
-
-if BIT.RegisterCommand then
-    BIT.RegisterCommand("castprobe", function()
-        local spellID, channel = probeSpellID()
-        if not spellID then
-            print("No spell is being cast right now.")
-            return
-        end
-        local view = buildView(spellID, channel)
-        local name = spellName(spellID) or "?"
-        if not view then
-            print(string.format("%s (id %d): no readable damage description for this cast.", name, spellID))
-            return
-        end
-        local prediction = predictionFor(view, spellID)
-        print(string.format("%s (id %d): %d-%d %s%s; showing %d%s", name, spellID, math.floor(view.min + 0.5),
-            math.floor(view.max + 0.5), tostring(view.school), view.estimated and " (with spell power)" or "",
-            math.floor(prediction.value + 0.5),
-            prediction.samples and ("; factor from " .. prediction.samples .. " hit(s)") or ""))
-    end)
-end
 
 -- Shared with the options, aura and talent modules.
 ns._settings = function() return settings end
@@ -2651,3 +2555,9 @@ if BIT.Art and type(BIT.Art.Subscribe) == "function" then
         if settings then safeRefresh() end
     end)
 end
+
+-- Shared internal table for CastPrediction/Commands.lua.
+ns._core = {
+    buildView = buildView, killIcon = killIcon, number = number,
+    predictionFor = predictionFor, print = print, safeRefresh = safeRefresh, spellName = spellName,
+}

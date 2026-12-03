@@ -66,6 +66,7 @@ Modules\CastPrediction\Talents.lua
 Modules\CastPrediction\Core.lua
 Modules\CastPrediction\ManaCost.lua
 Modules\CastPrediction\Options.lua
+Modules\CastPrediction\Commands.lua
 Modules\CastPrediction\API.lua
 
 # DoTInfo: original MIT notices are included in LICENSE.

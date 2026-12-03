@@ -77,6 +77,7 @@ Modules\CastPrediction\Talents.lua
 Modules\CastPrediction\Core.lua
 Modules\CastPrediction\ManaCost.lua
 Modules\CastPrediction\Options.lua
+Modules\CastPrediction\Commands.lua
 Modules\CastPrediction\API.lua
 
 # DoTInfo: based on a standalone DoT addon by Joe Greive (MIT), via Ironship's German fork (see LICENSE)
