@@ -22,6 +22,7 @@ Locales\deDE\Range.lua
 Locales\deDE\ShieldsInfo.lua
 Locales\deDE\HealPrediction.lua
 Locales\deDE\HunterRangeFinder.lua
+Locales\deDE\TriggerGlow.lua
 Locales\ruRU\Core.lua
 Locales\ruRU\CastPrediction.lua
 Locales\ruRU\DoTInfo.lua
@@ -31,6 +32,7 @@ Locales\ruRU\Range.lua
 Locales\ruRU\ShieldsInfo.lua
 Locales\ruRU\HealPrediction.lua
 Locales\ruRU\HunterRangeFinder.lua
+Locales\ruRU\TriggerGlow.lua
 Core\TalentModsData.lua
 Core\TalentMods.lua
 Core\PlateLayout.lua
@@ -123,7 +125,7 @@ Modules\ResourceDing\Core.lua
 Modules\ResourceDing\Dots.lua
 Modules\ResourceDing\Shards.lua
 Modules\ResourceDing\Mana.lua
-Modules\ResourceDing\Settings.lua
+Modules\ResourceDing\Options.lua
 
 Modules\Range\Range.lua
 Modules\Range\Options.lua

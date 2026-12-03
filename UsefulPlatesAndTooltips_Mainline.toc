@@ -96,7 +96,7 @@ Modules\ResourceDing\Core.lua
 Modules\ResourceDing\Dots.lua
 Modules\ResourceDing\Shards.lua
 Modules\ResourceDing\Mana.lua
-Modules\ResourceDing\Settings.lua
+Modules\ResourceDing\Options.lua
 
 # ShieldsInfo: native absorb overlays on accessible unit frames and nameplates.
 Modules\ShieldsInfo\ShieldsInfo.lua

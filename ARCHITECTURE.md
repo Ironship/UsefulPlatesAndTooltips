@@ -37,7 +37,7 @@ Any new file added to `Core/` or to a Retail-shared module **must** be added in 
 Every module separates runtime logic from its `/upt` settings UI:
 
 - **Runtime entry:** `Core.lua` (or `<ModuleName>.lua` for single-runtime modules: `StatsInfo.lua`, `Range.lua`, `ShieldsInfo.lua`, `HunterRangeFinder.lua`). Handles events, state, `BIT.ShouldRun`, `BIT.RegisterWaker`, and exposes an internal bridge table (`ns._core` / `M._core`) for sibling files.
-- **Settings UI & preview:** `Options.lua` (`Settings.lua` in `ResourceDing`). Registers the `/upt` tab via `BIT.RegisterTab(...)` using `BIT.UI.*` and `BIT.Looks.Rows.*`.
+- **Settings UI & preview:** `Options.lua` across all 10 modules. Registers the `/upt` tab via `BIT.RegisterTab(...)` using `BIT.UI.*` (including `BIT.UI.SubTabs`) and `BIT.Looks.Rows.*`.
 - **Cohesive sub-files (only when a module grows large):**
   - `SpellDamageInfo`: `Parser*.lua`, `Estimate.lua`, `History.lua`, `Core.lua`, `ActionButtons.lua`, `Tooltip.lua`, `API.lua`, `Options.lua`
   - `CastPrediction`: `Auras.lua`, `Talents.lua`, `Core.lua`, `ManaCost.lua`, `Options.lua`, `Commands.lua`, `API.lua`
