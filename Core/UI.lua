@@ -630,12 +630,12 @@ end
 
 -- Place a gold section header with a hairline in a vertical column, returning the next y.
 function UI.PlaceSection(parent, y, title)
-  if y > 8 then y = y + 8 end
-  return UI.PlaceRow(UI.Header(parent, title), y, 22)
+  if y > 0 then y = y + 8 end
+  return UI.PlaceRow(UI.Header(parent, title), y, 28)
 end
 
 -- Place a wrapped muted note paragraph in a vertical column, returning the next y.
 function UI.PlaceNote(parent, y, text, width)
-  local note = UI.Note(parent, text, width or 460)
-  return UI.PlaceRow(note, y, note:GetHeight() + 6)
+  local note = UI.Note(parent, text, width or 470)
+  return UI.PlaceRow(note, y + 4, note:GetHeight() + 10)
 end

@@ -90,16 +90,8 @@ local function buttonRow(parent, labelText, buttonText, onClick, tooltip)
   end, { tooltip = tooltip, settings = db })
 end
 
-local function section(parent, y, text)
-  if y > 0 then y = y + 8 end
-  return place(BIT.UI.Header(parent, text), y, 28)
-end
-
-local NOTE_WIDTH = 470
-local function noteRow(parent, y, text)
-  local row = BIT.UI.Note(parent, text, NOTE_WIDTH)
-  return place(row, y + 4, row:GetHeight() + 10)
-end
+local section = BIT.UI.PlaceSection
+local noteRow = BIT.UI.PlaceNote
 
 local function colorList()
   return BIT.Looks.ColorList({ { id = "native", label = "Blizzard gold (no tint)", rgb = { 1, 0.82, 0.3 } } })
