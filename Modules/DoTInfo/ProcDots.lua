@@ -72,11 +72,7 @@ local castLog = {}   -- the spell ids of your last damaging casts, oldest first 
 P.nativeTraps, P.nativeDelayed = false, false
 P.sizes = {}         -- ["trap" | "delayed"] = { total, duration, interval } of the last such cast
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local function I() return ns.Internals end
 

@@ -19,20 +19,10 @@ BIT.Frames = Frames
 local KEYS = { target = true, icon = true, focus = true, player = true, plate = true }
 Frames.KEYS = KEYS
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 -- A plain value from region:method(), or nil if it errors or is secret.
-local function plain(region, method, ...)
-  local fn = type(region) == "table" and region[method]
-  if type(fn) ~= "function" then return nil end
-  local ok, value = pcall(fn, region, ...)
-  if not ok or isSecret(value) then return nil end
-  return value
-end
+local plain = BIT.SafeMethod
 
 -- The saved path of a key ("" when none).
 function Frames.Get(key)

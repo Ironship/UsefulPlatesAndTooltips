@@ -27,9 +27,7 @@ else
     end
 end
 
-local function secret(value)
-    return type(issecretvalue) == "function" and issecretvalue(value)
-end
+local secret = BIT.IsSecret
 
 local function plain(value, kind)
     return not secret(value) and type(value) == kind

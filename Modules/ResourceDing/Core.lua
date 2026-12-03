@@ -185,9 +185,7 @@ Addon.KnownNumber = known
 
 -- A secret GUID must never index a plain table: the client raises
 -- "cannot be indexed with secret keys" on any touch, read or write.
-local function isSecret(value)
-  return type(issecretvalue) == "function" and issecretvalue(value) or false
-end
+local isSecret = BIT.IsSecret
 
 -- A target GUID safe to use as a table key, or nil. Real GUIDs are strings;
 -- anything else (nil, a number) cannot index the per-target latch. A secret

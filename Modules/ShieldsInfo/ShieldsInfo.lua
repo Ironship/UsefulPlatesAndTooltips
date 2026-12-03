@@ -95,11 +95,7 @@ local settings
 -- index on it raises. Asked inside a pcall (as in ResourceDing/Core.lua:179-184), so a
 -- client whose own check raises reads as "not secret" here, never as an error out of a
 -- handler.
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 -- The client's answer, or nil when the API is missing, errors, or has nothing to say.
 -- A secret value is a value: it is returned untouched.

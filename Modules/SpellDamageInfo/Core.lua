@@ -45,11 +45,7 @@ local SIZE_MIN, SIZE_MAX = 50, 200
 local db = {}
 for k, v in pairs(DEFAULTS) do db[k] = v end
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, v)
-  return ok and secret == true
-end
+local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
 local function say(msg)
   if BIT and BIT.SayModule then

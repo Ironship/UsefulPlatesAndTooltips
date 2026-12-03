@@ -5,7 +5,7 @@ BIT.GamePadUI = UI
 local windows = setmetatable({}, { __mode = "k" })
 local registered = setmetatable({}, { __mode = "k" })
 local buttonFrames = setmetatable({}, { __mode = "k" })
-local function inCombat() return InCombatLockdown and InCombatLockdown() end
+local inCombat = BIT.InCombat
 local function visible(frame)
   return frame and (frame.IsVisible and frame:IsVisible() or not frame.IsVisible and frame:IsShown())
 end

@@ -32,11 +32,7 @@ local EXECUTES = {
 
 local db
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local function readable(kind, fn, ...)
     if type(fn) ~= "function" then return nil end

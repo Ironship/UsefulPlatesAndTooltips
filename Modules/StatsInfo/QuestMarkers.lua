@@ -40,11 +40,7 @@ local M = BIT.Module("StatsInfo")
 -- A secret value is never read as a number and never used as a key (the client raises on
 -- secret keys and on comparisons with them); ask() runs every game call through pcall so one
 -- raising binding can never take the quest frame down with it (the rule BagMarkers.lua uses).
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
-end
+local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
 local function ask(fn, ...)
   if type(fn) ~= "function" then return nil end

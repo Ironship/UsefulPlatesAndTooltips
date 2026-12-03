@@ -50,11 +50,7 @@ local aliases = {}
 local targetChangedAt = {}
 local stats = { sent = 0, received = 0, refused = 0, lastRefusal = nil }
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function call(fn, ...)
     if type(fn) ~= "function" then return nil end

@@ -19,11 +19,7 @@ Plate.DOT_ROW_HEIGHT = 14
 Plate.SHARD_ROW_HEIGHT = 14
 Plate.SHIELD_EDGE = 4
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function field(tbl, key)
   return tbl[key]

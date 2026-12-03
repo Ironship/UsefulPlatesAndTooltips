@@ -77,9 +77,7 @@ Style.Defaults = DEFAULTS
 -- below field()/color() (no forward references).
 local ModuleDefaults = {}
 
-local function clamp(v, lo, hi)
-  return math.max(lo, math.min(hi, v))
-end
+local clamp = BIT.Clamp
 
 local function finite(v)
   return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge

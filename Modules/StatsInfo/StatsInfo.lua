@@ -60,11 +60,7 @@ for i, key in ipairs(FIRST) do RANK[key] = i end
 
 local settings
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, v)
-  return ok and secret or false
-end
+local isSecret = BIT.IsSecret
 
 local function ask(fn, ...)
   if type(fn) ~= "function" then return nil end

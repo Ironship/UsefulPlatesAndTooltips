@@ -17,11 +17,7 @@ local MELEE_ONLY_AVOIDS = { DODGE = true, PARRY = true, DEFLECT = true }
 
 local wipe = wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function trace(msg)
     if ns.trace then ns.trace(msg) end

@@ -108,9 +108,7 @@ local meleeSpell = 2974
 
 local settings
 
-local function isSecret(v)
-    return type(issecretvalue) == "function" and issecretvalue(v) or false
-end
+local isSecret = BIT.IsSecret
 
 -- Finite numbers only: NaN passes every </> comparison, so clamps alone cannot
 -- catch a corrupted saved value before it reaches SetPoint/SetSize.

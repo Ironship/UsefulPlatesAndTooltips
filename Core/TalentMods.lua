@@ -21,11 +21,7 @@ BIT.TalentMods = TM
 
 local SCHOOL_BIT = { physical = 1, holy = 2, fire = 4, nature = 8, frost = 16, shadow = 32, arcane = 64 }
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function isRetail()
   if type(GetBuildInfo) ~= "function" then return false end

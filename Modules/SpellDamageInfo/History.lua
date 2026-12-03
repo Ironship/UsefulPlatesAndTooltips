@@ -42,11 +42,7 @@ local store                -- this character's records: [spellID] = { { n =, d =
 local pending, inCombat = {}, false -- { id =, at = } for each cast of the fight (or of its pull)
 local last = "nothing read yet" -- what the latest read said, for /sdi history
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, v)
-  return ok and secret == true
-end
+local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
 local function now()
   local ok, t = pcall(GetTime)

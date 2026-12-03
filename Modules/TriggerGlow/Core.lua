@@ -68,11 +68,7 @@ local function trace(msg)
 end
 ns.trace = trace
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, v)
-  return ok and secret == true
-end
+local isSecret = BIT.IsSecret
 
 -- A yes/no question to the client: true, false, or nil when it errors or the answer is hidden.
 local function ask(fn, ...)

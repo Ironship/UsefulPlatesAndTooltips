@@ -18,7 +18,7 @@ local below -- was mana below the level at the last reading? nil: no reading to 
 local lastMaximum -- the maximum the last reading saw; a drop here is not a climb
 local quietUntil = 0
 
-local function isSecret(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
+local isSecret = BIT.IsSecret
 
 local function plainNumber(fn, ...)
   if type(fn) ~= "function" then return nil end

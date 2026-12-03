@@ -22,11 +22,7 @@ BIT.Meter = Meter
 
 Meter.RETRY, Meter.TRIES = 0.5, 20 -- the meter can need a few seconds after the fight to stop being secret
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, v)
-  return ok and secret == true
-end
+local isSecret = BIT.IsSecret
 
 local function finite(v)
   return type(v) == "number" and v == v and v > -math.huge and v < math.huge

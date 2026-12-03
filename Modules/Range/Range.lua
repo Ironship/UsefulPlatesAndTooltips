@@ -76,15 +76,10 @@ local WHEN_USABLE = { [100] = true }
 
 local settings, running
 
-local function isSecret(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
+local isSecret = BIT.IsSecret
 
 -- A plain answer of a function, or nil: an error or a secret is "cannot say".
-local function ask(fn, ...)
-  if type(fn) ~= "function" then return nil end
-  local ok, v = pcall(fn, ...)
-  if not ok or isSecret(v) then return nil end
-  return v
-end
+local ask = BIT.SafeCall
 
 local function spellName(id)
   local name = ask(C_Spell and C_Spell.GetSpellName, id)

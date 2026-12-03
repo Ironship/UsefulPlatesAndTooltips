@@ -18,11 +18,7 @@ local UPDATE_INTERVAL = 0.2
 local LAYER_CHECK_INTERVAL = 1
 local MAX_LEVEL = 10000
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local host = CreateFrame("Frame", nil, UIParent)
 host:SetAllPoints(UIParent)
