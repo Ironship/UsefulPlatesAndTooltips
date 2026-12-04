@@ -103,7 +103,8 @@ if BIT.RegisterCommand then
         end
         local prediction = predictionFor(view, spellID)
         print(string.format("%s (id %d): %d-%d %s%s; showing %d%s", name, spellID, math.floor(view.min + 0.5),
-            math.floor(view.max + 0.5), tostring(view.school), view.estimated and " (with spell power)" or "",
+            math.floor(view.max + 0.5), tostring(view.school),
+            view.weapon and " (from weapon)" or (view.estimated and " (with spell power)" or ""),
             math.floor(prediction.value + 0.5),
             prediction.samples and ("; factor from " .. prediction.samples .. " hit(s)") or ""))
     end)

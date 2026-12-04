@@ -315,7 +315,10 @@ local function weaponPT(t)
   if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end
   -- Holy Strike: "causa 29% do dano da arma, mais 15 a 20 como dano Sagrado"
   p, a, b = match(t, "(" .. NUM .. ") ?%% do " .. WEAPON .. ", mais (" .. NUM .. ") a (" .. NUM .. ") como " .. DANO)
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b),
+      school = find(t, "dano sagrado", 1, true) and "holy" or nil }
+  end
   -- Backstab, Ambush: "causando 150% do dano da arma mais 10 ao alvo"
   p, a = match(t, "(" .. NUM .. ") ?%% do " .. WEAPON .. " mais (" .. NUM .. ")")
   if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end

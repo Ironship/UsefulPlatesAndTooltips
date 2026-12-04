@@ -320,7 +320,10 @@ local function weaponFR(t)
   if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end
   -- Holy Strike: "29 % des dégâts de l'arme et 4 à 6 points de dégâts du sacré supplémentaires"
   p, a, b = match(t, "(" .. NUM .. ") ?%% des " .. WEAPON .. " et (" .. NUM .. ") " .. A .. " (" .. NUM .. ") points de " .. DEGATS)
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b),
+      school = find(t, "du sacr" .. E, 1, true) and "holy" or nil }
+  end
   -- Primal Bite: "100 % des dégâts normaux et 42 points de dégâts supplémentaires"
   p, a = match(t, "(" .. NUM .. ") ?%% des " .. DEGATS .. " normaux et (" .. NUM .. ") points de " .. DEGATS .. " suppl")
   if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end

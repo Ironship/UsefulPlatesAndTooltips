@@ -328,14 +328,14 @@ local function getCastTime(spellID)
         local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
         if ok and not isSecret(info) and type(info) == "table" then
             local ms = number(info.castTime)
-            if ms then return ms / 1000 end
+            if ms and ms >= 0 then return ms / 1000 end
         end
     end
     if type(GetSpellInfo) == "function" then
         local ok, _, _, _, ms = pcall(GetSpellInfo, spellID)
         if ok then
             ms = number(ms)
-            if ms then return ms / 1000 end
+            if ms and ms >= 0 then return ms / 1000 end
         end
     end
     return nil
@@ -356,6 +356,127 @@ local function readBonus()
     end
 end
 
+-- Last readable melee/ranged weapon damage ranges and attack power. In combat WoW: Forever hides
+-- character-sheet stats (secret values), so the last non-secret readings stay in use, mirroring
+-- SpellDamageInfo/Core.lua while keeping exact min/max bounds for range labels, kill icons and calibration.
+-- Stored on ns._weapon to avoid adding top-level locals in Lua 5.1.
+ns._weapon = {
+    stats = {},
+    readAt = 0,
+    -- Explicit single-cast ranged pulls whose descriptions hold no numbers (Throw, Shoot Bow/Gun/Crossbow).
+    -- Auto Shot (75/413446), Attack (6603/88163) and Shoot wand (5019) stay out so repeating swings never spam.
+    plainCasts = { [2764] = true, [2480] = true, [7918] = true, [7919] = true },
+}
+
+function ns._weapon.read(force)
+    local now = GetTime()
+    local stats = ns._weapon.stats
+    if not force and now - ns._weapon.readAt < 1 and (stats.meleeMax or stats.rangedMax or stats.ap) then return stats end
+    ns._weapon.readAt = now
+    if type(UnitDamage) == "function" then
+        local ok, lo, hi, olo, ohi = pcall(UnitDamage, "player")
+        if ok then
+            lo, hi, olo, ohi = number(lo), number(hi), number(olo), number(ohi)
+            if lo and hi and hi > 0 then
+                stats.meleeMin, stats.meleeMax = math.min(lo, hi), math.max(lo, hi)
+            end
+            if olo and ohi then
+                if ohi > 0 then
+                    stats.offhandMin, stats.offhandMax = math.min(olo, ohi), math.max(olo, ohi)
+                else
+                    stats.offhandMin, stats.offhandMax = nil, nil
+                end
+            end
+        end
+    end
+    if type(UnitAttackSpeed) == "function" then
+        local ok, speed = pcall(UnitAttackSpeed, "player")
+        if ok then
+            speed = number(speed)
+            if speed and speed > 0 then stats.meleeSpeed = speed end
+        end
+    end
+    if type(UnitRangedDamage) == "function" then
+        local ok, speed, lo, hi = pcall(UnitRangedDamage, "player")
+        if ok then
+            speed, lo, hi = number(speed), number(lo), number(hi)
+            if speed and lo and hi then
+                if speed > 0 and hi > 0 then
+                    stats.rangedMin, stats.rangedMax, stats.rangedSpeed = math.min(lo, hi), math.max(lo, hi), speed
+                else
+                    stats.rangedMin, stats.rangedMax, stats.rangedSpeed = nil, nil, nil
+                end
+            end
+        end
+    end
+    if type(UnitAttackPower) == "function" then
+        local ok, base, pos, neg = pcall(UnitAttackPower, "player")
+        if ok then
+            base, pos, neg = number(base), number(pos), number(neg)
+            if base and pos and neg then stats.ap = base + pos + neg end
+        end
+    end
+    if type(UnitRangedAttackPower) == "function" then
+        local ok, base, pos, neg = pcall(UnitRangedAttackPower, "player")
+        if ok then
+            base, pos, neg = number(base), number(pos), number(neg)
+            if base and pos and neg then stats.rangedAP = base + pos + neg end
+        end
+    end
+    return stats
+end
+
+-- Direct weapon/AP damage range (min, max, school, sheet) for a SpellDamageInfo weapon reading.
+-- Returns nil for buffs, seals, imbues, totems and procs (ap, stat, perhit, extra) or unreadable weapon stats.
+function ns._weapon.range(w)
+    if type(w) ~= "table" then return nil end
+    local kind = w.kind
+    local stats = ns._weapon.read()
+    local min, max
+    local sheet = true
+    if kind == "next" or kind == "weapon" then
+        local lo, hi
+        if w.ranged then
+            lo, hi = stats.rangedMin, stats.rangedMax
+        elseif w.offhand then
+            lo, hi = stats.offhandMin, stats.offhandMax
+        else
+            lo, hi = stats.meleeMin, stats.meleeMax
+        end
+        if not lo or not hi or hi <= 0 then return nil end
+        local pct = (w.pct or 100) / 100
+        local bLo = w.bonus or 0
+        local bHi = w.bonusMax or bLo
+        min, max = lo * pct + bLo, hi * pct + bHi
+    elseif kind == "both" then
+        local lo, hi = stats.meleeMin, stats.meleeMax
+        if not lo or not hi or hi <= 0 then return nil end
+        local pct = (w.pct or 100) / 100
+        local bLo = w.bonus or 0
+        local bHi = w.bonusMax or bLo
+        min, max = lo * pct + bLo, hi * pct + bHi
+        if stats.offhandMin and stats.offhandMax and stats.offhandMax > 0 then
+            min = min + stats.offhandMin * pct + bLo
+            max = max + stats.offhandMax * pct + bHi
+        end
+    elseif kind == "appct" then
+        local ap = w.ranged and (stats.rangedAP or stats.ap) or stats.ap
+        if not ap or ap <= 0 then return nil end
+        local v = ap * (w.pct or 0) / 100 + (w.bonus or 0)
+        min, max = v, v
+        sheet = false
+    elseif kind == "dps" then
+        local lo, hi, speed = stats.meleeMin, stats.meleeMax, stats.meleeSpeed
+        if not lo or not hi or hi <= 0 or not speed or speed <= 0 then return nil end
+        local times = w.times or 1
+        min, max = lo / speed * times, hi / speed * times
+    else
+        return nil
+    end
+    if not min or not max or min ~= min or max ~= max or max <= 0 or min > max then return nil end
+    return min, max, w.school or "physical", sheet
+end
+
 -- The parsed view of a spell: { min, max, school, name, castTime, estimated, coefUsed } or false
 -- when the spell has no direct damage in its description (a pure DoT, a heal, a utility spell).
 -- Cached; a text that cannot be read now leaves the last reading in use.
@@ -363,6 +484,7 @@ local viewCache = {}
 local function invalidateView()
     for _, cached in pairs(viewCache) do cached.checked = -math.huge end
     bonusReadAt = -math.huge
+    ns._weapon.readAt = -math.huge
 end
 ns.InvalidateView = invalidateView
 
@@ -375,6 +497,19 @@ local function buildView(spellID, channel)
     end
     local module = sdi()
     if not module then return false end
+    if not channel and not isRetail() and ns._weapon.plainCasts[spellID] then
+        local wMin, wMax, wSchool, wSheet = ns._weapon.range({ kind = "weapon", pct = 100, bonus = 0, ranged = true })
+        if not wMin then return false end
+        local view = {
+            min = wMin, max = wMax, school = wSchool,
+            name = spellName(spellID), castTime = getCastTime(spellID),
+            estimated = true, weapon = true, weaponSheet = wSheet,
+        }
+        viewCache[cacheKey] = { view = view, text = "", checked = GetTime() }
+        trace(string.format("SPELL %s (id %d): %d-%d %s (from weapon)", tostring(view.name), spellID,
+            math.floor(view.min + 0.5), math.floor(view.max + 0.5), tostring(view.school)))
+        return view
+    end
     local text = getDescription(spellID)
     if not text then
         requestLoad(spellID)
@@ -389,44 +524,97 @@ local function buildView(spellID, channel)
         end
     end
     local entry = module.Parser.Read(text, module.DescriptionLang and module.DescriptionLang() or nil, isRetail())
-    local parsed = entry and (entry.show == "special" and entry.special or entry.parsed)
-    if parsed and ((parsed.hits and not channel) or parsed.perAttack or parsed.perBlock
-        or parsed.perStrike or parsed.every or parsed.first) then return false end
+    if not entry or entry.isSeal or entry.proc then
+        viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
+        return false
+    end
     local view = false
-    if parsed and (parsed.direct or (channel and parsed.dot)) then
-        local castTime = getCastTime(spellID)
-        local coef = module.SpellCoefficientsFor and module.SpellCoefficientsFor(spellID) or nil
-        local bonus
-        if not isRetail() and settings and settings.manualPower then
-            local perSchool = tonumber(settings.manualPowerValue)
-            bonus = perSchool and perSchool > 0 and perSchool or nil
-        elseif not isRetail() then
-            readBonus()
-            bonus = module.Estimate.DamageBonus(parsed.school, bonusDamage)
-        end
-        -- On Retail the description's numbers already hold the player's spell power.
-        -- A scripted volley has no reliable cast-time coefficient for its triggered bolts.
-        if parsed.hits and not coef then bonus = nil end
-        local applied = module.Estimate.Apply(parsed, castTime, bonus, nil, coef)
-        local direct = applied and applied.direct
-        local periodic = channel and applied and applied.dot
-        if direct or periodic then
-            local total = periodic and periodic.total or 0
+    local cacheable = true
+    if entry.show == "weapon" and not channel and entry.weapon then
+        local wMin, wMax, wSchool, wSheet = ns._weapon.range(entry.weapon)
+        if wMin then
             view = {
-                min = (direct and direct.min or 0) + total,
-                max = (direct and direct.max or 0) + total,
-                school = parsed.school or applied.school,
-                name = spellName(spellID) or parsed.name,
-                castTime = castTime,
-                estimated = applied.estimated and true or false,
-                channelHits = channel and parsed.hits or nil,
+                min = wMin, max = wMax, school = wSchool,
+                name = spellName(spellID), castTime = getCastTime(spellID),
+                estimated = true, weapon = true, weaponSheet = wSheet,
             }
+        elseif entry.weapon.kind == "next" or entry.weapon.kind == "weapon"
+            or entry.weapon.kind == "both" or entry.weapon.kind == "appct" or entry.weapon.kind == "dps" then
+            cacheable = false -- weapon stats may not have loaded yet; retry next time instead of pinning false
+        end
+    elseif entry.show == "judgement" and not channel then
+        local sealID = module.ActiveSeal and module.ActiveSeal() or nil
+        local j = sealID and module.SealJudgement and module.SealJudgement(sealID) or nil
+        if j and j.direct then
+            local bonus
+            if not isRetail() and settings and settings.manualPower then
+                local perSchool = tonumber(settings.manualPowerValue)
+                bonus = perSchool and perSchool > 0 and perSchool or nil
+            elseif not isRetail() then
+                readBonus()
+                bonus = module.Estimate.DamageBonus(j.school, bonusDamage)
+            end
+            local applied = module.Estimate.Apply(j, 0, bonus, nil, nil)
+            local direct = applied and applied.direct
+            if direct then
+                view = {
+                    min = direct.min, max = direct.max,
+                    school = j.school or applied.school,
+                    name = spellName(spellID), castTime = 0,
+                    estimated = applied.estimated and true or false,
+                }
+            end
+        end
+        cacheable = false -- active seal can change at any time
+    else
+        local parsed = entry.show == "special" and entry.special or entry.parsed
+        -- A spell whose special reading is a percent self-heal (Victory Rush) keeps its direct damage in entry.parsed.
+        if parsed and not parsed.direct and not (channel and parsed.dot) and entry.show == "special" and entry.parsed then
+            parsed = entry.parsed
+        end
+        if parsed and ((parsed.hits and not channel) or parsed.perAttack or parsed.perBlock
+            or parsed.perStrike or parsed.every or parsed.first) then
+            viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
+            return false
+        end
+        if parsed and (parsed.direct or (channel and parsed.dot)) then
+            local castTime = getCastTime(spellID)
+            local coef = module.SpellCoefficientsFor and module.SpellCoefficientsFor(spellID) or nil
+            local bonus
+            if not isRetail() and settings and settings.manualPower then
+                local perSchool = tonumber(settings.manualPowerValue)
+                bonus = perSchool and perSchool > 0 and perSchool or nil
+            elseif not isRetail() then
+                readBonus()
+                bonus = module.Estimate.DamageBonus(parsed.school, bonusDamage)
+            end
+            -- On Retail the description's numbers already hold the player's spell power.
+            -- A scripted volley has no reliable cast-time coefficient for its triggered bolts.
+            if parsed.hits and not coef then bonus = nil end
+            local applied = module.Estimate.Apply(parsed, castTime, bonus, nil, coef)
+            local direct = applied and applied.direct
+            local periodic = channel and applied and applied.dot
+            if direct or periodic then
+                local total = periodic and periodic.total or 0
+                view = {
+                    min = (direct and direct.min or 0) + total,
+                    max = (direct and direct.max or 0) + total,
+                    school = parsed.school or applied.school,
+                    name = spellName(spellID) or parsed.name,
+                    castTime = castTime,
+                    estimated = applied.estimated and true or false,
+                    channelHits = channel and parsed.hits or nil,
+                }
+            end
         end
     end
-    viewCache[cacheKey] = { view = view, text = text, checked = GetTime() }
+    if cacheable then
+        viewCache[cacheKey] = { view = view, text = text, checked = GetTime() }
+    end
     if view then
         trace(string.format("SPELL %s (id %d): %d-%d %s%s", tostring(view.name), spellID, math.floor(view.min + 0.5),
-            math.floor(view.max + 0.5), tostring(view.school), view.estimated and " (with spell power)" or ""))
+            math.floor(view.max + 0.5), tostring(view.school),
+            view.weapon and " (from weapon)" or (view.estimated and " (with spell power)" or "")))
     end
     return view
 end
@@ -489,7 +677,7 @@ local function predictionFor(view, spellID)
     local min, max = view.min * factor, view.max * factor
     local talentPercent = 0
     if ns.Talents and type(ns.Talents.MultiplierFor) == "function" then
-        local okTalents, mult, percent = pcall(ns.Talents.MultiplierFor, view.name, view.school, nil, spellID)
+        local okTalents, mult, percent = pcall(ns.Talents.MultiplierFor, view.name, view.school, nil, spellID, view.weaponSheet)
         if okTalents and type(mult) == "number" and mult > 0 then
             min, max = min * mult, max * mult
             talentPercent = type(percent) == "number" and percent or 0
@@ -497,7 +685,7 @@ local function predictionFor(view, spellID)
     end
     local auraPercent = 0
     if ns.Auras and type(ns.Auras.MultiplierFor) == "function" then
-        local okAuras, amult, apercent = pcall(ns.Auras.MultiplierFor, view.name, view.school)
+        local okAuras, amult, apercent = pcall(ns.Auras.MultiplierFor, view.name, view.school, nil, spellID)
         if okAuras and type(amult) == "number" and amult > 0 then
             min, max = min * amult, max * amult
             auraPercent = type(apercent) == "number" and apercent or 0
@@ -2318,9 +2506,14 @@ frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 for _, event in ipairs({ "UNIT_AURA", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED",
     "SPELL_TEXT_UPDATE", "SPELL_DATA_LOAD_RESULT", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED",
-    "ACTIONBAR_SLOT_CHANGED" }) do
+    "ACTIONBAR_SLOT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
+pcall(frame.RegisterUnitEvent, frame, "UNIT_DAMAGE", "player")
+pcall(frame.RegisterUnitEvent, frame, "UNIT_RANGEDDAMAGE", "player")
+pcall(frame.RegisterUnitEvent, frame, "UNIT_ATTACK_SPEED", "player")
+pcall(frame.RegisterUnitEvent, frame, "UNIT_ATTACK_POWER", "player")
+pcall(frame.RegisterUnitEvent, frame, "UNIT_RANGED_ATTACK_POWER", "player")
 -- Never register COMBAT_LOG_EVENT_UNFILTERED: Forever forbids it and shows a "blocked" popup.
 
 frame:SetScript("OnEvent", function(self, event, ...)
@@ -2336,6 +2529,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         ns.ensureDB()
         trace("===== session start =====")
         attach()
+        ns._weapon.read(true)
         self:UnregisterEvent("ADDON_LOADED")
 
     elseif not settings then
@@ -2346,11 +2540,13 @@ frame:SetScript("OnEvent", function(self, event, ...)
         wipe(recipients)
         wipe(plateKeys)
         invalidateView()
+        ns._weapon.read(true)
         if ns.Talents then ns.Talents.Invalidate() end
         safeRefresh()
 
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
         invalidateView()
+        ns._weapon.read(true)
         if ns.Talents then ns.Talents.Invalidate() end
         dropCast("specialization changed")
         safeRefresh()
@@ -2370,16 +2566,31 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_AURA" then
         local unit = ...
-        if not isSecret(unit) and unit == "player" then invalidateView() end
+        if not isSecret(unit) and unit == "player" then
+            invalidateView()
+            if not (BIT.InCombat and BIT.InCombat()) then ns._weapon.read(true) end
+        end
+
+    elseif event == "UNIT_DAMAGE" or event == "UNIT_RANGEDDAMAGE" or event == "UNIT_ATTACK_SPEED"
+        or event == "UNIT_ATTACK_POWER" or event == "UNIT_RANGED_ATTACK_POWER" then
+        local unit = ...
+        if not isSecret(unit) and unit == "player" then
+            invalidateView()
+            ns._weapon.read(true)
+        end
 
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
         finisherScan.dirty = true
 
     elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
         or event == "SPELL_TEXT_UPDATE" or event == "SPELL_DATA_LOAD_RESULT" or event == "SPELLS_CHANGED"
-        or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then
+        or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "UPDATE_SHAPESHIFT_FORM" then
         if event == "PLAYER_REGEN_ENABLED" and not previewHost then attach() end
         invalidateView()
+        if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
+            or event == "UPDATE_SHAPESHIFT_FORM" then
+            ns._weapon.read(true)
+        end
         finisherScan.dirty = true
         if ns.Talents and (event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
             or event == "TRAIT_CONFIG_UPDATED") then ns.Talents.Invalidate() end

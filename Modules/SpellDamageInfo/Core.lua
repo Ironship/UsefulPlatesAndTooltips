@@ -573,8 +573,14 @@ end
 -- are already in it.
 function ns.WeaponView(w, stats, formSpeed, sealUp)
   if type(w) ~= "table" or type(stats) ~= "table" then return nil end
-  local hit = w.ranged and stats.ranged or stats.melee
-  local speed = w.ranged and stats.rangedSpeed or stats.meleeSpeed
+  local hit, speed
+  if w.ranged then
+    hit, speed = stats.ranged, stats.rangedSpeed
+  elseif w.offhand then
+    hit, speed = stats.offhand, stats.offhandSpeed
+  else
+    hit, speed = stats.melee, stats.meleeSpeed
+  end
   if w.kind == "ap" then
     if formSpeed then speed = formSpeed end
     if not speed then return nil end
@@ -616,17 +622,17 @@ function ns.WeaponView(w, stats, formSpeed, sealUp)
   if w.kind == "dps" then
     if not speed then return nil end
     local dps = hit / speed
-    return { value = w.times * dps, times = w.times, dps = dps }
+    return { value = w.times * dps, times = w.times, dps = dps, school = w.school }
   end
   local pct = w.pct or 100
   local bonusAvg = w.bonusMax and (w.bonus + w.bonusMax) / 2 or w.bonus or 0
   if w.kind == "both" then
     local off = stats.offhand
     local value = hit * pct / 100 + bonusAvg + (off and (off * pct / 100 + bonusAvg) or 0)
-    return { value = value, both = true, hit = hit, off = off, pct = pct, bonus = w.bonus or 0 }
+    return { value = value, both = true, hit = hit, off = off, pct = pct, bonus = w.bonus or 0, school = w.school }
   end
   return { value = hit * pct / 100 + bonusAvg, hit = hit, pct = pct, bonus = w.bonus or 0, bonusMax = w.bonusMax,
-    ranged = w.ranged }
+    ranged = w.ranged, offhand = w.offhand, school = w.school }
 end
 
 -- The seal on the player now. The seal's buff has the seal's own spell id, so the player's buffs

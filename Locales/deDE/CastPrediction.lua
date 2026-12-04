@@ -146,6 +146,11 @@ BIT.RegisterLocale("deDE", {
   ["Fire Power"] = "Fire Power",
   ["Crusade"] = "Crusade",
   ["Sacred Arbiter"] = "Sacred Arbiter",
+  ["Barrage"] = "Barrage",
+  ["Rapid Killing"] = "Rapid Killing",
+  ["Savage Fury"] = "Savage Fury",
+  ["Aggression"] = "Aggression",
+  ["Opportunity"] = "Opportunity",
   ["Improved Shadow Bolt"] = "Improved Shadow Bolt",
   ["Shadow and Flame"] = "Shadow and Flame",
   ["Decimation"] = "Decimation",
@@ -169,6 +174,7 @@ BIT.RegisterLocale("deDE", {
   ["Shadowform (player)"] = "Shadowform (Spieler)",
   ["Stormstrike (target)"] = "Stormstrike (Ziel)",
   ["Rage of the Farseer (player)"] = "Rage of the Farseer (Spieler)",
+  ["Rapid Killing (player)"] = "Rapid Killing (Spieler)",
   ["Eureka! (Gnome) (player)"] = "Eureka! (Gnom) (Spieler)",
 
   -- the chat messages

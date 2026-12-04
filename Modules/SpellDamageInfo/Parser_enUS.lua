@@ -231,6 +231,9 @@ local function reductionStat(c)
 end
 
 local function weaponEN(t)
+  local function isRanged()
+    return (find(t, "ranged", 1, true) or find(t, "short%-range shot") or find(t, "current sting", 1, true)) and true or nil
+  end
   local p, a, b = match(t, "(" .. NUM .. ")%% weapon damage plus an additional (" .. NUM .. ") with each weapon")
   if p then return { kind = "both", pct = num(p), bonus = num(a) } end
   -- Chance effects, what one trigger is worth: Windfury's extra attacks, Seal of Command's hit
@@ -238,6 +241,15 @@ local function weaponEN(t)
   if a then return { kind = "extra", attacks = num(a), amount = amountOf(b) } end
   b, p = match(t, "chance to deal additional ([a-z]+) damage equal to (" .. NUM .. ")%% of normal weapon damage")
   if p then return { kind = "weapon", pct = num(p), bonus = 0, school = SCHOOL_EN[b] } end
+  -- Direct weapon strikes whose secondary effects mention a chance ("chance to dodge", "chance to apply Poisons"):
+  -- Ghostly Strike ("deals 125% (180% if ...) weapon damage"), Shank ("strike with your off-hand weapon, dealing 50% weapon damage"),
+  -- Lava Lash ("dealing 100% off-hand weapon damage").
+  p = match(t, "deals? (" .. NUM .. ")%% %([^%)]+%) weapon damage")
+  if p then return { kind = "weapon", pct = num(p), bonus = 0 } end
+  p = match(t, "strike with your off%-hand weapon, dealing (" .. NUM .. ")%% weapon damage")
+  if p then return { kind = "weapon", pct = num(p), bonus = 0, offhand = true } end
+  p = match(t, "dealing (" .. NUM .. ")%% off%-hand weapon damage")
+  if p then return { kind = "weapon", pct = num(p), bonus = 0, offhand = true, school = find(t, "lava", 1, true) and "fire" or nil } end
   if find(t, "chance", 1, true) or find(t, "with each weapon", 1, true) then return nil end
   local lo, hi, school = match(t, "each melee attack an additional (" .. NUM .. ") to (" .. NUM .. ") ([a-z]+) damage")
   -- "Each hit causes 6 to 22 additional ..."; later Flametongue Totem ranks: "Each main hand hit causes  9 to 31 ..."
@@ -255,9 +267,14 @@ local function weaponEN(t)
   if not a then a = match(t, "causing (" .. NUM .. ") times your main hand damage per second") end
   if a then return { kind = "dps", times = num(a), school = find(t, "holy", 1, true) and "holy" or "physical" } end
   p, a, b = match(t, "(" .. NUM .. ")%% weapon damage plus an additional (" .. NUM .. ") to (" .. NUM .. ")")
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    local sc = match(t, "as ([a-z]+) damage")
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b), school = sc and SCHOOL_EN[sc] or nil }
+  end
+  p, a, school = match(t, "(" .. NUM .. ")%% weapon damage plus an additional (" .. NUM .. ") as ([a-z]+) damage")
+  if p then return { kind = "weapon", pct = num(p), bonus = num(a), school = SCHOOL_EN[school] } end
   p, a = match(t, "(" .. NUM .. ")%% weapon damage plus (" .. NUM .. ")")
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end
+  if p then return { kind = "weapon", pct = num(p), bonus = num(a), ranged = isRanged() } end
   -- druid attacks: "225% damage plus 180", Forever's Claw "110% normal damage plus 115"
   p, a = match(t, "(" .. NUM .. ")%% normal damage plus (" .. NUM .. ")")
   if not p then p, a = match(t, "(" .. NUM .. ")%% damage plus (" .. NUM .. ")") end
@@ -265,14 +282,33 @@ local function weaponEN(t)
   p = match(t, " for (" .. NUM .. ")%% normal damage")
   if p then return { kind = "weapon", pct = num(p), bonus = 0 } end
   a = match(t, "weapon damage plus (" .. NUM .. ")")
-  if a then return { kind = "weapon", pct = 100, bonus = num(a) } end
+  if a then return { kind = "weapon", pct = 100, bonus = num(a), ranged = isRanged() } end
   -- "Sunder Armor also deals 150% weapon damage, increased by ...", "You deal 135% weapon damage, refreshing ...", "Viciously
-  -- slash an enemy for 100% weapon damage": the number right after the verb (a stacking "plus 10% weapon damage per ..." is not it)
-  p = match(t, "deals? (" .. NUM .. ")%% weapon damage") or match(t, " for (" .. NUM .. ")%% weapon damage")
-  if p then return { kind = "weapon", pct = num(p), bonus = 0 } end
+  -- slash an enemy for 100% weapon damage", Steady Shot ("causes 100% ranged weapon damage"), Strider Kick ("deals 100% melee
+  -- weapon damage"), Divine Storm ("causes 110% of weapon damage"): the number right after the verb (a stacking "plus 10% weapon
+  -- damage per ..." is not it).
+  p = match(t, "deals? (" .. NUM .. ")%% weapon damage")
+    or match(t, "deals? (" .. NUM .. ")%% melee weapon damage")
+    or match(t, "deals? (" .. NUM .. ")%% ranged weapon damage")
+    or match(t, "causes? (" .. NUM .. ")%% ranged weapon damage")
+    or match(t, "causes? (" .. NUM .. ")%% of weapon damage")
+    or match(t, " for (" .. NUM .. ")%% weapon damage")
+  if p then
+    local sch = find(t, "current sting", 1, true) and "nature" or nil
+    return { kind = "weapon", pct = num(p), bonus = 0, ranged = isRanged(), school = sch }
+  end
+  -- Steady Shot (Classic/TBC wording): "causes unmodified weapon damage, plus N"
+  a = match(t, "causes unmodified weapon damage, plus (" .. NUM .. ")")
+  if a then return { kind = "weapon", pct = 100, bonus = num(a), ranged = true } end
   -- Sniper Shot: "deals ranged damage plus 320": the ranged weapon's hit plus the amount
   a = match(t, "ranged damage plus (" .. NUM .. ")")
   if a then return { kind = "weapon", pct = 100, bonus = num(a), ranged = true } end
+  -- Multi-Shot: "Fires several missiles, hitting 3 targets [for an additional 40 damage]."
+  a = match(t, "fires several missiles, hitting " .. NUM .. " targets for an additional (" .. NUM .. ") damage")
+  if a then return { kind = "weapon", pct = 100, bonus = num(a), ranged = true } end
+  if find(t, "fires several missiles, hitting ", 1, true) then
+    return { kind = "weapon", pct = 100, bonus = 0, ranged = true }
+  end
   a = match(t, "causes (" .. NUM .. ") damage in addition to your normal weapon damage")
   if a then return { kind = "weapon", pct = 100, bonus = num(a) } end
   if find(t, "causing weapon damage", 1, true) then return { kind = "weapon", pct = 100, bonus = 0 } end
