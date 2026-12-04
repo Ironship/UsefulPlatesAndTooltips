@@ -18,11 +18,7 @@ local UPDATE_INTERVAL = 0.2
 local LAYER_CHECK_INTERVAL = 1
 local MAX_LEVEL = 10000
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local host = CreateFrame("Frame", nil, UIParent)
 host:SetAllPoints(UIParent)
@@ -53,7 +49,7 @@ end
 
 -- Highest strata/level anywhere in the focus frame: the bar's own level isn't enough, since Blizzard's focus frame
 -- (like the target frame) has art layered far above its health bar, and can re-layer it any time.
-local STRATA_RANK = {
+local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
 local layerCheckedAt, layerBar, topStrata, topLevel, slowLayerLogged = -math.huge, nil, nil, nil, false

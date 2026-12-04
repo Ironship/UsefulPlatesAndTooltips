@@ -27,15 +27,9 @@ local COATINGS = { 25351, 11356, 11355, 2824, 2823 } -- the poison spells, highe
 local targetEntry, byPlate, activeUnits, failedHosts = nil, {}, {}, {}
 local started, events = false, nil
 
-local function secret(value)
-    return type(issecretvalue) == "function" and issecretvalue(value)
-end
+local secret = BIT.IsSecret
 
-local function ask(fn, ...)
-    if type(fn) ~= "function" then return end
-    local ok, value = pcall(fn, ...)
-    if ok and not secret(value) then return value end
-end
+local ask = BIT.SafeCall
 
 local function usable(object)
     if secret(object) or type(object) ~= "table" then return false end

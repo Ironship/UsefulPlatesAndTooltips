@@ -353,43 +353,23 @@ end
 -- Tabs
 ---------------------------------------------------------------------------
 
+local subTabs
 local function selectTab(tab)
-    closeMenu()
-    activeTab = tab
-    for _, other in ipairs(tabs) do
-        local selected = other == tab
-        other.column:SetShown(selected)
-        BIT.UI.TabSelected(other.button, selected)
-        if other.footer then other.footer:SetShown(selected) end
-    end
+    if subTabs then subTabs:Select(tab) end
 end
 
 -- A tab whose methods add rows top to bottom and remember the setting keys, for "Reset this tab".
 local function addTab(name)
-    local area = window.settingsArea
-    local tab = { keys = {}, y = 0 }
-    tab.column = BIT.UI.ScrollColumn(area)
-    tab.column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40 - (TAB_ROWS - 1) * TAB_HEIGHT)
-    tab.column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-    tab.column:Hide()
-    tab.content = tab.column.content
-
-    local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
-    button:SetText(BIT.L(name))
-    button.text = button:GetFontString()
-    button:SetSize(BIT.UI.TabWidth(button.text), TAB_HEIGHT)
-    button.text:SetPoint("CENTER")
-    BIT.UI.SkinTabButton(button, button.text)
-    local previous = tabs[#tabs]
-    -- Native tabs grow to fit their end caps on show; keep three per row.
-    if previous and #tabs % 3 ~= 0 then
-        button:SetPoint("LEFT", previous.button, "RIGHT", BIT.UI.TAB_GAP, 0)
-    else
-        button:SetPoint("TOPLEFT", area, "TOPLEFT", 8, -8 - math.floor(#tabs / 3) * TAB_HEIGHT)
+    if not subTabs then
+        subTabs = BIT.UI.SubTabs(window.settingsArea, {
+            list = tabs,
+            topInset = 40 + (TAB_ROWS - 1) * TAB_HEIGHT,
+            tabHeight = TAB_HEIGHT,
+            perRow = 3,
+            onSelect = function(tab) closeMenu(); activeTab = tab end,
+        })
     end
-    button:SetScript("OnClick", function() selectTab(tab) end)
-    tab.button = button
-
+    local tab = subTabs:Add(name)
     local function place(row, key)
         row:SetPoint("TOPLEFT", tab.content, "TOPLEFT", 0, -tab.y)
         tab.y = tab.y + (row.standard and row:GetHeight() or ROW_HEIGHT)
@@ -400,26 +380,15 @@ local function addTab(name)
     function tab:slider(key, ...) return place(slider(self.content, key, ...), key) end
     function tab:choice(key, ...) return place(choice(self.content, key, ...), key) end
     function tab:action(...) return place(actionRow(self.content, ...)) end
-    function tab:gap() self.y = self.y + 8 end
-    function tab:header(text)
-        if self.y > 0 then self.y = self.y + 8 end
-        local row = BIT.UI.Header(self.content, text)
-        row:SetPoint("TOPLEFT", self.content, "TOPLEFT", 6, -self.y)
-        row:SetPoint("RIGHT", self.content, "RIGHT", -6, 0)
-        self.y = self.y + 24
-        return row
-    end
+    function tab:gap() self:Gap(8) end
+    function tab:header(text) return self:Header(text) end
     function tab:note(text)
         local row = BIT.UI.Note(self.content, text, 464)
         row:SetPoint("TOPLEFT", self.content, "TOPLEFT", 6, -tab.y)
         tab.y = tab.y + row:GetHeight() + 8
         return row
     end
-    function tab:finish()
-        self.column:Fit(self.y + 12)
-    end
-
-    table.insert(tabs, tab)
+    function tab:finish() self:Finish() end
     return tab
 end
 
@@ -666,6 +635,9 @@ local function buildTabs()
             ns.print(BIT.L("Rogue bleed and poison icons use WoW's aura timers. DoT damage is estimated from your casts and spell descriptions; dispels, immunities, procs and damage modifiers may change it."))
         end, { tooltip = "The skull means estimated damage exceeds health. It is a prediction, not a confirmed kill." })
     else
+        behavior:checkbox("countCrits", "Count crits", { tooltip = "Raises remaining-damage estimates by your "
+            .. "observed DoT crit rate (blended with your character sheet). Off by default so the kill icon stays "
+            .. "conservative; tick learning always excludes crits." })
         behavior:action("Learned tick sizes", "View", function() ns.toggleTickViewer() end, { tooltip = "What each of "
             .. "your DoTs really ticks for, learned from earlier casts and used instead of the tooltip's number. "
             .. "You can also type /dotinfo ticks." })

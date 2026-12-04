@@ -13,11 +13,7 @@ local Plate = BIT.Plate
 if not Plate then return end
 local read = Plate.Read
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function daylightAPI()
   local ui = _G.DaylightUI

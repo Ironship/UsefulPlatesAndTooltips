@@ -21,11 +21,7 @@ local COLOR = { 0.95, 0.35, 0.2, 0.85 }
 
 local overlay -- { clip, bar, host }
 
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local function read(fn, ...)
   if type(fn) ~= "function" then return end

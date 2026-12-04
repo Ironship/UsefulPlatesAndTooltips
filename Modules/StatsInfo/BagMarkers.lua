@@ -60,11 +60,7 @@ local THRESHOLD = 0.05 -- the tooltip's display threshold (changesNothing in Sta
 -- A secret value is never touched: issecretvalue is asked inside a pcall (as in
 -- ResourceDing/Core.lua:179-184), so a client whose own check raises still reads as
 -- "not secret" here, never as an error out of a bag handler.
-local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 local function ask(fn, ...)
   if type(fn) ~= "function" then return nil end

@@ -30,16 +30,9 @@ R.spells = {
 -- Aura IDs are deliberately separate: casting a weapon coating does not poison the target.
 R.poisonSpells = { [2818] = { descriptionID = 2823 } }
 
-local function secret(value)
-    return type(issecretvalue) == "function" and issecretvalue(value)
-end
+local secret = BIT.IsSecret
 
-local function ask(fn, ...)
-    if type(fn) ~= "function" then return nil end
-    local success, value = pcall(fn, ...)
-    if not success or secret(value) then return nil end
-    return value
-end
+local ask = BIT.SafeCall
 
 local function integer(value, minimum)
     return not secret(value) and type(value) == "number" and value == value

@@ -362,9 +362,7 @@ function Looks.Simulate(pane, anchor, spec)
     head:SetTextColor(heading[1], heading[2], heading[3])
     local ticker, startedAt
     local button
-    local function inCombat()
-        return (type(InCombatLockdown) == "function" and InCombatLockdown()) and true or false
-    end
+    local inCombat = BIT.InCombat
     local function stop()
         if ticker then
             ticker:Cancel()

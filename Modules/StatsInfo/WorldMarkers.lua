@@ -9,15 +9,9 @@ local M = BIT.Module("StatsInfo")
 
 local markers = {}
 
-local function isSecret(value)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, secret = pcall(issecretvalue, value)
-  return ok and secret or false
-end
+local isSecret = BIT.IsSecret
 
-local function inCombat()
-  return type(InCombatLockdown) == "function" and InCombatLockdown()
-end
+local inCombat = BIT.InCombat
 
 local function allowed()
   return M.settings and M.settings.worldMarkers ~= false and BIT.IsRunning and BIT.IsRunning("StatsInfo")

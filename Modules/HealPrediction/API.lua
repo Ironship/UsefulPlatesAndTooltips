@@ -19,11 +19,7 @@ for i = 1, 40 do WATCHED[#WATCHED + 1] = "nameplate" .. i end
 local lastSeen = {}
 local dirtyUnits = {}
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r == true
-end
+local isSecret = BIT.IsSecret
 
 local function clearTable(t)
     for k in pairs(t) do t[k] = nil end

@@ -357,44 +357,26 @@ end
 -- Tabs
 ---------------------------------------------------------------------------
 
+local subTabs
 local function selectTab(tab)
-  activeTab = tab
-  for _, other in ipairs(tabs) do
-    local selected = other == tab
-    other.column:SetShown(selected)
-    BIT.UI.TabSelected(other.button, selected)
-  end
-  if Addon.settingsPanel and Addon.settingsPanel.resetButton then
-    Addon.settingsPanel.resetButton:SetShown(not (tab and tab.hasOwnReset))
-  end
-  refreshControls()
-  updateLivePreview()
+  if subTabs then subTabs:Select(tab) end
 end
 
 -- A tab whose methods add rows top to bottom and remember the setting keys, for "Reset this tab".
 local function addTab(name)
-  local tab = { name = name, keys = {}, widgets = {}, y = 0 }
-  tab.column = BIT.UI.ScrollColumn(settingsArea)
-  tab.column:SetPoint("TOPLEFT", settingsArea, "TOPLEFT", 6, -40)
-  tab.column:SetPoint("BOTTOMRIGHT", settingsArea, "BOTTOMRIGHT", -6, 40)
-  tab.column:Hide()
-  tab.content = tab.column.scroll
-  tab.inner = tab.column.content
-
-  local button = CreateFrame("Button", nil, settingsArea, "PanelTopTabButtonTemplate")
-  button:SetText(BIT.L(name))
-  button.text = button:GetFontString()
-  button:SetSize(BIT.UI.TabWidth(button.text), 26)
-  button.text:SetPoint("CENTER")
-  BIT.UI.SkinTabButton(button, button.text)
-  local previous = tabs[#tabs]
-  if previous then
-    button:SetPoint("LEFT", previous.button, "RIGHT", BIT.UI.TAB_GAP, 0)
-  else
-    button:SetPoint("TOPLEFT", settingsArea, "TOPLEFT", 8, -8)
+  if not subTabs then
+    subTabs = BIT.UI.SubTabs(settingsArea, {
+      list = tabs,
+      getResetButton = function() return Addon.settingsPanel and Addon.settingsPanel.resetButton end,
+      onSelect = function(tab)
+        activeTab = tab
+        refreshControls()
+        updateLivePreview()
+      end,
+    })
   end
-  button:SetScript("OnClick", function() selectTab(tab) end)
-  tab.button = button
+  local tab = subTabs:Add(name)
+  tab.widgets = {}
 
   local function place(row, key)
     row:SetPoint("TOPLEFT", tab.inner, "TOPLEFT", 0, -tab.y)
@@ -421,9 +403,7 @@ local function addTab(name)
   function tab:note(text)
     return place(noteRow(self.inner, text))
   end
-  function tab:gap() self.y = self.y + 8 end
-
-  table.insert(tabs, tab)
+  function tab:gap() self:Gap(8) end
   return tab
 end
 

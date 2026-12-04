@@ -71,6 +71,7 @@ local PORTED_LEGACY = {
   DoTInfo = "UsefulPlatesAndTooltips_DoTInfoDB",
   ResourceDing = "UsefulPlatesAndTooltips_ResourceDingDB",
 }
+BIT.PORTED_STORES = PORTED_LEGACY
 
 -- Per-character learned/diagnostic keys stripped when copying one profile into another,
 -- and preserved when resetting or overwriting a profile so learned ticks/history stay intact.
@@ -92,10 +93,36 @@ local PRESERVED_PORTED_KEYS = {
   SpellDamageInfo = { castHistory = true },
 }
 
+-- Shared low-level primitives used across Core/ and Modules/ (one canonical implementation).
 local function isSecret(v)
   if type(issecretvalue) ~= "function" then return false end
   local ok, r = pcall(issecretvalue, v)
   return ok and r or false
+end
+
+local function safeCall(fn, ...)
+  if type(fn) ~= "function" then return nil end
+  local ok, value = pcall(fn, ...)
+  if ok and not isSecret(value) then return value end
+  return nil
+end
+
+local function safeMethod(obj, method, ...)
+  local fn = type(obj) == "table" and obj[method]
+  if type(fn) ~= "function" then return nil end
+  local ok, value = pcall(fn, obj, ...)
+  if ok and not isSecret(value) then return value end
+  return nil
+end
+
+local function inCombat()
+  return type(InCombatLockdown) == "function" and InCombatLockdown() == true
+end
+
+local function clamp(value, lo, hi)
+  if value < lo then return lo end
+  if value > hi then return hi end
+  return value
 end
 
 local function trim(text)
@@ -114,6 +141,14 @@ local function deepCopy(value, skipKeys)
   end
   return out
 end
+
+BIT.IsSecret = isSecret
+BIT.SafeCall = safeCall
+BIT.SafeMethod = safeMethod
+BIT.InCombat = inCombat
+BIT.Clamp = clamp
+BIT.Trim = trim
+BIT.DeepCopy = deepCopy
 
 local function characterKey()
   if type(UnitName) ~= "function" then return nil end

@@ -16,14 +16,36 @@ local ADDON_NAME, BIT = ...
 -- UsefulPlatesAndTooltips's own namespace for the module, shared by its four files.
 local ns = BIT.Module("DoTInfo")
 
-local UPDATE_INTERVAL = 0.1
-local DEFAULT_TICK_INTERVAL = 3
+local CFG = {
+    UPDATE_INTERVAL = 0.1,
+    DEFAULT_TICK_INTERVAL = 3,
+    TICK_MATCH_WINDOW = 0.45,
+    TICK_MATCH_WINDOW_ANCHORED = 0.25,
+    MISSED_TICKS_BEFORE_DROP = 2,
+    TICK_AMOUNT_TOLERANCE = 0.25,
+    FIRST_TICK_AMOUNT_TOLERANCE = 0.3,
+    CRIT_MIN_RATIO = 1.3,
+    CRIT_MAX_RATIO = 2.3,
+    DB_VERSION = 6,
+    MAX_TRACE_LINES = 500,
+    COMBO_CAP = 5,
+    COMBO_CACHE_SECONDS = 3,
+    CAST_STOP_GRACE = 0.5,
+    CAST_MAX_SECONDS = 15,
+    SAME_SLOT_SECONDS = 0.2,
+    RELEARN_MAX_DESC_RATIO = 3,
+    SMOOTH_RATE = 10,
+    SKULL_BAR_LENGTH = 10000,
+    MAX_SEGMENTS = 8,
+    STRIPE_SCROLL_PERIOD = 8,
+    SHINE_WIDTH = 36,
+    SHINE_DURATION = 0.9,
+    LAYER_CHECK_INTERVAL = 1,
+}
+
 -- Seconds either side of an expected tick time. Observed on Forever: the first tick lands within ~0.1s of one
 -- interval after the cast, and later ticks within ~0.1s of the first tick's rhythm. Tight windows keep melee
 -- auto-attacks (same Physical school as bleeds, similar size, ~1s rhythm) from passing as ticks.
-local TICK_MATCH_WINDOW = 0.45
-local TICK_MATCH_WINDOW_ANCHORED = 0.25
-local MISSED_TICKS_BEFORE_DROP = 2  -- a DoT that never ticks was resisted/immune
 -- Projectile DoTs start when the projectile lands, not on the cast event: Serpent Sting's first tick came
 -- 3.6-3.9s after the cast instead of 3s (DoesItDie log 253548.7, 12 casts). Their first tick may be this much
 -- later; the same allowance keeps housekeep from counting a missed tick before the projectile has landed.
@@ -34,12 +56,8 @@ local PROJECTILE_DOTS = {
 -- Once a DoT's tick size is known, same-school hits further off than this are someone else's (the Imp's
 -- Firebolt next to Immolate, white hits next to Rip). Ticks within one cast barely vary (15,15,15,16);
 -- the minimum slack of 1 covers rounding (3 vs 4).
-local TICK_AMOUNT_TOLERANCE = 0.25
 -- Check for the first tick against a size learned on an earlier cast (gear/AP may have changed a little).
-local FIRST_TICK_AMOUNT_TOLERANCE = 0.3
 -- A crit tick is 1.5-2x a normal one; anything else flagged as a crit (white-hit crits) isn't this DoT.
-local CRIT_MIN_RATIO, CRIT_MAX_RATIO = 1.3, 2.3
-local DB_VERSION = 6                -- bump to discard learned data from older, buggier versions (6: learned sizes per character)
 
 -- Tick intervals that differ from the 3s default and aren't stated in the description.
 local KNOWN_TICK_INTERVALS = {
@@ -95,6 +113,7 @@ local IGNORED_SPELLS = {
     ["Consecration"] = true, ["Hurricane"] = true, ["Volley"] = true,
     ["Drain Life"] = true, ["Drain Soul"] = true, ["Drain Mana"] = true, ["Health Funnel"] = true,
     ["Mind Flay"] = true, ["Arcane Missiles"] = true, ["Starshards"] = true,
+    ["Wrack"] = true, -- channel handled by CastPrediction; MeterLearning still notes its cast to guard tick learning
     ["Explosive Trap"] = true,
 }
 
@@ -124,11 +143,22 @@ ns.STACKING_DOTS = {
     ["Lacerate"] = { cap = 5, class = "DRUID" },
     ["Scorpid Poison"] = { cap = 5 }, -- hunter pet DoT (DoesItDie PR #55)
 }
+-- Roots that can break on any hit: a single missed tick while observable means the root broke early (DoesItDie 70ae01c).
+ns.BREAKABLE_ROOTS = { ["Entangling Roots"] = true }
 
 local NAME_TABLES = { KNOWN_TICK_INTERVALS, TICK_SHAPES, SCHOOL_BY_NAME, IGNORED_SPELLS, PROJECTILE_DOTS, ns.refreshNames,
-    ns.TRAP_DOTS, ns.FIRE_TRAPS, ns.DELAYED_DOTS, ns.AMPLIFY_USES, ns.CONFIRM_PROJECTILE_DOTS, ns.STACKING_DOTS }
+    ns.TRAP_DOTS, ns.FIRE_TRAPS, ns.DELAYED_DOTS, ns.AMPLIFY_USES, ns.CONFIRM_PROJECTILE_DOTS, ns.STACKING_DOTS,
+    ns.BREAKABLE_ROOTS }
 ns.locale.addNames(NAME_TABLES)
 ns.KNOWN_TICK_INTERVALS = KNOWN_TICK_INTERVALS
+
+-- Lets sub-modules loaded after Core.lua (Modifiers, MeterLearning, ProcDots) own their own spell-name tables
+-- while still receiving both locale-file aliases immediately and client spell-name aliases on ADDON_LOADED.
+function ns.registerNameTable(tbl)
+    if type(tbl) ~= "table" then return end
+    NAME_TABLES[#NAME_TABLES + 1] = tbl
+    ns.locale.addNames({ tbl })
+end
 
 local SCHOOL_MASKS = {
     Physical = 1, Holy = 2, Fire = 4, Nature = 8, Frost = 16, Shadow = 32, Arcane = 64,
@@ -190,6 +220,7 @@ local DEFAULTS = {
     -- Accuracy
     waitFirstTick = "off",
     estimateDuringCast = true,
+    countCrits = false, -- Forever: scale remaining-damage estimates by observed/sheet crit rate (Modifiers.lua)
     swingKill = true, -- a weapon icon shows when the DoTs plus one average weapon hit (melee swing, wand or ranged shot) kill
     killMargin = 90, -- % of the estimate the kill icon trusts: heals, regen and estimate error eat the rest
     targetOverMouseover = false, -- a same-named mob under the mouse doesn't blank a target cast (_namedEnemyKey)
@@ -259,7 +290,6 @@ do
     end
 end
 
-local MAX_TRACE_LINES = 500
 
 local db
 local dotsByTarget = {}     -- targetKey -> { [spellName] = dot }
@@ -281,14 +311,17 @@ end
 local function trace(msg)
     if not db then return end
     table.insert(db.log, string.format("%.1f %s", GetTime(), msg))
-    if #db.log > MAX_TRACE_LINES then table.remove(db.log, 1) end
+    if #db.log > CFG.MAX_TRACE_LINES then table.remove(db.log, 1) end
     if db.debug then print("|cff888888" .. msg .. "|r") end
 end
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
+local isSecret = BIT.IsSecret
+
+-- Creature/Vehicle NPC ID from a WoW GUID (shared by Modifiers.Immune and Party GUID aliasing).
+function ns.npcID(guid)
+    if type(guid) ~= "string" or isSecret(guid) then return nil end
+    return guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+        or guid:match("^Vehicle%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
 end
 
 -- ponytail: known shields/immunities only; extend this list when another relevant aura is identified.
@@ -353,7 +386,7 @@ end
 -- Mob GUIDs are secret in Forever's instances (Does It Die PR #8, verified in a dungeon), but a mob keeps its
 -- nameplate token from NAME_PLATE_UNIT_ADDED to NAME_PLATE_UNIT_REMOVED, and C_NamePlate.GetNamePlateForUnit
 -- still finds the target's plate. So the token stands in for the GUID while the plate is up; the nameplate events
--- drop its DoTs before the token goes to another mob. A field on ns: this chunk is at Lua 5.1's 200-local limit.
+-- drop its DoTs before the token goes to another mob. A field on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._plateTokenFor(unit)
     if type(unit) == "string" and unit:match("^nameplate%d+$") then return unit end
     if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
@@ -484,8 +517,11 @@ local function parseDot(desc, comboPoints)
         amount, every = text:match("(%d+) health.-every (%d+%.?%d*) sec")
         words = ""
     end
-    -- Saber Slash states the time after the interval: "to bleed for 100 damage every 2 sec for 12 sec".
-    local lasts = text:match("[Ll]asts (%d+%.?%d*) sec") or text:match("damage every %d+%.?%d* sec for (%d+%.?%d*) sec")
+    -- Saber Slash states the time after the interval ("to bleed for 100 damage every 2 sec for 12 sec"),
+    -- and channels like Wrack state it before ("for 6 sec, inflicting ... damage every 1 sec").
+    local lasts = text:match("[Ll]asts (%d+%.?%d*) sec")
+        or text:match("damage every %d+%.?%d* sec for (%d+%.?%d*) sec")
+        or text:match("for (%d+%.?%d*) sec,? inflicting")
     if amount and every and lasts then
         every, lasts = tonumber(every), tonumber(lasts)
         if every > 0 and lasts > 0 then
@@ -529,13 +565,22 @@ local function tickShape(dot, number)
     return shape[math.max(1, math.min(i, #shape))] * stacks
 end
 
+-- Combined per-tick multiplier: tick shape & stacks times any active target damage amplifier (Hemorrhage, CoE).
+function ns._tickFactor(dot, number, when)
+    local f = tickShape(dot, number)
+    if not ns.Retail and ns.Amps then
+        f = f * ns.Amps.Factor(dot, when)
+    end
+    return f
+end
+
 -- A waiting DoT doesn't count toward the marker until its first tick lands (see WAIT_MODES).
 local function isWaiting(dot)
     if dot.predictionOnly then return false end
     if dot.confirmationPending then
         -- A tick from the old application cannot prove that a refresh landed.
         return not (dot.ticksSeen > 0 and dot.lastTickAt
-            and (not dot.replaced or dot.lastTickAt > dot.replaced.expiresAt + TICK_MATCH_WINDOW))
+            and (not dot.replaced or dot.lastTickAt > dot.replaced.expiresAt + CFG.TICK_MATCH_WINDOW))
     end
     if dot.ticksSeen > 0 then return false end
     -- An avoid right after the cast that may not have been its own: always wait for the first tick.
@@ -548,8 +593,6 @@ end
 -- builders say "Awards N combo point(s)" in their tooltips; a dodge/parry/miss right after takes them back;
 -- a finisher or a target change resets the count. If neither source knows, finishers assume the lowest
 -- entry, so the estimate errs low (no false skull) and nothing is learned from that cast.
-local COMBO_CAP = 5
-local COMBO_CACHE_SECONDS = 3
 local comboAtSend, lastComboPoints, lastComboAt = nil, nil, 0
 local countedPoints = 0
 -- Retain even an unknown SENT recipient: a target appearing later cannot identify that cast's mob.
@@ -691,7 +734,7 @@ function ns.currentComboPoints()
     local points, readings = readComboPoints()
     local fromApi = type(readings) == "string" and readings:find("display=not needed", 1, true) ~= nil
     if points and (points > 0 or fromApi) then return points, "read" end
-    if lastComboPoints and GetTime() - lastComboAt <= COMBO_CACHE_SECONDS then return lastComboPoints, "read" end
+    if lastComboPoints and GetTime() - lastComboAt <= CFG.COMBO_CACHE_SECONDS then return lastComboPoints, "read" end
     if countedPoints > 0 then return countedPoints, "counted" end
     if points then return points, "read" end
     return nil, "unknown"
@@ -705,7 +748,7 @@ end
 -- Readable SENT name, Forever. Same rule as Retail.Recipient: the name must pick one
 -- attackable unit among target, softenemy, mouseover and focus. Two keys, or a match
 -- whose key can't be read, is unknown. A field on ns: this chunk is at Lua 5.1's
--- 200-local limit, so it cannot gain another local function.
+-- Lua 5.1 local budget (kept on ns for headroom).
 function ns._namedEnemyKey(sentName)
     local matched, hardTarget
     -- targetOverMouseover: the mouseover only counts when nothing else has the name.
@@ -827,7 +870,7 @@ local function onBuilderCast(points, key)
         trace("COMBO builder " .. avoided .. " (before cast event), counted=" .. countedPoints)
         return
     end
-    countedPoints = math.min(COMBO_CAP, countedPoints + points)
+    countedPoints = math.min(CFG.COMBO_CAP, countedPoints + points)
     lastBuilder = { key = key, points = points, at = GetTime() }
 end
 
@@ -843,8 +886,9 @@ local function removeAvoidedDot(cast, action, school)
     local dots = dotsByTarget[cast.key]
     if not dots or dots[cast.name] ~= dot then return true end
     local spellSchool = type(school) == "number" and not isSecret(school) and school == dot.school
-    if dot.school ~= SCHOOL_MASKS.Physical and not spellSchool then
+    if dot.school ~= SCHOOL_MASKS.Physical and not spellSchool and not cast.pet then
         -- Spells can't be dodged, parried or deflected: next to a spell DoT, these were someone's melee.
+        -- Pet abilities (Scorpid Poison) are excluded: they deal Nature damage yet can be dodged/parried/missed.
         if action == "DODGE" or action == "PARRY" or action == "DEFLECT" then
             trace(string.format("AVOID %s (school %s) right after %s: not the spell, ignored", action,
                 tostring(school), cast.name))
@@ -878,7 +922,7 @@ local function removeAvoidedDot(cast, action, school)
     if cast.comboRead then
         ns._comboCheck = { cast = cast, dot = dot, replaced = dots[cast.name], action = action, at = GetTime() + 0.5 }
     elseif cast.builderRead then
-        if cast.builderRead >= COMBO_CAP then
+        if cast.builderRead >= CFG.COMBO_CAP then
             trace(string.format("COMBO after %s's %s: already %d points, can't tell, stays dropped", cast.name,
                 action, cast.builderRead))
         else
@@ -908,6 +952,14 @@ local function onTargetAvoided(action, key, school)
             if removeAvoidedDot(lastDotCast, action, school) then lastDotCast = nil end
         end
     end
+    if ns._lastPetCast and ns._lastPetCast.key == key then
+        if now - ns._lastPetCast.at > window then
+            ns._lastPetCast = nil
+        elseif removeAvoidedDot(ns._lastPetCast, action, school) then
+            ns._lastPetCast = nil
+        end
+    end
+    if ns.Amps then ns.Amps.OnAvoided(key, action, school, now, window) end
 end
 
 -- A matching direct hit leaves the DoT pending for a possible IMMUNE on its periodic part.
@@ -927,6 +979,7 @@ local function onTargetHit(key, school)
             or (not isSecret(school) and lastDotCast.dot.school == school)) then
         lastDotCast.landedAt = now
     end
+    if ns.Amps then ns.Amps.OnHit(key, now) end
 end
 
 local function resetComboCount()
@@ -937,14 +990,15 @@ local function resetComboCount()
 end
 
 local function forgetPendingOutcomes()
-    lastBuilder, lastDotCast, lastOutcome = nil, nil, nil
+    lastBuilder, lastDotCast, lastOutcome, ns._lastPetCast = nil, nil, nil, nil
+    if ns.Amps then ns.Amps.ClearPending() end
 end
 
 -- Returns points and where they came from, or nil and "unknown".
 local function comboPointsForCast()
     local points, source = comboAtSend, "read"
     if not (points and points > 0) then
-        if lastComboPoints and GetTime() - lastComboAt <= COMBO_CACHE_SECONDS then
+        if lastComboPoints and GetTime() - lastComboAt <= CFG.COMBO_CACHE_SECONDS then
             points, source = lastComboPoints, "cached"
         elseif countedPoints > 0 then
             points, source = countedPoints, "counted"
@@ -959,9 +1013,10 @@ end
 
 -- A DoT as it stands the moment it's applied, before any tick.
 local function newDot(spellID, tickKey, name, total, school, duration, statedInterval, now)
-    local interval = statedInterval or KNOWN_TICK_INTERVALS[name] or DEFAULT_TICK_INTERVAL
+    local interval = statedInterval or KNOWN_TICK_INTERVALS[name] or CFG.DEFAULT_TICK_INTERVAL
     local dot = {
         spellID = spellID,
+        name = name,
         familyID = ns.RogueEffects and ns.RogueEffects.Family(spellID),
         tickKey = tickKey,
         -- The size learned on earlier casts, as it stood when this DoT was applied. Same-slot collisions are
@@ -989,7 +1044,7 @@ end
 -- A stacking DoT cast on a mob that already has it: one more application (up to `cap`), on the running tick
 -- rhythm. The refreshed duration is counted from the latest tick slot, so a partial tick at the very end isn't
 -- counted and the estimate errs low. `previous` is kept so an avoided stack puts it back (removeAvoidedDot).
--- Field on ns: this file is at Lua 5.1's 200-local limit.
+-- Field on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._stackOnto(dot, previous, cap)
     local castAt = dot.appliedAt
     local anchor = previous.firstTickAt or previous.appliedAt
@@ -997,7 +1052,7 @@ function ns._stackOnto(dot, previous, cap)
     -- If a tick already landed slightly early (within TICK_MATCH_WINDOW of the next slot boundary), advance
     -- `slot` past it so `expiresAt` keeps the full refreshed duration and `nextTickAt` never rolls backwards
     -- into the already-consumed slot (where a melee swing right after the recast would double-count it).
-    while dot.interval > 0 and previous.nextTickAt and slot + dot.interval < previous.nextTickAt - TICK_MATCH_WINDOW do
+    while dot.interval > 0 and previous.nextTickAt and slot + dot.interval < previous.nextTickAt - CFG.TICK_MATCH_WINDOW do
         slot = slot + dot.interval
     end
     dot.castAt = castAt -- real cast time for ns._verifyAuras (appliedAt is aligned to the tick slot below)
@@ -1084,7 +1139,7 @@ function ns.RemoveRogueAuras(unit, seen, removed, resetReason)
     for name, dot in pairs(dots or {}) do
         -- Fresh casts/procs can precede the combat flag; explicit aura removals need no grace period.
         local absent = seen and not seen[dot.familyID] and (dot.auraObserved or (resetReason and dot.familyID))
-            and (not resetReason or now - dot.appliedAt > TICK_MATCH_WINDOW)
+            and (not resetReason or now - dot.appliedAt > CFG.TICK_MATCH_WINDOW)
         if absent or (removed and dot.auraInstanceID and removed[dot.auraInstanceID]) then
             dots[name] = nil
             trace((dot.poison and "POISON" or "BLEED") .. " REMOVE " .. name .. " on " .. unit
@@ -1152,6 +1207,16 @@ local function onPlayerCast(spellID, castGUID)
     local amplified = ns._amplifyCast(spellID, ok and name or nil)
     if not ok or not name or isSecret(name) then return end
     if ns.ProcDots then ns.ProcDots.NoteCast(key, spellID, name, desc) end
+    if not ns.Retail and ns.ProcDots and ns.ProcDots.ArmGrasp and ns.ProcDots.ArmGrasp(spellID, name, desc) then
+        return
+    end
+    if not ns.Retail and ns.Learn and ns.Learn.NoteWrack then
+        ns.Learn.NoteWrack(key, name, key and dotsByTarget[key], desc, GetTime())
+    end
+    if not ns.Retail and ns.Amps then
+        local avoided, avoidedSchool = avoidJustBefore(key, true)
+        ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"))
+    end
     local awarded
     local pointsBefore = ns._builderAtSend
     ns._builderAtSend = nil
@@ -1196,7 +1261,7 @@ local function onPlayerCast(spellID, castGUID)
     if ns.RogueNative and ns.RogueNative.NoteCast then
         ns.RogueNative.NoteCast(spellID, name,
             (not ns.Retail and tickKey and db.ticks[tickKey] and duration
-                and (db.ticks[tickKey] * math.max(1, math.floor(duration / (statedInterval or KNOWN_TICK_INTERVALS[name] or DEFAULT_TICK_INTERVAL) + 0.5))))
+                and (db.ticks[tickKey] * math.max(1, math.floor(duration / (statedInterval or KNOWN_TICK_INTERVALS[name] or CFG.DEFAULT_TICK_INTERVAL) + 0.5))))
             or total)
     end
 
@@ -1230,11 +1295,14 @@ local function onPlayerCast(spellID, castGUID)
         previous = previous.replaced
     end
     if not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name]
-        and previous and now > previous.expiresAt + TICK_MATCH_WINDOW then previous = nil end
+        and previous and now > previous.expiresAt + CFG.TICK_MATCH_WINDOW then previous = nil end
     local dot = newDot(spellID, tickKey, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     dot.boost = amplified
+    dot.directFactor = not ns.Retail and ns.Amps and ns.Amps.Factor(dot, now) or 1
     dot.confirmationPending = not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name] or nil
     if ns.Retail then ns.Retail.ApplyRefresh(dot, previous, now) end
+    if not ns.Retail and ns.Immune then ns.Immune.CheckOnCast(dot, key, name) end
     local stacking = not ns.Retail and ns.STACKING_DOTS[name] or nil
     if stacking and stacking.class then
         local okClass, _, playerClass = pcall(UnitClass, "player")
@@ -1281,7 +1349,7 @@ local function onPlayerCast(spellID, castGUID)
     return key, isWaiting(dot)
 end
 
--- Pet DoT casts (Scorpid Poison, DoesItDie PR #55). Kept as a field on ns (file is at Lua 5.1's 200-local limit).
+-- Pet DoT casts (Scorpid Poison, DoesItDie PR #55). Kept as a field on ns (kept on ns to preserve Lua 5.1 local headroom).
 function ns._onPetCast(spellID)
     if ns.Retail or not db or isSecret(spellID) or type(spellID) ~= "number" then return nil end
     local ok, name, desc = pcall(spellNameAndDescription, spellID)
@@ -1307,9 +1375,11 @@ function ns._onPetCast(spellID)
     dotsByTarget[key] = dotsByTarget[key] or {}
     local previous = dotsByTarget[key][name]
     local dot = newDot(spellID, spellID, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     if previous then ns._stackOnto(dot, previous, stacking.cap) end
     dot.segmentOrder = previous and previous.segmentOrder
     dotsByTarget[key][name] = dot
+    ns._lastPetCast = { key = key, name = name, dot = dot, previous = previous, at = now, pet = true }
     if ns.Learn then ns.Learn.Cast(dot, 0, name) end
     local learned = db.ticks[spellID]
     dot.unsure = not learned
@@ -1317,6 +1387,11 @@ function ns._onPetCast(spellID)
         trace(string.format("PET CAST %s (id %d)%s: %d dmg over %ss, school %d, tick every %ss, per-tick %s",
             name, spellID, dot.stacks and (" stack " .. dot.stacks) or "", total, duration, dot.school, dot.interval,
             learned and ("learned " .. learned) or "from description"))
+    end
+    local avoided, avoidedSchool = avoidJustBefore(key, true)
+    if avoided and removeAvoidedDot(ns._lastPetCast, avoided, avoidedSchool) then
+        ns._lastPetCast = nil
+        return nil
     end
     return key
 end
@@ -1327,8 +1402,6 @@ end
 -- onPlayerCast takes over exactly as without it. A failed or interrupted cast, or a target change, just drops
 -- it, so a DoT it was about to refresh keeps ticking as if nothing happened. STOP ends every cast, successful
 -- or not, and may come just before SUCCEEDED, so a stopped cast is only dropped if no success follows shortly.
-local CAST_STOP_GRACE = 0.5
-local CAST_MAX_SECONDS = 15 -- a lost end event never leaves an estimate behind
 local castInProgress -- { key, name, dot, castGUID, spellID, startedAt, stoppedAt }
 
 local function dropCastInProgress(reason)
@@ -1358,6 +1431,7 @@ local function onCastStart(castGUID, spellID)
     if not key then return end
     local now = GetTime()
     local dot = newDot(spellID, spellID, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
     if ns.Retail then ns.Retail.ApplyRefresh(dot, dotsByTarget[key] and dotsByTarget[key][name], now) end
     local learned = not ns.Retail and db.ticks[spellID]
     dot.unsure = not learned
@@ -1408,12 +1482,12 @@ local function distanceToExpectedTick(dot, now)
     return math.abs(now - (anchor + k * dot.interval)), k
 end
 
-local function plausibleTickAmount(dot, amount, isCrit, number)
+local function plausibleTickAmount(dot, amount, isCrit, number, when)
     local known, tolerance
     if dot.normalTicks > 0 then
-        known, tolerance = dot.tickSum / dot.normalTicks, TICK_AMOUNT_TOLERANCE
+        known, tolerance = dot.tickSum / dot.normalTicks, CFG.TICK_AMOUNT_TOLERANCE
     else
-        known, tolerance = dot.tickKey and db.ticks[dot.tickKey], FIRST_TICK_AMOUNT_TOLERANCE
+        known, tolerance = dot.tickKey and db.ticks[dot.tickKey], CFG.FIRST_TICK_AMOUNT_TOLERANCE
         known = known and known * (dot.boost or 1) -- the learned size is the unbuffed one
     end
     if not known then
@@ -1425,14 +1499,14 @@ local function plausibleTickAmount(dot, amount, isCrit, number)
         -- A DoT lit by a crit (Ignite, Deep Wounds) has no learned size either, and the crit that lights the next
         -- one must not pass for its tick.
         if dot.school == SCHOOL_MASKS.Physical or dot.procDot then
-            known, tolerance = dot.total / dot.totalTicks * (dot.boost or 1), FIRST_TICK_AMOUNT_TOLERANCE
+            known, tolerance = dot.total / dot.totalTicks * (dot.boost or 1), CFG.FIRST_TICK_AMOUNT_TOLERANCE
         else
             return true
         end
     end
-    known = known * tickShape(dot, number)
+    known = known * ns._tickFactor(dot, number, when)
     if isCrit then
-        return amount >= known * CRIT_MIN_RATIO - 1 and amount <= known * CRIT_MAX_RATIO + 1
+        return amount >= known * CFG.CRIT_MIN_RATIO - 1 and amount <= known * CFG.CRIT_MAX_RATIO + 1
     end
     return math.abs(amount - known) <= math.max(1, known * tolerance)
 end
@@ -1454,6 +1528,10 @@ local function saveLearnedTick(dot)
     -- The learned size is the spell's own. A buffed DoT's ticks are not (Amplify Curse), and dividing them by a
     -- percentage that may be off would leave the next unbuffed cast with a wrong size, so a buffed DoT writes nothing.
     if dot.boost and dot.boost ~= 1 then return end
+    if ns.Amps and ns.Amps.Doubtful(dot) then
+        if ns.Learn then ns.Learn.MarkAmpDoubt(dot) end
+        return
+    end
     if dot.tickKey and dot.normalTicks > 0 then
         db.ticks[dot.tickKey] = math.floor(dot.tickSum / dot.normalTicks * 10 + 0.5) / 10
         if ns.Learn then ns.Learn.Readable(dot.tickKey) end -- the meter's total then holds ticks the tally didn't count
@@ -1481,9 +1559,8 @@ end
 
 -- Two same-school hits in one tick slot (e.g. Shadow Bolt landing with a Corruption tick, log 123506.4): the
 -- first one was taken as the tick. If this one is closer to the expected size, it was the real tick.
-local SAME_SLOT_SECONDS = 0.2
 local function trySwapSameSlot(dot, name, amount, isCrit, now)
-    if isCrit or amount <= 0 or dot.lastTickCrit or not dot.lastTickAt or now - dot.lastTickAt > SAME_SLOT_SECONDS then
+    if isCrit or amount <= 0 or dot.lastTickCrit or not dot.lastTickAt or now - dot.lastTickAt > CFG.SAME_SLOT_SECONDS then
         return false
     end
     local factor = dot.lastTickShape
@@ -1503,17 +1580,16 @@ end
 -- they relearn a correct size to theirs (learned 100 -> 500, +233% false skull) and poison db.ticks. Only
 -- relearn toward the description's share: a real size is near it (spell power moves it a little), a foreign
 -- hit is several times off. A poisoned learned value heals back the same way (29 -> 10 near a share of 10).
-local RELEARN_MAX_DESC_RATIO = 3
 local function tryRelearn(dot, name, amount, isCrit, index, distance, now)
-    local window = dot.firstTickAt and TICK_MATCH_WINDOW_ANCHORED or TICK_MATCH_WINDOW
+    local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
     local freshSlot = not dot.firstTickAt or index > dot.lastTickIndex
     if isCrit or amount <= 0 or not freshSlot or distance > window then return false end
     local previous = dot.offBeatCandidate
-    local factor = tickShape(dot, tickNumberAt(dot, now))
+    local factor = ns._tickFactor(dot, tickNumberAt(dot, now), now)
     local average = amount / factor
     dot.offBeatCandidate = { index = index, amount = amount, average = average, at = now }
     if not previous or index ~= previous.index + 1
-        or math.abs(average - previous.average) > math.max(1, previous.average * TICK_AMOUNT_TOLERANCE) then
+        or math.abs(average - previous.average) > math.max(1, previous.average * CFG.TICK_AMOUNT_TOLERANCE) then
         return false
     end
     local newAverage = (previous.average + average) / 2
@@ -1524,7 +1600,7 @@ local function tryRelearn(dot, name, amount, isCrit, index, distance, now)
     -- back, e.g. 29 -> 10 near a share of 10).
     local function near(size)
         return size and size > 0
-            and math.abs(newAverage - size) <= math.max(1, size * FIRST_TICK_AMOUNT_TOLERANCE)
+            and math.abs(newAverage - size) <= math.max(1, size * CFG.FIRST_TICK_AMOUNT_TOLERANCE)
     end
     local learnedSize = dot.tickKey and db.ticks[dot.tickKey]
     local descShare = dot.total / dot.totalTicks
@@ -1548,6 +1624,7 @@ local function tryRelearn(dot, name, amount, isCrit, index, distance, now)
     dot.tickSum, dot.normalTicks = previous.average + average, 2
     dot.ticksSeen = dot.ticksSeen + 2
     dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, factor, false
+    if ns.Immune then ns.Immune.Forget(dot) end
     saveLearnedTick(dot)
     if dot.tickKey then ns.dropSnapshots(dot.tickKey) end -- other mobs' DoTs that have not ticked yet must not keep the wrong size
     if not dot.firstTickAt then
@@ -1567,7 +1644,7 @@ end
 --   plausible size, the first between the missed window and 1.5 s after it. Physical and proc DoTs are left
 --   out (melee white hits keep a rhythm), and without a learned size a hit may be at most twice the
 --   description's share: a Shadow Bolt next to a resisted Corruption must not become its ticks.
--- Field, not local: this file is at Lua's 200-local limit.
+-- Field, not local: kept on ns to preserve Lua 5.1 local headroom.
 function ns.discoverRhythm(dot, name, amount, isCrit, now)
     if dot.firstTickAt or dot.ticksSeen > 0 or isCrit or amount <= 0 or dot.procDot then return false end
     local since = now - dot.appliedAt
@@ -1576,18 +1653,19 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
     local learned = dot.tickKey and db.ticks[dot.tickKey]
     learned = learned and learned * boost
     local function near(size, reference)
-        return math.abs(size - reference) <= math.max(1, reference * FIRST_TICK_AMOUNT_TOLERANCE)
+        return math.abs(size - reference) <= math.max(1, reference * CFG.FIRST_TICK_AMOUNT_TOLERANCE)
     end
-    if dot.oldRhythmAt and since > 0 and since < dot.interval + TICK_MATCH_WINDOW_ANCHORED then
+    if dot.oldRhythmAt and since > 0 and since < dot.interval + CFG.TICK_MATCH_WINDOW_ANCHORED then
         local k = math.floor((now - dot.oldRhythmAt) / dot.interval + 0.5)
         local size = dot.oldTickSize and dot.oldTickSize * boost or learned
-        if k >= 1 and math.abs(now - (dot.oldRhythmAt + k * dot.interval)) <= TICK_MATCH_WINDOW_ANCHORED
-            and size and near(amount, size * tickShape(dot, 1)) then
+        local factor = ns._tickFactor(dot, 1, now)
+        if k >= 1 and math.abs(now - (dot.oldRhythmAt + k * dot.interval)) <= CFG.TICK_MATCH_WINDOW_ANCHORED
+            and size and near(amount, size * factor) then
             dot.appliedAt = now - dot.interval
-            local factor = tickShape(dot, 1)
             dot.ticksSeen, dot.tickSum, dot.normalTicks = 1, amount / factor, 1
             dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, factor, false
             dot.offBeatCandidate, dot.rhythmCandidate, dot.oldRhythmAt = nil, nil, nil
+            if ns.Immune then ns.Immune.Forget(dot) end
             saveLearnedTick(dot)
             anchorTick(dot, 1, now)
             trace(string.format("RHYTHM %s: tick %d on the recast DoT's old rhythm, %.1fs after the cast", name,
@@ -1596,25 +1674,26 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
         end
     end
     if dot.school == SCHOOL_MASKS.Physical then return false end
-    local earliest = dot.interval + TICK_MATCH_WINDOW + (dot.travel or 0)
+    local earliest = dot.interval + CFG.TICK_MATCH_WINDOW + (dot.travel or 0)
     local latest = earliest + 1.5
-    if since < earliest or since > latest + dot.interval + TICK_MATCH_WINDOW_ANCHORED then return false end
+    if since < earliest or since > latest + dot.interval + CFG.TICK_MATCH_WINDOW_ANCHORED then return false end
     local share = dot.total / dot.totalTicks * boost
-    local function plausible(size, number)
-        local factor = tickShape(dot, number)
+    local function plausible(size, number, at)
+        local factor = ns._tickFactor(dot, number, at)
         if learned then return near(size, learned * factor) end
         return size >= share * factor * 0.5 - 1 and size <= share * factor * 2 + 1
     end
     local previous = dot.rhythmCandidate
-    if previous and math.abs(now - previous.at - dot.interval) <= TICK_MATCH_WINDOW_ANCHORED
-        and math.abs(amount - previous.amount) <= math.max(1, previous.amount * TICK_AMOUNT_TOLERANCE)
-        and plausible(amount, 2) then
+    if previous and math.abs(now - previous.at - dot.interval) <= CFG.TICK_MATCH_WINDOW_ANCHORED
+        and math.abs(amount - previous.amount) <= math.max(1, previous.amount * CFG.TICK_AMOUNT_TOLERANCE)
+        and plausible(amount, 2, now) then
         dot.rhythmCandidate = nil
         dot.appliedAt = previous.at - dot.interval
-        local first, second = tickShape(dot, 1), tickShape(dot, 2)
+        local first, second = ns._tickFactor(dot, 1, previous.at), ns._tickFactor(dot, 2, now)
         dot.tickSum, dot.normalTicks, dot.ticksSeen = previous.amount / first + amount / second, 2, 2
         dot.lastTickAmount, dot.lastTickShape, dot.lastTickCrit = amount, second, false
         dot.offBeatCandidate = nil
+        if ns.Immune then ns.Immune.Forget(dot) end
         saveLearnedTick(dot)
         dot.firstTickAt, dot.lastTickIndex = previous.at, 0
         anchorTick(dot, 1, now)
@@ -1622,7 +1701,7 @@ function ns.discoverRhythm(dot, name, amount, isCrit, now)
             previous.amount, amount, now - previous.at, since - (now - previous.at)))
         return true
     end
-    if since <= latest and plausible(amount, 1) then
+    if since <= latest and plausible(amount, 1, now) then
         dot.rhythmCandidate = { at = now, amount = amount }
     end
     return false
@@ -1641,8 +1720,8 @@ local combatFrameHits = {}
 
 -- Forever hides amounts, not schools (DoesItDie #26): match timing without learning damage.
 -- ponytail: foreign hits can consume a hidden tick slot, but physical hits must not move the cast's rhythm.
--- Field, not local: this file is at Lua's 200-local limit.
-function ns.onHiddenAmountHit(key, unit, school, absorbed)
+-- Field, not local: kept on ns to preserve Lua 5.1 local headroom.
+function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
     local dots = dotsByTarget[key]
     local tracked = dots ~= nil
     -- An armed trap needs the hit even where no DoT runs (ProcDots.lua).
@@ -1666,7 +1745,7 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed)
     for name, dot in pairs(dots) do
         if not dot.predictionOnly and not hit.fed[name] and dot.school == school then
             local distance, index = distanceToExpectedTick(dot, now)
-            local window = dot.firstTickAt and TICK_MATCH_WINDOW_ANCHORED or TICK_MATCH_WINDOW
+            local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
             local freshSlot = index > (dot.firstTickAt and dot.lastTickIndex or (dot.hiddenSlot or 0))
             if freshSlot and distance <= window and (not bestDistance or distance < bestDistance) then
                 best, bestName, bestDistance, bestIndex = dot, name, distance, index
@@ -1686,6 +1765,7 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed)
     if school == SCHOOL_MASKS.Physical and best.firstTickAt then return end
     local wasWaiting = isWaiting(best)
     best.ticksSeen = best.ticksSeen + 1
+    if ns.Immune then ns.Immune.Forget(best) end
     -- lastTickAmount keeps the last readable tick (referenceTickSize subtracts it from tickSum); flagged like a
     -- crit so a readable hit in the same slot isn't judged against a size nobody saw (trySwapSameSlot).
     best.lastTickCrit = true
@@ -1699,10 +1779,12 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed)
         tickIndex = anchorTick(best, bestIndex, now)
     end
     hit.fed[bestName] = true
-    if ns.Learn then ns.Learn.HiddenTick(best, tickShape(best, tickIndex)) end
+    local factor = ns._tickFactor(best, tickIndex, now)
+    if ns.Crit and not absorbed then ns.Crit.Note(best, isCrit) end
+    if ns.Learn then ns.Learn.HiddenTick(best, factor, isCrit) end
     local nowShown = wasWaiting and not isWaiting(best)
-    trace(string.format("TICK %s (amount hidden) on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName,
-        unit, tickIndex, best.totalTicks, expectedTick(best) * tickShape(best, tickIndex),
+    trace(string.format("TICK %s (amount hidden%s) on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName,
+        isCrit and ", CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
     if nowShown then return key end
 end
@@ -1710,6 +1792,9 @@ end
 local function onUnitCombat(unit, action, flag, amount, school)
     if ns.Retail then return end -- No spell/source identity: other players' damage must not teach our estimate.
     if isSecret(action) then return end
+    if unit == "player" then
+        return ns.ProcDots and ns.ProcDots.OnPlayerHit and ns.ProcDots.OnPlayerHit(action, school) or nil
+    end
     local key = unitKey(unit)
     if not key then return end
     -- DOT-6: an absorbed tick still landed on the mob (the shield ate it),
@@ -1720,7 +1805,9 @@ local function onUnitCombat(unit, action, flag, amount, school)
     if action == "WOUND" or absorbed then onTargetHit(key, school) end
     if action ~= "WOUND" and not absorbed then return end
     if isSecret(amount) and not isSecret(school) and type(school) == "number" then
-        return ns.onHiddenAmountHit(key, unit, school, absorbed)
+        local hiddenCrit
+        if not isSecret(flag) then hiddenCrit = (flag == "CRITICAL") end
+        return ns.onHiddenAmountHit(key, unit, school, absorbed, hiddenCrit)
     end
     if isSecret(amount) or isSecret(school) or type(amount) ~= "number" then return end
     local isCrit = not isSecret(flag) and flag == "CRITICAL"
@@ -1760,9 +1847,9 @@ local function onUnitCombat(unit, action, flag, amount, school)
     local candidates = 0
     for name, dot in pairs(dots) do
         if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school
-            and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now))) then
+            and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now), now)) then
             local distance, index = distanceToExpectedTick(dot, now)
-            local window = dot.firstTickAt and TICK_MATCH_WINDOW_ANCHORED or TICK_MATCH_WINDOW
+            local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
             -- Each tick slot takes one hit: a second hit near an already-matched tick is someone else's.
             local freshSlot = not dot.firstTickAt or index > dot.lastTickIndex
             if freshSlot and distance <= window then
@@ -1807,14 +1894,19 @@ local function onUnitCombat(unit, action, flag, amount, school)
     end
 
     local wasWaiting = isWaiting(best)
-    local factor = tickShape(best, tickNumberAt(best, now))
+    local factor = ns._tickFactor(best, tickNumberAt(best, now), now)
     best.ticksSeen = best.ticksSeen + 1
+    if ns.Immune then ns.Immune.Forget(best) end
     best.lastTickAmount, best.lastTickShape, best.lastTickCrit = amount, factor, isCrit
     best.offBeatCandidate = nil
-    if not isCrit and amount > 0 then
+    if ns.Crit and amount > 0 then ns.Crit.Note(best, isCrit) end
+    local ampDoubt = ns.Amps and ns.Amps.Doubtful(best)
+    if not isCrit and amount > 0 and not ampDoubt then
         best.tickSum = best.tickSum + amount / factor
         best.normalTicks = best.normalTicks + 1
         saveLearnedTick(best)
+    elseif ampDoubt and ns.Learn then
+        ns.Learn.MarkAmpDoubt(best)
     end
     -- A shield ate (part of) our own tick: readable proof of an absorb even when the aura list is secret.
     if absorbed then
@@ -1841,7 +1933,7 @@ end
 --   * not there: the cast did not land and the DoT is dropped. Only for spells whose debuff has been read under
 --     the cast's name before (db.auras): a DoT whose debuff carries another name is never judged this way.
 --   * unreadable (secret auras, mob on no unit token): nothing is decided, the outcome events stand alone.
--- Fields on ns: this chunk is at Lua 5.1's 200-local limit.
+-- Fields on ns: kept on ns to preserve Lua 5.1 local headroom.
 ns._auraCheck = { delay = 0.4, giveUp = 3, startSlack = 0.75 }
 
 -- A unit token that currently shows the mob behind `key`, or nil.
@@ -1924,7 +2016,7 @@ function ns._verifyAuras(now)
                             trace(string.format("AURA %s on %s is still the earlier one (%.1fs old): the recast did not land; keeping the earlier one",
                                 name, unit, now - startedAt))
                         elseif dot.confirmationPending and replaced and not startedAt
-                            and now <= replaced.expiresAt + TICK_MATCH_WINDOW then
+                            and now <= replaced.expiresAt + CFG.TICK_MATCH_WINDOW then
                             -- An undated aura may still be the old application.
                             if now - dot.verifyAt > check.giveUp then dot.verifyAt = nil end
                         else
@@ -1976,29 +2068,32 @@ function ns._resolveComboCheck(now)
     end
     local dots = dotsByTarget[cast.key]
     local current = dots and dots[cast.name]
-    local replacedExpired = current == nil and check.replaced and now > check.replaced.expiresAt + TICK_MATCH_WINDOW
+    local replacedExpired = current == nil and check.replaced and now > check.replaced.expiresAt + CFG.TICK_MATCH_WINDOW
     if (current ~= check.replaced and not replacedExpired) or now >= check.dot.expiresAt then return end
     dotsByTarget[cast.key] = dots or {}
     dotsByTarget[cast.key][cast.name] = check.dot
     check.dot.avoided = nil
     if cast.previous and check.dot.stacks then cast.previous.stackedInto = check.dot end
-    if cast.awarded then countedPoints = math.min(COMBO_CAP, countedPoints + cast.awarded) end
+    if cast.awarded then countedPoints = math.min(CFG.COMBO_CAP, countedPoints + cast.awarded) end
     trace(string.format("COMBO after %s's %s: %s (had %d), %s: it landed, restored", cast.name, check.action,
         readings, had, cast.comboRead and "spent" or "gained"))
 end
+
+ns._isObservable = function(key) return ns._unitForKey(key) ~= nil end
 
 local function housekeep(now)
     if ns.ProcDots then ns.ProcDots.Housekeep(now) end
     if not ns.Retail then
         ns._resolveComboCheck(now)
         ns._verifyAuras(now)
+        if ns.Amps then ns.Amps.Housekeep(now, dotsByTarget, ns._isObservable, CFG.TICK_MATCH_WINDOW) end
     end
     for guid, sent in pairs(ns._retailPending) do
-        if (sent.stoppedAt and now - sent.stoppedAt > CAST_STOP_GRACE)
-            or now - sent.sentAt > CAST_MAX_SECONDS then ns._retailPending[guid] = nil end
+        if (sent.stoppedAt and now - sent.stoppedAt > CFG.CAST_STOP_GRACE)
+            or now - sent.sentAt > CFG.CAST_MAX_SECONDS then ns._retailPending[guid] = nil end
     end
-    if pendingCast and ((pendingCast.stoppedAt and now - pendingCast.stoppedAt > CAST_STOP_GRACE)
-        or now - pendingCast.sentAt > CAST_MAX_SECONDS) then
+    if pendingCast and ((pendingCast.stoppedAt and now - pendingCast.stoppedAt > CFG.CAST_STOP_GRACE)
+        or now - pendingCast.sentAt > CFG.CAST_MAX_SECONDS) then
         pendingCast, comboAtSend, ns._builderAtSend = nil, nil, nil
     end
     for key, dots in pairs(dotsByTarget) do
@@ -2006,12 +2101,12 @@ local function housekeep(now)
         for name, dot in pairs(dots) do
             local replaced = dot.confirmationPending and isWaiting(dot) and dot.replaced
             if replaced then
-                while replaced.nextTickAt < now - TICK_MATCH_WINDOW and replaced.nextTickAt <= replaced.expiresAt do
+                while replaced.nextTickAt < now - CFG.TICK_MATCH_WINDOW and replaced.nextTickAt <= replaced.expiresAt do
                     replaced.nextTickAt = replaced.nextTickAt + replaced.interval
                 end
             end
             local late = (dot.ticksSeen == 0 and dot.travel) or 0
-            while not dot.predictionOnly and dot.nextTickAt < now - TICK_MATCH_WINDOW - late
+            while not dot.predictionOnly and dot.nextTickAt < now - CFG.TICK_MATCH_WINDOW - late
                 and dot.nextTickAt <= dot.expiresAt do
                 dot.nextTickAt = dot.nextTickAt + dot.interval
                 if dot.missed == 0 then dot.missedUnseen = 0 end
@@ -2021,8 +2116,14 @@ local function housekeep(now)
                 if onToken == nil then onToken = ns._unitForKey(key) ~= nil end
                 if not onToken then dot.missedUnseen = (dot.missedUnseen or 0) + 1 end
             end
-            if not dot.predictionOnly and not dot.auraObserved and dot.ticksSeen == 0 and dot.missed >= math.max(MISSED_TICKS_BEFORE_DROP, dot.totalTicks) then
+            local broke = ns.BREAKABLE_ROOTS[name] and not dot.predictionOnly and not dot.auraObserved
+                and (dot.missed - (dot.missedUnseen or 0)) >= 1
+            if broke then
                 dots[name] = nil
+                trace("DROP " .. name .. " broke early (missed a tick while observable)")
+            elseif not dot.predictionOnly and not dot.auraObserved and dot.ticksSeen == 0 and dot.missed >= math.max(CFG.MISSED_TICKS_BEFORE_DROP, dot.totalTicks) then
+                dots[name] = nil
+                if ns.Immune then ns.Immune.NoteDrop(dot) end
                 trace("DROP " .. name .. " never ticked (resisted or immune?)")
             -- Ticked, then went quiet on its known rhythm: dispelled or pushed off by the debuff cap. Its leftover
             -- ticks would keep the kill icon lit. Physical is left out: hidden-amount bleed ticks don't reset
@@ -2030,10 +2131,10 @@ local function housekeep(now)
             -- Only ticks missed while the mob was on a unit token count (missedUnseen: the rest).
             elseif not dot.predictionOnly and not dot.auraObserved and not dot.procDot and dot.firstTickAt
                 and dot.school ~= SCHOOL_MASKS.Physical
-                and dot.missed - (dot.missedUnseen or 0) >= MISSED_TICKS_BEFORE_DROP + 1 then
+                and dot.missed - (dot.missedUnseen or 0) >= CFG.MISSED_TICKS_BEFORE_DROP + 1 then
                 dots[name] = nil
                 trace("DROP " .. name .. " stopped ticking (dispelled?)")
-            elseif now > dot.expiresAt + TICK_MATCH_WINDOW then
+            elseif now > dot.expiresAt + CFG.TICK_MATCH_WINDOW then
                 dots[name] = nil
                 trace("EXPIRE " .. name)
             end
@@ -2041,9 +2142,9 @@ local function housekeep(now)
         if next(dots) == nil then dotsByTarget[key] = nil end
     end
     if castInProgress then
-        if castInProgress.stoppedAt and now - castInProgress.stoppedAt > CAST_STOP_GRACE then
+        if castInProgress.stoppedAt and now - castInProgress.stoppedAt > CFG.CAST_STOP_GRACE then
             dropCastInProgress("stopped without succeeding")
-        elseif now - castInProgress.startedAt > CAST_MAX_SECONDS then
+        elseif now - castInProgress.startedAt > CFG.CAST_MAX_SECONDS then
             dropCastInProgress("never finished")
         end
     end
@@ -2051,26 +2152,33 @@ end
 
 local function remainingDamage(dot)
     -- Death Mark (DeathMark.lua): what it stored lands at once when it ends.
-    if dot.burst then return GetTime() <= dot.expiresAt + TICK_MATCH_WINDOW and dot.total or 0 end
+    if dot.burst then return GetTime() <= dot.expiresAt + CFG.TICK_MATCH_WINDOW and dot.total or 0 end
     if dot.predictionOnly then
         if ns.Retail then return ns.Retail.Remaining(dot, GetTime()) end
         return dot.total * math.max(0, math.min(1, (dot.expiresAt - GetTime()) / dot.duration))
     end
     if dot.nextTickAt > dot.expiresAt + dot.interval / 2 then return 0 end
     local ticksLeft = math.floor((dot.expiresAt - dot.nextTickAt) / dot.interval + 0.5) + 1
-    if not dot.shape then return ticksLeft * expectedTick(dot) * (dot.stacks or 1) end
-    local average, total = expectedTick(dot), 0
-    for number = math.max(1, dot.totalTicks - ticksLeft + 1), dot.totalTicks do
-        total = total + average * tickShape(dot, number)
+    local critFactor = not ns.Retail and ns.Crit and ns.Crit.Factor(dot) or 1
+    local hasAmps = not ns.Retail and ns.Amps and ns.Amps.Has(dot.targetKey)
+    if not dot.shape and not hasAmps then
+        return ticksLeft * expectedTick(dot) * (dot.stacks or 1) * critFactor
     end
-    return total
+    local average, total = expectedTick(dot), 0
+    local start = math.max(1, dot.totalTicks - ticksLeft + 1)
+    for i = 0, ticksLeft - 1 do
+        total = total + average * ns._tickFactor(dot, start + i, dot.nextTickAt + i * dot.interval)
+    end
+    return total * critFactor
 end
 
--- What ProcDots.lua needs from the tracking (kept as fields: this file is at Lua's limit of local variables).
+-- What ProcDots.lua and Party.lua need from the tracking (kept as fields: this file is at Lua's limit of local variables).
 ns.Internals = {
     newDot = newDot, plausibleTickAmount = plausibleTickAmount, saveLearnedTick = saveLearnedTick,
     anchorTick = anchorTick, remainingDamage = remainingDamage, dotsByTarget = dotsByTarget, trace = trace,
     getDb = function() return db end, unitKey = unitKey,
+    parseDot = parseDot, spellNameAndDescription = spellNameAndDescription,
+    schoolByName = SCHOOL_BY_NAME, defaultTickInterval = CFG.DEFAULT_TICK_INTERVAL,
 }
 
 -- Known ticks first, description estimates next, own clocks last. Freeze each visible effect's position
@@ -2270,7 +2378,6 @@ local function dotColor(entry, mode)
     return color
 end
 
-local SMOOTH_RATE = 10 -- how fast the marker glides to a new value (higher = snappier)
 
 local function findById(list, id)
     if list == FILL_STYLES and BIT.Looks and type(id) == "string" and id:sub(1, 4) == "lsm:" then
@@ -2283,7 +2390,8 @@ local function findById(list, id)
 end
 
 local function colorOf(id, opacityPercent)
-    local rgb = COLOR_BY_ID[id] or (BIT.Looks and BIT.Looks.Rgb(id)) or COLOR_BY_ID.white
+    if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(id, opacityPercent, "white") end
+    local rgb = COLOR_BY_ID[id] or COLOR_BY_ID.white
     return rgb[1], rgb[2], rgb[3], (opacityPercent or 100) / 100
 end
 
@@ -2298,8 +2406,8 @@ local skullTestUntil -- /dotinfo skull forces the skull visible until this time
 -- damage >= health. The skull rides the fill's right edge, and only the last skull-width of the very
 -- long bar is visible (clipped), so the skull appears over the portrait only when lethal.
 -- It starts sliding in at skullSize / SKULL_BAR_LENGTH short of lethal (0.2% at 20px, 1.3% at 128px).
-local SKULL_BAR_LENGTH = 10000
 
+local fx = {} -- target-frame animation and visual effect widgets
 local skullWindow = CreateFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoSkull", UIParent)
 skullWindow:SetClipsChildren(true)
 skullWindow:Hide()
@@ -2312,13 +2420,13 @@ skullBar:SetStatusBarColor(0, 0, 0, 0)
 local skull = skullBar:CreateTexture(nil, "OVERLAY")
 skull:SetPoint("RIGHT", skullBar:GetStatusBarTexture(), "RIGHT")
 
-local skullPulse = skull:CreateAnimationGroup()
-skullPulse:SetLooping("BOUNCE")
-local skullPulseAlpha = skullPulse:CreateAnimation("Alpha")
-skullPulseAlpha:SetFromAlpha(1)
-skullPulseAlpha:SetToAlpha(0.45)
-skullPulseAlpha:SetDuration(0.7)
-skullPulseAlpha:SetSmoothing("IN_OUT")
+fx.skullPulse = skull:CreateAnimationGroup()
+fx.skullPulse:SetLooping("BOUNCE")
+fx.skullPulseAlpha = fx.skullPulse:CreateAnimation("Alpha")
+fx.skullPulseAlpha:SetFromAlpha(1)
+fx.skullPulseAlpha:SetToAlpha(0.45)
+fx.skullPulseAlpha:SetDuration(0.7)
+fx.skullPulseAlpha:SetSmoothing("IN_OUT")
 
 -- /dotinfo skull diagnostics: an unclipped skull just above the portrait, to tell a placement/strata
 -- problem apart from a problem with the clipped status-bar trick.
@@ -2357,9 +2465,8 @@ coverSpan(fillTex)
 -- Per-DoT segments ("DoT colors" option): the remaining damage split into one colored segment per DoT, laid
 -- end to end. Segment i runs from the end of running-total bar i-1's fill to the end of bar i's fill (bar i
 -- filled to DoT 1 + ... + DoT i), so it's exactly that DoT's share on the (secret) health scale.
-local MAX_SEGMENTS = 8
 local segments = {}
-for i = 1, MAX_SEGMENTS do
+for i = 1, CFG.MAX_SEGMENTS do
     local bar = CreateFrame("StatusBar", nil, remainingBar)
     bar:SetAllPoints(remainingBar)
     bar:SetStatusBarTexture(WHITE)
@@ -2401,24 +2508,24 @@ fillLayer.refreshMark:SetPoint("TOP", remainingBar:GetStatusBarTexture(), "TOPRI
 fillLayer.refreshMark:SetPoint("BOTTOM", remainingBar:GetStatusBarTexture(), "BOTTOMRIGHT")
 fillLayer.refreshMark:Hide()
 
-local flashTex = fillLayer:CreateTexture(nil, "OVERLAY")
-coverSpan(flashTex)
-flashTex:SetColorTexture(1, 1, 1, 1)
-flashTex:SetBlendMode("ADD")
-flashTex:SetAlpha(0)
+fx.flashTex = fillLayer:CreateTexture(nil, "OVERLAY")
+coverSpan(fx.flashTex)
+fx.flashTex:SetColorTexture(1, 1, 1, 1)
+fx.flashTex:SetBlendMode("ADD")
+fx.flashTex:SetAlpha(0)
 
-local flashAnim = flashTex:CreateAnimationGroup()
-local flashIn = flashAnim:CreateAnimation("Alpha")
-flashIn:SetFromAlpha(0)
-flashIn:SetToAlpha(0.8)
-flashIn:SetDuration(0.08)
-flashIn:SetOrder(1)
-local flashOut = flashAnim:CreateAnimation("Alpha")
-flashOut:SetFromAlpha(0.8)
-flashOut:SetToAlpha(0)
-flashOut:SetDuration(0.5)
-flashOut:SetSmoothing("OUT")
-flashOut:SetOrder(2)
+fx.flashAnim = fx.flashTex:CreateAnimationGroup()
+fx.flashIn = fx.flashAnim:CreateAnimation("Alpha")
+fx.flashIn:SetFromAlpha(0)
+fx.flashIn:SetToAlpha(0.8)
+fx.flashIn:SetDuration(0.08)
+fx.flashIn:SetOrder(1)
+fx.flashOut = fx.flashAnim:CreateAnimation("Alpha")
+fx.flashOut:SetFromAlpha(0.8)
+fx.flashOut:SetToAlpha(0)
+fx.flashOut:SetDuration(0.5)
+fx.flashOut:SetSmoothing("OUT")
+fx.flashOut:SetOrder(2)
 
 -- The outline tiles its dash texture along each edge, so it works whatever the (secret) span length is.
 local outlineLayer = CreateFrame("Frame", nil, remainingBar)
@@ -2436,13 +2543,13 @@ makeEdge(true, "BOTTOMLEFT", "BOTTOMRIGHT")
 makeEdge(false, "TOPLEFT", "BOTTOMLEFT")
 makeEdge(false, "TOPRIGHT", "BOTTOMRIGHT")
 
-local outlinePulse = outlineLayer:CreateAnimationGroup()
-outlinePulse:SetLooping("BOUNCE")
-local outlinePulseAlpha = outlinePulse:CreateAnimation("Alpha")
-outlinePulseAlpha:SetFromAlpha(1)
-outlinePulseAlpha:SetToAlpha(0.3)
-outlinePulseAlpha:SetDuration(0.9)
-outlinePulseAlpha:SetSmoothing("IN_OUT")
+fx.outlinePulse = outlineLayer:CreateAnimationGroup()
+fx.outlinePulse:SetLooping("BOUNCE")
+fx.outlinePulseAlpha = fx.outlinePulse:CreateAnimation("Alpha")
+fx.outlinePulseAlpha:SetFromAlpha(1)
+fx.outlinePulseAlpha:SetToAlpha(0.3)
+fx.outlinePulseAlpha:SetDuration(0.9)
+fx.outlinePulseAlpha:SetSmoothing("IN_OUT")
 
 -- Glow: soft halo around the span in the outline color, one gradient strip per side fading outward.
 -- Lives on the outline layer so "Pulse outline" pulses it too.
@@ -2479,43 +2586,40 @@ clipLayer:SetPoint("TOPLEFT", span, "TOPLEFT")
 clipLayer:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
 clipLayer:SetClipsChildren(true)
 
-local STRIPE_SCROLL_PERIOD = 8 -- px; the stripe pattern repeats every 8px horizontally (make_textures.py)
 
-local scrollingStripes = clipLayer:CreateTexture(nil, "ARTWORK")
-scrollingStripes:SetTexture(TEXTURE_DIR .. "Stripes", "REPEAT", "REPEAT")
-scrollingStripes:SetHorizTile(true)
-scrollingStripes:SetVertTile(true)
-local stripeScroll = scrollingStripes:CreateAnimationGroup()
-stripeScroll:SetLooping("REPEAT")
-local stripeMove = stripeScroll:CreateAnimation("Translation")
-stripeMove:SetOffset(STRIPE_SCROLL_PERIOD, 0)
-stripeMove:SetDuration(0.6)
+fx.scrollingStripes = clipLayer:CreateTexture(nil, "ARTWORK")
+fx.scrollingStripes:SetTexture(TEXTURE_DIR .. "Stripes", "REPEAT", "REPEAT")
+fx.scrollingStripes:SetHorizTile(true)
+fx.scrollingStripes:SetVertTile(true)
+fx.stripeScroll = fx.scrollingStripes:CreateAnimationGroup()
+fx.stripeScroll:SetLooping("REPEAT")
+fx.stripeMove = fx.stripeScroll:CreateAnimation("Translation")
+fx.stripeMove:SetOffset(CFG.STRIPE_SCROLL_PERIOD, 0)
+fx.stripeMove:SetDuration(0.6)
 
-local SHINE_WIDTH = 36
-local SHINE_DURATION = 0.9
 
-local shine = clipLayer:CreateTexture(nil, "OVERLAY")
-shine:SetTexture(TEXTURE_DIR .. "Shine")
-shine:SetBlendMode("ADD")
-shine:SetWidth(SHINE_WIDTH)
-local shineSweep = shine:CreateAnimationGroup()
-shineSweep:SetLooping("REPEAT")
-local shineMove = shineSweep:CreateAnimation("Translation")
-shineMove:SetDuration(SHINE_DURATION)
-shineMove:SetSmoothing("IN_OUT")
+fx.shine = clipLayer:CreateTexture(nil, "OVERLAY")
+fx.shine:SetTexture(TEXTURE_DIR .. "Shine")
+fx.shine:SetBlendMode("ADD")
+fx.shine:SetWidth(CFG.SHINE_WIDTH)
+fx.shineSweep = fx.shine:CreateAnimationGroup()
+fx.shineSweep:SetLooping("REPEAT")
+fx.shineMove = fx.shineSweep:CreateAnimation("Translation")
+fx.shineMove:SetDuration(CFG.SHINE_DURATION)
+fx.shineMove:SetSmoothing("IN_OUT")
 
 -- Spark: bright flare on the span's right end that only appears when a DoT lands (a constant glow there
 -- hides exactly the edge you need to read). Invisible at rest; the punch animation fades it in and out.
-local sparkLayer = CreateFrame("Frame", nil, remainingBar)
-sparkLayer:SetAllPoints()
+fx.sparkLayer = CreateFrame("Frame", nil, remainingBar)
+fx.sparkLayer:SetAllPoints()
 
-local spark = sparkLayer:CreateTexture(nil, "OVERLAY")
-spark:SetTexture(TEXTURE_DIR .. "Spark")
-spark:SetBlendMode("ADD")
-spark:SetWidth(14)
-spark:SetPoint("TOP", span, "TOPRIGHT", 0, 7)
-spark:SetPoint("BOTTOM", span, "BOTTOMRIGHT", 0, -7)
-spark:SetAlpha(0)
+fx.spark = fx.sparkLayer:CreateTexture(nil, "OVERLAY")
+fx.spark:SetTexture(TEXTURE_DIR .. "Spark")
+fx.spark:SetBlendMode("ADD")
+fx.spark:SetWidth(14)
+fx.spark:SetPoint("TOP", span, "TOPRIGHT", 0, 7)
+fx.spark:SetPoint("BOTTOM", span, "BOTTOMRIGHT", 0, -7)
+fx.spark:SetAlpha(0)
 
 -- Scale animations use SetScaleFrom/To on current clients; SetScale (relative) on older ones.
 local function scaleStep(group, fromX, fromY, toX, toY, duration, order, smoothing)
@@ -2540,11 +2644,11 @@ local function alphaStep(group, from, to, duration, order, smoothing)
     if smoothing then anim:SetSmoothing(smoothing) end
 end
 
-local sparkPunch = spark:CreateAnimationGroup()
-scaleStep(sparkPunch, 1, 1, 1.9, 1.3, 0.08, 1)
-alphaStep(sparkPunch, 0, 1, 0.08, 1)
-scaleStep(sparkPunch, 1.9, 1.3, 1, 1, 0.45, 2, "OUT")
-alphaStep(sparkPunch, 1, 0, 0.45, 2, "OUT")
+fx.sparkPunch = fx.spark:CreateAnimationGroup()
+scaleStep(fx.sparkPunch, 1, 1, 1.9, 1.3, 0.08, 1)
+alphaStep(fx.sparkPunch, 0, 1, 0.08, 1)
+scaleStep(fx.sparkPunch, 1.9, 1.3, 1, 1, 0.45, 2, "OUT")
+alphaStep(fx.sparkPunch, 1, 0, 0.45, 2, "OUT")
 
 local label = remainingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 
@@ -2588,7 +2692,7 @@ end
 
 -- The marker starts at the bar's "no health" end. That is the left edge, except on a bar that drains the other
 -- way: a mirrored unit frame (reverse fill) or X-Perl's inverse bars. "Fill direction" follows the bar or is set
--- by hand. Fields on ns: this chunk is at Lua 5.1's 200-local limit.
+-- by hand. Fields on ns: kept on ns to preserve Lua 5.1 local headroom.
 function ns._markerReversed()
     if db.fillDirection == "rtl" then return true end
     if db.fillDirection == "ltr" or previewHost or not healthBar then return false end
@@ -2617,9 +2721,9 @@ function ns._applyMarkerDirection(reverse)
     fillLayer.refreshMark:ClearAllPoints()
     fillLayer.refreshMark:SetPoint("TOP", span, "TOP" .. lead)
     fillLayer.refreshMark:SetPoint("BOTTOM", span, "BOTTOM" .. lead)
-    spark:ClearAllPoints()
-    spark:SetPoint("TOP", span, "TOP" .. lead, 0, 7)
-    spark:SetPoint("BOTTOM", span, "BOTTOM" .. lead, 0, -7)
+    fx.spark:ClearAllPoints()
+    fx.spark:SetPoint("TOP", span, "TOP" .. lead, 0, 7)
+    fx.spark:SetPoint("BOTTOM", span, "BOTTOM" .. lead, 0, -7)
     -- The options window's mock bar drains the same way, so the preview reads like the real frame.
     local mock = previewHost and previewHost.healthBar
     if mock and type(mock.SetReverseFill) == "function" then mock:SetReverseFill(reverse) end
@@ -2646,14 +2750,14 @@ local function applyAppearance()
     -- Skull
     local size = db.skullSize
     skullWindow:SetSize(size, size)
-    skullBar:SetSize(SKULL_BAR_LENGTH, size)
+    skullBar:SetSize(CFG.SKULL_BAR_LENGTH, size)
     skull:SetSize(size, size)
     plainSkullFrame:SetSize(size, size)
     local icon = findById(SKULL_ICONS, db.skullIcon).path
     skull:SetTexture(icon)
     plainSkull:SetTexture(icon)
     if ns.swing then ns.SwingIcon.Style(ns.swing, size, db.swingKill) end
-    if db.skullPulse then skullPulse:Play() else skullPulse:Stop() end
+    if db.skullPulse then fx.skullPulse:Play() else fx.skullPulse:Stop() end
     positionSkull()
 
     -- Fill. Per-DoT colors draw it as segments (same texture and opacity, flat if the style has none; no
@@ -2674,15 +2778,15 @@ local function applyAppearance()
     local scrolling = fill.id == "stripes" and db.scrollStripes and healthBar ~= nil
     if scrolling then
         fillTex:Hide()
-        scrollingStripes:ClearAllPoints()
-        scrollingStripes:SetPoint("TOPLEFT", healthBar, "TOPLEFT", -STRIPE_SCROLL_PERIOD * 2, 0)
-        scrollingStripes:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
-        scrollingStripes:SetVertexColor(colorOf(db.fillColor, db.fillOpacity))
-        scrollingStripes:Show()
-        stripeScroll:Play()
+        fx.scrollingStripes:ClearAllPoints()
+        fx.scrollingStripes:SetPoint("TOPLEFT", healthBar, "TOPLEFT", -CFG.STRIPE_SCROLL_PERIOD * 2, 0)
+        fx.scrollingStripes:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+        fx.scrollingStripes:SetVertexColor(colorOf(db.fillColor, db.fillOpacity))
+        fx.scrollingStripes:Show()
+        fx.stripeScroll:Play()
     else
-        stripeScroll:Stop()
-        scrollingStripes:Hide()
+        fx.stripeScroll:Stop()
+        fx.scrollingStripes:Hide()
     end
     if fill.path and not scrolling then
         local r, g, b, a = colorOf(db.fillColor, db.fillOpacity)
@@ -2725,7 +2829,7 @@ local function applyAppearance()
         end
         texture:SetShown(db.outlineStyle ~= "none")
     end
-    if db.pulseOutline then outlinePulse:Play() else outlinePulse:Stop() end
+    if db.pulseOutline then fx.outlinePulse:Play() else fx.outlinePulse:Stop() end
 
     -- Glow (outline color, fading outward)
     local glowAlpha = a * 0.7
@@ -2749,28 +2853,28 @@ local function applyAppearance()
     end
 
     -- Spark (outline color, brightened)
-    spark:SetVertexColor(math.min(1, r + 0.4), math.min(1, g + 0.4), math.min(1, b + 0.4), 1)
-    spark:SetShown(db.showSpark)
+    fx.spark:SetVertexColor(math.min(1, r + 0.4), math.min(1, g + 0.4), math.min(1, b + 0.4), 1)
+    fx.spark:SetShown(db.showSpark)
 
     -- Shine sweep: starts just left of the bar, crosses it, then waits out the rest of the interval.
-    shineSweep:Stop()
+    fx.shineSweep:Stop()
     if db.showShine and healthBar then
-        shine:ClearAllPoints()
-        shine:SetPoint("TOPRIGHT", healthBar, "TOPLEFT")
-        shine:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMLEFT")
-        shineMove:SetOffset(healthBarWidth() + SHINE_WIDTH, 0)
-        shineMove:SetStartDelay(math.max(0, db.shineInterval - SHINE_DURATION))
-        shine:Show()
-        shineSweep:Play()
+        fx.shine:ClearAllPoints()
+        fx.shine:SetPoint("TOPRIGHT", healthBar, "TOPLEFT")
+        fx.shine:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMLEFT")
+        fx.shineMove:SetOffset(healthBarWidth() + CFG.SHINE_WIDTH, 0)
+        fx.shineMove:SetStartDelay(math.max(0, db.shineInterval - CFG.SHINE_DURATION))
+        fx.shine:Show()
+        fx.shineSweep:Play()
     else
-        shine:Hide()
+        fx.shine:Hide()
     end
 
     local markersOn = db.showMarkers and db.targetMarkers ~= false and not daylightTint
     fillLayer:SetShown(markersOn)
     clipLayer:SetShown(markersOn)
     outlineLayer:SetShown(markersOn)
-    sparkLayer:SetShown(markersOn)
+    fx.sparkLayer:SetShown(markersOn)
 
     -- Text
     local fontPath = GameFontNormalSmall:GetFont()
@@ -2823,7 +2927,7 @@ local function setMarkerValue(value, scale, cumulative)
 end
 
 local function approach(shown, target, elapsed)
-    shown = shown + (target - shown) * math.min(1, elapsed * SMOOTH_RATE)
+    shown = shown + (target - shown) * math.min(1, elapsed * CFG.SMOOTH_RATE)
     if math.abs(target - shown) < math.max(0.05, math.abs(target) * 0.002) then return target end
     return shown
 end
@@ -2850,7 +2954,7 @@ end
 -- Returns the running totals to pass to setMarkerValue.
 local function updateSegments(entries)
     local cumulative, running = {}, 0
-    local count = entries and math.min(#entries, MAX_SEGMENTS) or 0
+    local count = entries and math.min(#entries, CFG.MAX_SEGMENTS) or 0
     local alpha = db.fillOpacity / 100
     for i, segment in ipairs(segments) do
         local entry = i <= count and entries[i]
@@ -2867,9 +2971,9 @@ local function updateSegments(entries)
         end
     end
     -- More DoTs than segments: the last segment also covers the rest.
-    if entries and #entries > MAX_SEGMENTS then
-        for i = MAX_SEGMENTS + 1, #entries do running = running + entries[i].damage end
-        cumulative[MAX_SEGMENTS] = running
+    if entries and #entries > CFG.MAX_SEGMENTS then
+        for i = CFG.MAX_SEGMENTS + 1, #entries do running = running + entries[i].damage end
+        cumulative[CFG.MAX_SEGMENTS] = running
     end
     return entries and cumulative or nil
 end
@@ -2888,11 +2992,11 @@ end
 
 local function playFlash()
     if db.flashOnApply and db.showMarkers and db.targetMarkers ~= false and not ns._daylightTint and remainingBar:IsShown() then
-        flashAnim:Stop()
-        flashAnim:Play()
+        fx.flashAnim:Stop()
+        fx.flashAnim:Play()
         if db.showSpark then
-            sparkPunch:Stop()
-            sparkPunch:Play()
+            fx.sparkPunch:Stop()
+            fx.sparkPunch:Play()
         end
     end
 end
@@ -2944,10 +3048,9 @@ local function attach()
     return portrait ~= nil
 end
 
-local STRATA_RANK = {
+local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
-local LAYER_CHECK_INTERVAL = 1
 
 -- Highest strata/level of the target frame and of what is shown under it. Blizzard (Edit Mode) re-layers the target
 -- frame after addons load, so a level picked once at load ends up underneath the health bar and portrait.
@@ -3044,14 +3147,14 @@ end
 -- Cheap parent/anchor sync that runs once a second even while nothing is showing, so the marker moves onto the
 -- health bar out of combat before the next fight begins, without triggering the target frame tree walk.
 function ns._syncMarkerHost(now)
-    if ns._hostSyncedAt and now - ns._hostSyncedAt < LAYER_CHECK_INTERVAL then return end
+    if ns._hostSyncedAt and now - ns._hostSyncedAt < CFG.LAYER_CHECK_INTERVAL then return end
     ns._hostSyncedAt = now
     ns.applyMarkerParent()
     ns.anchorMarker()
 end
 
 local function updateLayering(now)
-    if now - layerCheckedAt < LAYER_CHECK_INTERVAL then return end
+    if now - layerCheckedAt < CFG.LAYER_CHECK_INTERVAL then return end
     layerCheckedAt = now
     ns.applyMarkerParent()
     ns.anchorMarker()
@@ -3092,12 +3195,12 @@ local function updateLayering(now)
     end
     if not strata then
         -- Nothing to scan yet (the custom frame is hidden): look again soon, not after a full second.
-        layerCheckedAt = now - LAYER_CHECK_INTERVAL * 0.75
+        layerCheckedAt = now - CFG.LAYER_CHECK_INTERVAL * 0.75
         return
     end
     -- CastPrediction's frames sit on the same bar and are left out of the scan (BIT.OwnOverlays), at up to 7 above the top
     -- it found: ours go above them, as they did when each saw the other's frames.
-    for i, frame in ipairs({ remainingBar, fillLayer, clipLayer, outlineLayer, sparkLayer, skullWindow, skullBar }) do
+    for i, frame in ipairs({ remainingBar, fillLayer, clipLayer, outlineLayer, fx.sparkLayer, skullWindow, skullBar }) do
         frame:SetFrameStrata(strata)
         frame:SetFrameLevel(math.min(level + 8 + i, 9999))
     end
@@ -3364,8 +3467,7 @@ local function safeRefresh()
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
 end
 
----------------------------------------------------------------------------
--- Settings, and what the options window (Options.lua) needs
+----------------------------------------------------------------------------- Settings, and what the options window (Options.lua) needs
 ---------------------------------------------------------------------------
 
 local function applyDefaults()
@@ -3418,6 +3520,7 @@ function ns.bindTicks()
     if not ok or isSecret(guid) or type(guid) ~= "string" or guid == "" then
         db.ticks = type(db.ticks) == "table" and db.ticks or {}
         db.tickWeights = type(db.tickWeights) == "table" and db.tickWeights or {}
+        db.crits = type(db.crits) == "table" and db.crits or {}
         return false
     end
     if type(db.chars) ~= "table" then db.chars = {} end
@@ -3428,8 +3531,9 @@ function ns.bindTicks()
     end
     if type(mine.ticks) ~= "table" then mine.ticks = {} end
     if type(mine.weights) ~= "table" then mine.weights = {} end
+    if type(mine.crits) ~= "table" then mine.crits = {} end
     mine.seen = type(time) == "function" and time() or 0
-    db.ticks, db.tickWeights = mine.ticks, mine.weights
+    db.ticks, db.tickWeights, db.crits = mine.ticks, mine.weights, mine.crits
     local count = 0
     for other, entry in pairs(db.chars) do
         if type(other) ~= "string" or type(entry) ~= "table" then db.chars[other] = nil else count = count + 1 end
@@ -3454,11 +3558,12 @@ function ns.ensureDB()
         UsefulPlatesAndTooltips_DoTInfoDB = UsefulPlatesAndTooltips_DoTInfoDB or {}
         db = UsefulPlatesAndTooltips_DoTInfoDB
     end
-    if db.version ~= DB_VERSION then
-        db.ticks, db.tickWeights, db.intervals, db.chars, db.version = nil, nil, nil, nil, DB_VERSION
+    if db.version ~= CFG.DB_VERSION then
+        db.ticks, db.tickWeights, db.intervals, db.chars, db.version = nil, nil, nil, nil, CFG.DB_VERSION
     end
     ns.bindTicks()
     db.auras = db.auras or {} -- spell names whose debuff has been read on a mob (ns._verifyAuras)
+    db.immune = db.immune or {} -- per-NPC-ID immunity drop counts (Modifiers.lua)
     db.log = db.log or {}
     applyDefaults()
     ns.db = db
@@ -3665,6 +3770,8 @@ end
 function ns.resetLearnedTicks()
     wipe(db.ticks)
     if db.tickWeights then wipe(db.tickWeights) end
+    if ns.Crit then ns.Crit.Reset() end
+    if ns.Immune then ns.Immune.Reset() end
     if ns.forgetExecuteLearning then ns.forgetExecuteLearning() end
     ns.dropSnapshots()
     print(BIT.L("Learned tick sizes cleared."))
@@ -3696,7 +3803,7 @@ function ns.learnedTickList()
             if ok and entry.name and type(desc) == "string" and not isSecret(desc) then
                 local total, school, duration, stated = parseDot(desc, points or 1)
                 if total then
-                    local interval = stated or KNOWN_TICK_INTERVALS[entry.name] or DEFAULT_TICK_INTERVAL
+                    local interval = stated or KNOWN_TICK_INTERVALS[entry.name] or CFG.DEFAULT_TICK_INTERVAL
                     entry.ticks = math.max(1, math.floor(duration / interval + 0.5))
                     entry.interval, entry.duration = interval, duration
                     entry.school = SCHOOL_BY_NAME[entry.name] or school
@@ -3818,6 +3925,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         wipe(dotsByTarget)
         if ns._absorbedAt then wipe(ns._absorbedAt) end
         if ns.ProcDots then ns.ProcDots.Reset() end
+        if ns.Amps then ns.Amps.Reset() end
+        if ns.Learn and ns.Learn.Reset then ns.Learn.Reset() end
         pendingCast, comboAtSend, ns._builderAtSend, ns._comboCheck = nil, nil, nil, nil
         forgetPendingOutcomes()
         resetComboCount()
@@ -3849,6 +3958,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local token = ...
         local old = type(token) == "string" and not isSecret(token) and ("plate:" .. token) or nil
         if old and ns._absorbedAt then ns._absorbedAt[old] = nil end
+        if old and ns.Amps then ns.Amps.ClearKey(old) end
+        if old and ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey(old) end
         if old and (dotsByTarget[old] or (pendingCast and pendingCast.key == old)
             or (castInProgress and castInProgress.key == old)) then
             trace("PLATE " .. token .. (event == "NAME_PLATE_UNIT_REMOVED" and " removed" or " reused")
@@ -3870,6 +3981,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
         dotsByTarget.target = nil -- only used when the target's GUID is secret
         if ns._absorbedAt then ns._absorbedAt.target = nil end
+        if ns.Amps then ns.Amps.ClearKey("target") end
+        if ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey("target") end
         if pendingCast and pendingCast.key == "target" then pendingCast.key = nil end
         resetComboCount() -- combo points belong to the target they were built on
         forgetPendingOutcomes()
@@ -3927,7 +4040,7 @@ frame:SetScript("OnUpdate", function(self, elapsed)
         end
     end
     sinceUpdate = sinceUpdate + elapsed
-    if sinceUpdate < UPDATE_INTERVAL or not db then return end
+    if sinceUpdate < CFG.UPDATE_INTERVAL or not db then return end
     sinceUpdate = 0
     safeRefresh()
 end)
@@ -3939,8 +4052,7 @@ if BIT.Perf then BIT.Perf.Watch(frame, "OnUpdate", "DoTInfo") end
 ---------------------------------------------------------------------------
 
 -- Its own command: /dotinfo.
-local SLASH = "/dotinfo"
-SLASH_BITDOTINFO1 = SLASH
+SLASH_BITDOTINFO1 = "/dotinfo"
 SlashCmdList.BITDOTINFO = function(msg)
     if BIT.IsRunning and not BIT.IsRunning("DoTInfo") then BIT.SayOff("DoTInfo") return end
     local cmd = strlower(strtrim(msg or ""))
@@ -3974,6 +4086,9 @@ SlashCmdList.BITDOTINFO = function(msg)
     elseif cmd == "exec" then
         if ns.executeCommand then ns.executeCommand()
         else print(BIT.L("Execute icon is not available on this client.")) end
+    elseif cmd == "party" then
+        if ns.party and ns.party.status then ns.party.status()
+        else print(BIT.L("Party DoTs are not available on this client.")) end
     elseif cmd == "debug" then
         db.debug = not db.debug
         print(BIT.L(db.debug and "Debug ON." or "Debug OFF."))
@@ -3990,6 +4105,7 @@ SlashCmdList.BITDOTINFO = function(msg)
         print(BIT.L("/dotinfo line - toggle health bar markers on/off"))
         print(BIT.L("/dotinfo skull - show the kill icon for 5 seconds to check its position"))
         if not ns.Retail then print(BIT.L("/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds")) end
+        if not ns.Retail then print(BIT.L("/dotinfo party - show Party DoTs peers, message counts, and GUID aliases")) end
         print(BIT.L("/dotinfo plates - check what the addon can reach on visible nameplates (logged)"))
         print(BIT.L("/dotinfo marker - report where the damage marker is (also logged); marker screen | marker bar choose what it hangs on"))
         print(BIT.L("/dotinfo debug - toggle echoing the trace log (casts, ticks, estimates) to chat"))

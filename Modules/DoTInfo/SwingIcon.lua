@@ -23,11 +23,7 @@ ns.SwingIcon = SwingIcon
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local FALLBACK = "Interface\\Icons\\Ability_SteelMelee"
 
-local function secret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, s = pcall(issecretvalue, v)
-  return ok and s == true
-end
+local secret = BIT.IsSecret
 
 local function textureOf(spellID)
   local get = (C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture

@@ -8,9 +8,7 @@ BIT.API = internal
 local subs, subOrder = {}, {}
 local events, eventOrder = {}, {}
 
-local function isSecret(value)
-    return type(issecretvalue) == "function" and issecretvalue(value)
-end
+local isSecret = BIT.IsSecret
 
 local function declared(event)
     assert(not isSecret(event) and type(event) == "string" and events[event],

@@ -18,11 +18,7 @@ ns.Talents = Talents
 
 local CACHE_SECONDS = 30
 
-local function isSecret(v)
-    if type(issecretvalue) ~= "function" then return false end
-    local ok, r = pcall(issecretvalue, v)
-    return ok and r or false
-end
+local isSecret = BIT.IsSecret
 
 -- Same rule as SpellDamageInfo: Forever answers like Retail to WOW_PROJECT_ID, so the version
 -- decides (Retail is 10 and up, Forever 1.60, Classic Era 1.15).

@@ -94,18 +94,8 @@ local function buttonRow(parent, labelText, buttonText, onClick, tooltip)
     end, { tooltip = tooltip, settings = db })
 end
 
--- A section header, with room above it once there is something above it.
-local function section(parent, y, text)
-    if y > 0 then y = y + 8 end
-    return place(BIT.UI.Header(parent, text), y, 28)
-end
-
--- A wrapped note; the next row starts below its measured height.
-local NOTE_WIDTH = 470
-local function noteRow(parent, y, text)
-    local row = BIT.UI.Note(parent, text, NOTE_WIDTH)
-    return place(row, y + 4, row:GetHeight() + 10)
-end
+local section = BIT.UI.PlaceSection
+local noteRow = BIT.UI.PlaceNote
 
 ---------------------------------------------------------------------------------------------
 -- The right column

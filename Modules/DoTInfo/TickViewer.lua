@@ -230,7 +230,7 @@ local function createViewer()
     -- and passes on to the game otherwise. SetPropagateKeyboardInput is a protected function in combat (calling it
     -- there was an ADDON_ACTION_BLOCKED on every key pressed while the window was open in a fight), so it is only
     -- touched out of combat; in combat the window takes no keys at all, which cannot swallow a binding.
-    local function inCombat() return InCombatLockdown and InCombatLockdown() end
+    local inCombat = BIT.InCombat
     local function takeKeys(self)
         if inCombat() then
             self:EnableKeyboard(false)

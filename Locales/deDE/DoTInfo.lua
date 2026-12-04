@@ -151,6 +151,9 @@ BIT.RegisterLocale("deDE", {
   ["Estimate during casting"] = "Schätzung beim Zaubern",
   ["Shows a DoT with a cast time while you're still casting it. Once the cast lands the normal estimate takes over; an interrupted or failed cast removes it."] =
     "Zeigt einen DoT mit Zauberzeit schon an, während Ihr ihn noch wirkt. Sobald der Zauber trifft, übernimmt die normale Schätzung; ein unterbrochener oder fehlgeschlagener Zauber entfernt sie.",
+  ["Count crits"] = "Krits einbeziehen",
+  ["Raises remaining-damage estimates by your observed DoT crit rate (blended with your character sheet). Off by default so the kill icon stays conservative; tick learning always excludes crits."] =
+    "Erhöht die Restschadensschätzung um Eure beobachtete DoT-Kritrate (kombiniert mit Eurem Charakterbogen). Standardmäßig aus, damit das Todessymbol konservativ bleibt; beim Lernen von Ticks werden Krits immer herausgerechnet.",
   ["Echo trace log to chat"] = "Ablaufprotokoll im Chat ausgeben",
   ["Prints each DoT cast, matched tick and estimate to chat."] =
     "Gibt jeden DoT-Zauber, zugeordneten Tick und jede Schätzung im Chat aus.",
@@ -337,8 +340,11 @@ BIT.RegisterLocale("deDE", {
   ["Pixels right (+) or left (-) of the chosen nameplate position."] = "Pixel nach rechts (+) oder links (-) von der gewählten Position an der Namensplakette.",
   ["Pixels up (+) or down (-) from the chosen nameplate position."] = "Pixel nach oben (+) oder unten (-) von der gewählten Position an der Namensplakette.",
   ["Execute icon is not available on this client."] = "Das Hinrichten-Symbol ist auf diesem Client nicht verfügbar.",
+  ["Party DoTs are not available on this client."] = "Gruppen-DoTs sind auf diesem Client nicht verfügbar.",
   ["/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds"] =
     "/dotinfo exec - zeigt den überwachten Hinrichten-/Abschlusszauber und testet sein Symbol 5 Sekunden lang",
+  ["/dotinfo party - show Party DoTs peers, message counts, and GUID aliases"] =
+    "/dotinfo party - zeigt Gruppen-DoT-Partner, Nachrichtenzähler und GUID-Aliase",
   ["No execute ability found (Execute, Hammer of Wrath, Shadow Word: Death, Shadowburn, Ferocious Bite or Eviscerate)."] =
     "Keine Hinrichten-Fähigkeit gefunden (Hinrichten, Hammer des Zorns, Schattenwort: Tod, Schattenbrand, Wilder Biss oder Ausweiden).",
   ["No estimate."] = "Keine Schätzung.",
