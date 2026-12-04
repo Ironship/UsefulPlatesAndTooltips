@@ -181,7 +181,8 @@ local function weapon(t)
         or match(t, "и дополнительно (" .. NUM .. ")") or match(t, "(" .. NUM .. ") дополнительного урона")
         or match(t, "наносящий (" .. NUM .. ") урона сверх базового")
     end
-    return { kind = "weapon", pct = tonumber(pct or 100), bonus = tonumber(bonus or 0), bonusMax = tonumber(hi) }
+    return { kind = "weapon", pct = tonumber(pct or 100), bonus = tonumber(bonus or 0), bonusMax = tonumber(hi),
+      school = find(t, "светлой магии", 1, true) and "holy" or nil }
   end
   bonus = match(t, "увеличивающая урон в ближнем бою на (" .. NUM .. ")")
     or match(t, "на (" .. NUM .. ") больше урона при следующей атаке")

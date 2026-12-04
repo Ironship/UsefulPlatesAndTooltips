@@ -310,7 +310,10 @@ local function weaponES(t)
   -- Backstab, Ambush: "un 150% de daño de arma más 15 al objetivo", Holy Strike: "un 29% de daño de arma y 4 a 6 p. más
   -- de daño Sagrado"
   p, a, b = match(t, "(" .. NUM .. ") ?%% de " .. WEAPON .. " y (" .. NUM .. ") a (" .. NUM .. ") p m" .. A .. "s de " .. DANO)
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b),
+      school = find(t, DANO .. " sagrado", 1, true) and "holy" or nil }
+  end
   p, a = match(t, "(" .. NUM .. ") ?%% de " .. WEAPON .. " m" .. A .. "s (" .. NUM .. ")")
   if p then return { kind = "weapon", pct = num(p), bonus = num(a) } end
   -- Bloodthirst, Shuriken Toss: "un daño equivalente al 45% de tu poder de ataque y 30 p. más"

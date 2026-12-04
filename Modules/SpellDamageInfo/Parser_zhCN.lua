@@ -240,7 +240,10 @@ local function weaponZH(t)
   if p then return { kind = "both", pct = num(p), bonus = num(a) } end
   -- Backstab, Ambush: "造成250%的武器伤害再加上70点额外伤害", Holy Strike: "造成29%武器伤害, 外加15至20点神圣伤害"
   p, a, b = match(t, "(" .. NUM .. ") ?%% ?武器伤害[^%d]-(" .. NUM .. ") 至 (" .. NUM .. ") 点")
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b),
+      school = find(t, "神圣伤害", 1, true) and "holy" or nil }
+  end
   p, a = match(t, "(" .. NUM .. ") ?%% ?武器伤害[^%d]-(" .. NUM .. ") 点")
   if not p then p, a = match(t, "(" .. NUM .. ") ?%% ?普通伤害[^%d]-(" .. NUM .. ") 点") end
   -- Taiwan's Primal Bite: "造成100%普通伤害外加42，并产生大量威胁值"

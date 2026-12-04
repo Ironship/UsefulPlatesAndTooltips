@@ -123,6 +123,13 @@ Auras.LIST = {
         ids = { 425336 }, names = { "Rage of the Farseer" }, percent = 0.30,
         schools = { fire = true, frost = true, nature = true } },
 
+    -- Hunter
+    { key = "PLAYER_RAPID_KILLING", foreverOnly = true, en = "Rapid Killing", unit = "player", class = "HUNTER",
+        ids = { 415407 }, names = { "Rapid Killing" }, talent = "HUNTER_RAPID_KILLING",
+        spells = { ["Aimed Shot"] = true, ["Sniper Shot"] = true, ["Steady Shot"] = true, ["Arcane Shot"] = true,
+            ["Multi-Shot"] = true, ["Scatter Shot"] = true, ["Kill Shot"] = true, ["Chimera Shot"] = true },
+        spellIds = { 19434, 1310687, 437123, 3044, 2643, 19503, 409593, 409433 } },
+
     -- Gnome racial (16 Oct: +10% to direct, non-periodic damage for 8 s)
     { key = "PLAYER_EUREKA", foreverOnly = true, en = "Eureka! (Gnome)", unit = "player", ids = { 1259821, 1259823 },
         names = { "Eureka!" }, percent = 0.10, schools = ANY },
@@ -282,18 +289,23 @@ end
 
 -- Multiplication, not addition: Arcane Power multiplies, a taken-debuff multiplies again.
 -- Returns multiplier (1 when nothing applies), percent-ish total for the trace, and a note.
-function Auras.MultiplierFor(name, school, class)
+function Auras.MultiplierFor(name, school, class, spellID)
     local db = settings()
     if db and db.useAuras == false then return 1, 0 end
     local list = Auras.LIST
     local mult, notes, unknown = 1, {}, false
     local cache, usedGroups = {}, {}
+    local matchSpell = ns.Talents and ns.Talents.MatchesSpell
     for _, entry in ipairs(list) do
         if not (db and db.auraForce and db.auraForce[entry.key] == "off")
             and not (entry.group and usedGroups[entry.group]) and Auras.AppliesHere(entry) then
             local applies = false
-            if entry.spells then
-                applies = type(name) == "string" and entry.spells[name] or false
+            if entry.spells or entry.spellIds then
+                if matchSpell then
+                    applies = matchSpell(entry, name, spellID)
+                else
+                    applies = type(name) == "string" and entry.spells and entry.spells[name] or false
+                end
             end
             if not applies and entry.schools and type(school) == "string" then
                 applies = schoolApplies(entry.schools, school)

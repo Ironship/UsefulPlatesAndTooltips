@@ -409,7 +409,10 @@ local function weaponDE(t)
   if p then return { kind = "weapon", pct = num(p), bonus = 0 } end
   -- Forever's Holy Strike: "29% Waffenschaden sowie zusätzlich 4 bis 6 als Heiligschaden"
   p, a, b = match(t, "(" .. NUM .. ")%% waffenschaden sowie zus" .. AE .. "tzlich (" .. NUM .. ") bis (" .. NUM .. ") als")
-  if p then return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b) } end
+  if p then
+    local sc = match(t, "als ([a-z]*)schaden")
+    return { kind = "weapon", pct = num(p), bonus = num(a), bonusMax = num(b), school = sc and SCHOOL_DE[sc] or nil }
+  end
   -- Forever's Mongoose Bite: "in Höhe des Nahkampfwaffenschadens plus 15"
   a = match(t, "waffenschadens? plus (" .. NUM .. ")")
   if a then return { kind = "weapon", pct = 100, bonus = num(a) } end

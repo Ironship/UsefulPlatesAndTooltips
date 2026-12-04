@@ -27,6 +27,7 @@ local SAMPLE_SPELLS = {
     { name = "Shadow Bolt",    spellID = 686,   min = 480, max = 540, school = 32 },
     { name = "Lightning Bolt", spellID = 403,   min = 430, max = 490, school = 8 },
     { name = "Pyroblast",      spellID = 11366, min = 780, max = 980, school = 4 },
+    { name = "Aimed Shot",     spellID = 19434, min = 380, max = 440, school = 1 },
     { name = "Arcane Missiles (channel)", spellID = 5143, min = 280, max = 320, school = 64, channel = true },
     { name = "Eviscerate",     spellID = 2098,  min = 410, max = 500, school = 1, preview = true },
     { name = "Ferocious Bite", spellID = 22568, min = 520, max = 640, school = 1, preview = true },

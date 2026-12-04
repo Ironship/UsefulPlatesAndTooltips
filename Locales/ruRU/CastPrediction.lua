@@ -146,6 +146,11 @@ BIT.RegisterLocale("ruRU", {
   ["Fire Power"] = "Fire Power",
   ["Crusade"] = "Crusade",
   ["Sacred Arbiter"] = "Sacred Arbiter",
+  ["Barrage"] = "Barrage",
+  ["Rapid Killing"] = "Rapid Killing",
+  ["Savage Fury"] = "Savage Fury",
+  ["Aggression"] = "Aggression",
+  ["Opportunity"] = "Opportunity",
   ["Improved Shadow Bolt"] = "Improved Shadow Bolt",
   ["Shadow and Flame"] = "Shadow and Flame",
   ["Decimation"] = "Decimation",
@@ -169,6 +174,7 @@ BIT.RegisterLocale("ruRU", {
   ["Shadowform (player)"] = "Shadowform (игрок)",
   ["Stormstrike (target)"] = "Stormstrike (цель)",
   ["Rage of the Farseer (player)"] = "Rage of the Farseer (игрок)",
+  ["Rapid Killing (player)"] = "Rapid Killing (игрок)",
   ["Eureka! (Gnome) (player)"] = "Eureka! (гном) (игрок)",
 
   -- сообщения чата

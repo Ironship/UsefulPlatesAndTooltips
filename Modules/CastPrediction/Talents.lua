@@ -73,8 +73,27 @@ Talents.LIST = {
             shadow = true, arcane = true, spellfire = true, spellfrost = true, shadowfrost = true, shadowflame = true,
             chimeral = true, chaos = true } },
     { key = "PALADIN_SACRED_ARBITER", class = "PALADIN", en = "Sacred Arbiter", ids = { 1311087 }, perRank = 0.20,
-        maxRank = 1, spells = { ["Holy Strike"] = true } },
+        maxRank = 1, spells = { ["Holy Strike"] = true }, spellIds = { 679 } },
+    -- Weapon-ability spell-mod talents (aura 108 on weapon-effect spells, which TalentModsData omits):
+    -- Barrage: +5% / +10% / +15% to Multi-Shot, Aimed Shot, and Volley (build 70938).
+    { key = "HUNTER_BARRAGE", class = "HUNTER", en = "Barrage", ids = { 19461 }, perRank = 0.05, maxRank = 3,
+        spells = { ["Aimed Shot"] = true, ["Multi-Shot"] = true, ["Volley"] = true },
+        spellIds = { 19434, 2643, 1510 } },
+    -- Savage Fury: +5% / +10% to Claw, Shred and Maul (Rake and Swipe are already in TalentModsData).
+    { key = "DRUID_SAVAGE_FURY", class = "DRUID", en = "Savage Fury", ids = { 16998 }, perRank = 0.05, maxRank = 2,
+        spells = { ["Claw"] = true, ["Shred"] = true, ["Maul"] = true },
+        spellIds = { 1082, 5221, 6807 } },
+    -- Aggression: +5% / +10% / +15% to Sinister Strike (Eviscerate is already in TalentModsData).
+    { key = "ROGUE_AGGRESSION", class = "ROGUE", en = "Aggression", ids = { 18427 }, perRank = 0.05, maxRank = 3,
+        spells = { ["Sinister Strike"] = true }, spellIds = { 1752 } },
+    -- Opportunity: +4%..+20% to Backstab, Ambush and Mutilate (Garrote is already in TalentModsData).
+    { key = "ROGUE_OPPORTUNITY", class = "ROGUE", en = "Opportunity", ids = { 14057 }, perRank = 0.04, maxRank = 5,
+        spells = { ["Backstab"] = true, ["Ambush"] = true, ["Mutilate"] = true },
+        spellIds = { 53, 8676, 399956 } },
     -- Ranks that only matter together with an aura (Auras.lua reads them through `talent`); never applied here.
+    -- Rapid Killing: +10% / +20% to your next Shot ability while buff 415407 is active.
+    { key = "HUNTER_RAPID_KILLING", class = "HUNTER", en = "Rapid Killing", ids = { 415405 }, perRank = 0.10,
+        maxRank = 2, auraOnly = true },
     -- Improved Shadow Bolt 4% a point while the 12 s debuff (17794) is on the target (beta pass).
     { key = "WARLOCK_IMPROVED_SHADOW_BOLT", class = "WARLOCK", en = "Improved Shadow Bolt", ids = { 17793 },
         perRank = 0.04, maxRank = 5, auraOnly = true },
@@ -250,22 +269,51 @@ local function playerClass()
 end
 Talents.PlayerClass = playerClass
 
+local spellNameCache = {}
+local function matchesSpell(entry, name, spellID)
+    if type(name) == "string" and entry.spells and entry.spells[name] then return true end
+    local ids = entry.spellIds
+    if not ids then return false end
+    if type(spellID) == "number" then
+        for _, id in ipairs(ids) do
+            if id == spellID then return true end
+        end
+    end
+    if type(name) ~= "string" then return false end
+    local cached = spellNameCache[entry]
+    if cached then return cached[name] == true end
+    local names, resolved = {}, 0
+    for _, id in ipairs(ids) do
+        local localized = spellName(id)
+        if localized then
+            names[localized] = true
+            resolved = resolved + 1
+        end
+    end
+    if resolved == #ids then spellNameCache[entry] = names end
+    return names[name] == true
+end
+Talents.MatchesSpell = matchesSpell
+
 -- The multiplier one cast sees on this client: 1 + percent of every applicable talent, or 1
 -- when nothing applies or the client is Retail (whose descriptions already hold talents).
+-- weaponSheet: true when the base damage comes from UnitDamage/UnitRangedDamage (which already holds
+-- passive physical school-wide modifiers such as Naturalist and Crusade, so only spell-specific ones apply).
 -- Returns multiplier, percent (0 when none), and a short note for the trace log.
-function Talents.MultiplierFor(name, school, class, spellID)
+function Talents.MultiplierFor(name, school, class, spellID, weaponSheet)
     if isRetail() then return 1, 0 end
     local settings = ns._settings and ns._settings()
     if settings and settings.useTalents == false then return 1, 0 end
     class = class or playerClass()
+    local skipSchool = weaponSheet == true and school == "physical"
     local percent, notes, unknown = 0, {}, false
     for _, entry in ipairs(Talents.LIST) do
         if entry.class == class and not entry.auraOnly then
             local applies = false
-            if entry.spells then
-                applies = type(name) == "string" and entry.spells[name] or false
+            if entry.spells or entry.spellIds then
+                applies = matchesSpell(entry, name, spellID)
             end
-            if not applies and entry.schools and type(school) == "string" then
+            if not applies and not skipSchool and entry.schools and type(school) == "string" then
                 applies = entry.schools[school] or false
             end
             if applies then
@@ -284,7 +332,7 @@ function Talents.MultiplierFor(name, school, class, spellID)
     end
     -- The talents read from the client's tables: schools (Moonfury) and the direct part of the spells they reach.
     if BIT.TalentMods and not (settings and settings.useTalents == false) then
-        local extra, text = BIT.TalentMods.Percent(spellID, school, "d", false)
+        local extra, text = BIT.TalentMods.Percent(spellID, school, "d", false, skipSchool)
         if extra and extra > 0 then
             percent = percent + extra
             notes[#notes + 1] = text
