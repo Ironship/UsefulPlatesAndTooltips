@@ -211,7 +211,8 @@ function Addon.RefreshShards()
   more:ClearAllPoints()
   more:SetPoint("LEFT", row, "LEFT", span + 4, 0)
   row:SetSize(span, size)
-  row:SetParent(plate)
+  local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
+  row:SetParent(host)
   row:ClearAllPoints()
   local shardOffset = tonumber(Addon.db.shardOffset) or -52
   if shardOffset ~= shardOffset then shardOffset = -52 end

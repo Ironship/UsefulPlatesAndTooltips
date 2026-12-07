@@ -521,6 +521,9 @@ local function buildTabs()
         .. "target health bar the marker starts from. Follow health bar turns it around on a mirrored bar that "
         .. "drains the other way; choose Right to left if your unit frame addon is not recognized." })
     marker:checkbox("segmentDividers", "Show dividers between DoTs", { enabledIf = perDot })
+    marker:checkbox("hideOverkill", "Hide overkill damage", { tooltip = "Clips the DoT overlay at the enemy's current "
+        .. "health on the target frame, focus frame and nameplates, so lethal DoTs don't extend past remaining health. "
+        .. "The kill icon and damage numbers still use the full estimate." })
     marker:header("OUTLINE")
     marker:choice("outlineStyle", "Outline", lists.outlines)
     marker:choice("dashLength", "Dash length", lists.dashLengths, { enabledIf = isDashed })

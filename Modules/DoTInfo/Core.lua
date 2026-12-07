@@ -185,6 +185,7 @@ local DEFAULTS = {
     fillDirection = "auto", -- auto follows the health bar (mirrored unit frames fill right to left)
     dotColors = "each",
     segmentDividers = true,
+    hideOverkill = false, -- clip the DoT overlay at current health while preserving kill icon & numbers
     outlineStyle = "dashed",
     dashLength = 4,
     outlineThickness = 1,
@@ -2578,16 +2579,18 @@ makeGlow("bottom")
 makeGlow("left")
 makeGlow("right")
 
--- Clipped to the span: effects that move across the whole health bar but should only show inside the
--- marker (scrolling stripes, the shine sweep). Clipping does the work Lua can't, since the span's width
--- comes from secret health.
+-- Clipped to the span (and, when hideOverkill is on, additionally to current health by clipLayer):
+-- effects that move across the whole health bar but should only show inside the marker (scrolling stripes,
+-- the shine sweep). Clipping does the work Lua can't, since the span's width comes from secret health.
 local clipLayer = CreateFrame("Frame", nil, remainingBar)
-clipLayer:SetPoint("TOPLEFT", span, "TOPLEFT")
-clipLayer:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
-clipLayer:SetClipsChildren(true)
+clipLayer:SetAllPoints()
 
+fx.spanClip = CreateFrame("Frame", nil, clipLayer)
+fx.spanClip:SetPoint("TOPLEFT", span, "TOPLEFT")
+fx.spanClip:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
+fx.spanClip:SetClipsChildren(true)
 
-fx.scrollingStripes = clipLayer:CreateTexture(nil, "ARTWORK")
+fx.scrollingStripes = fx.spanClip:CreateTexture(nil, "ARTWORK")
 fx.scrollingStripes:SetTexture(TEXTURE_DIR .. "Stripes", "REPEAT", "REPEAT")
 fx.scrollingStripes:SetHorizTile(true)
 fx.scrollingStripes:SetVertTile(true)
@@ -2598,7 +2601,7 @@ fx.stripeMove:SetOffset(CFG.STRIPE_SCROLL_PERIOD, 0)
 fx.stripeMove:SetDuration(0.6)
 
 
-fx.shine = clipLayer:CreateTexture(nil, "OVERLAY")
+fx.shine = fx.spanClip:CreateTexture(nil, "OVERLAY")
 fx.shine:SetTexture(TEXTURE_DIR .. "Shine")
 fx.shine:SetBlendMode("ADD")
 fx.shine:SetWidth(CFG.SHINE_WIDTH)
@@ -2656,12 +2659,40 @@ local label = remainingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall
 -- can run on every refresh and option changes still show up immediately.
 local APPEARANCE_KEYS = {
     "showMarkers", "targetMarkers", "skullIcon", "skullSize", "skullPosition", "skullPulse", "skullOffsetX", "skullOffsetY",
-    "swingKill",
+    "swingKill", "hideOverkill",
     "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes",
     "fillTexture", "fillColor", "fillOpacity", "dotColors",
     "outlineStyle", "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "pulseOutline",
     "showLabel", "labelSize", "labelColor", "labelPosition",
 }
+
+-- Shared secret-safe overkill clipper (target frame, nameplates, focus): clips `layer` horizontally to
+-- `hostBar`'s health fill texture when `on` is true, or restores `SetAllPoints(marker)` when off.
+function ns._clipToHealth(layer, marker, hostBar, on, reverse, padY, padTrail)
+    local hpFill = on and hostBar and BIT.SafeMethod and BIT.SafeMethod(hostBar, "GetStatusBarTexture")
+    layer:ClearAllPoints()
+    if type(hpFill) == "table" then
+        padY, padTrail = padY or 0, padTrail or 0
+        layer:SetClipsChildren(true)
+        layer:SetPoint("TOP", marker, "TOP", 0, padY)
+        layer:SetPoint("BOTTOM", marker, "BOTTOM", 0, -padY)
+        local xperlInverse = reverse and BIT.SafeMethod(hostBar, "GetReverseFill") ~= true
+            and BIT.Plate and BIT.Plate.FillsReversed and BIT.Plate.FillsReversed(hostBar)
+        if xperlInverse then
+            layer:SetPoint("LEFT", hpFill, "RIGHT", 0, 0)
+            layer:SetPoint("RIGHT", marker, "RIGHT", padTrail, 0)
+        elseif reverse then
+            layer:SetPoint("LEFT", hpFill, "LEFT", 0, 0)
+            layer:SetPoint("RIGHT", hpFill, "RIGHT", padTrail, 0)
+        else
+            layer:SetPoint("LEFT", hpFill, "LEFT", -padTrail, 0)
+            layer:SetPoint("RIGHT", hpFill, "RIGHT", 0, 0)
+        end
+    else
+        layer:SetClipsChildren(false)
+        layer:SetAllPoints(marker)
+    end
+end
 local appliedSignature
 local skullAnchor -- what the skull is centered on (portrait, else target frame, else screen)
 
@@ -2735,16 +2766,12 @@ local function applyAppearance()
         daylightTint = select(1, BIT.Plate.DaylightDotDisplay("unit", "target", healthBar))
     end
     ns._daylightTint = daylightTint
-    local parts = ns._appParts
-    if not parts then parts = {}; ns._appParts = parts end
-    local n = #APPEARANCE_KEYS
-    for i = 1, n do parts[i] = tostring(db[APPEARANCE_KEYS[i]]) end
     local reverse = ns._markerReversed()
-    parts[n + 1] = tostring(reverse)
-    parts[n + 2] = tostring(daylightTint)
-    local signature = table.concat(parts, "|", 1, n + 2)
-    if signature == appliedSignature then return end
-    appliedSignature = signature
+    if BIT.SettingsChanged then
+        local applied = BIT.SettingsChanged(appliedSignature, db, APPEARANCE_KEYS, reverse, daylightTint)
+        if not applied then return end
+        appliedSignature = applied
+    end
     ns._applyMarkerDirection(reverse)
 
     -- Skull
@@ -2871,6 +2898,11 @@ local function applyAppearance()
     end
 
     local markersOn = db.showMarkers and db.targetMarkers ~= false and not daylightTint
+    local glowPad = (db.showGlow and db.outlineStyle ~= "none") and (db.glowSize or 0) or 0
+    ns._clipToHealth(fillLayer, remainingBar, healthBar, db.hideOverkill, reverse, 0, 0)
+    ns._clipToHealth(clipLayer, remainingBar, healthBar, db.hideOverkill, reverse, 0, 0)
+    ns._clipToHealth(outlineLayer, remainingBar, healthBar, db.hideOverkill, reverse, glowPad, glowPad)
+    ns._clipToHealth(fx.sparkLayer, remainingBar, healthBar, db.hideOverkill, reverse, 7, 7)
     fillLayer:SetShown(markersOn)
     clipLayer:SetShown(markersOn)
     outlineLayer:SetShown(markersOn)
@@ -3200,7 +3232,7 @@ local function updateLayering(now)
     end
     -- CastPrediction's frames sit on the same bar and are left out of the scan (BIT.OwnOverlays), at up to 7 above the top
     -- it found: ours go above them, as they did when each saw the other's frames.
-    for i, frame in ipairs({ remainingBar, fillLayer, clipLayer, outlineLayer, fx.sparkLayer, skullWindow, skullBar }) do
+    for i, frame in ipairs({ remainingBar, fillLayer, clipLayer, fx.spanClip, outlineLayer, fx.sparkLayer, skullWindow, skullBar }) do
         frame:SetFrameStrata(strata)
         frame:SetFrameLevel(math.min(level + 8 + i, 9999))
     end
@@ -3844,6 +3876,8 @@ end
 -- state: { health = 0-100, dots = { { name, school, damage }, ... } } (damage in % of max health), or nil.
 function ns.setPreviewState(state)
     previewState = state
+    ns._previewing = state ~= nil
+    if state and ns.wake then ns.wake() end
 end
 
 ---------------------------------------------------------------------------
@@ -3853,6 +3887,8 @@ end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("PLAYER_FOCUS_CHANGED")  -- wakes idle sleep
+frame:RegisterEvent("PLAYER_REGEN_DISABLED") -- wakes idle sleep
 frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 frame:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")   -- combo points, before a finisher spends them
 -- Estimate during casting: DoTs with a cast time show from the cast's start until it ends.
@@ -3880,6 +3916,7 @@ if not ns.Retail then
                 safeRefresh()
                 if appliedTo == unitKey("target") then playFlash() end
             end
+            if ns._idle then ns._idle.check() end
         end)
         if BIT.Perf then BIT.Perf.Watch(petFrame, "OnEvent", "DoTInfo.pet") end
     end
@@ -4043,7 +4080,78 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     if sinceUpdate < CFG.UPDATE_INTERVAL or not db then return end
     sinceUpdate = 0
     safeRefresh()
+    if ns._idle then ns._idle.tick(GetTime()) end
 end)
+
+-- Idle sleep (DoesItDie issue #78 / PR #86): stops DoTInfo's OnUpdate drivers after 2 s with nothing
+-- to show; hidden frames still receive events, which wake the drivers immediately.
+do
+    local IDLE_GRACE = 2
+    local idle = { drivers = {}, asleep = false, busyAt = GetTime(), awakeUntil = 0 }
+    ns._idle = idle
+
+    function ns.addDriver(driverFrame)
+        idle.drivers[#idle.drivers + 1] = driverFrame
+        if idle.asleep then driverFrame:Hide() end
+    end
+
+    function ns.wake(seconds)
+        local now = GetTime()
+        idle.busyAt = now
+        if seconds then idle.awakeUntil = math.max(idle.awakeUntil, now + seconds) end
+        if not idle.asleep then return end
+        idle.asleep = false
+        for _, driverFrame in ipairs(idle.drivers) do driverFrame:Show() end
+        trace("IDLE awake")
+    end
+
+    function idle.somethingToShow(now)
+        if not db then return "loading" end
+        if ns._previewing or ns._platePreviewing then return "options preview" end
+        if castInProgress or ns._comboCheck then return "a cast" end
+        if ns.ProcDots and ns.ProcDots.HasActive and ns.ProcDots.HasActive(now) then return "a trap" end
+        if BIT.SafeCall(UnitAffectingCombat, "player") == true then return "combat" end
+        if BIT.SafeCall(UnitExists, "target") == true then return "a target" end
+        if BIT.SafeCall(UnitExists, "focus") == true then return "a focus" end
+        for _, dots in pairs(dotsByTarget) do
+            if next(dots) then return "DoTs" end
+        end
+        if ns.Amps and ns.Amps.HasActive and ns.Amps.HasActive(now) then return "a damage bonus" end
+        local remote = ns.party and ns.party.remote
+        if remote then
+            for _, mobs in pairs(remote) do
+                for _, dots in pairs(mobs) do
+                    for _, d in ipairs(dots) do
+                        if d.expiresAt > now then return "party DoTs" end
+                    end
+                end
+            end
+        end
+    end
+
+    function idle.check()
+        if ns.off then return end
+        if idle.asleep and idle.somethingToShow(GetTime()) then ns.wake() end
+    end
+
+    function idle.tick(now)
+        if idle.somethingToShow(now) then
+            idle.busyAt = now
+        elseif now - idle.busyAt >= IDLE_GRACE and now >= idle.awakeUntil then
+            idle.asleep = true
+            for _, driverFrame in ipairs(idle.drivers) do driverFrame:Hide() end
+            trace("IDLE asleep: nothing to show")
+        end
+    end
+
+    ns.addDriver(frame)
+    local onEvent = frame:GetScript("OnEvent")
+    frame:SetScript("OnEvent", function(self, event, ...)
+        onEvent(self, event, ...)
+        if db and not ns.off then idle.check() end
+    end)
+end
+
 if BIT.Perf then BIT.Perf.Watch(frame, "OnEvent", "DoTInfo") end
 if BIT.Perf then BIT.Perf.Watch(frame, "OnUpdate", "DoTInfo") end
 
@@ -4055,6 +4163,7 @@ if BIT.Perf then BIT.Perf.Watch(frame, "OnUpdate", "DoTInfo") end
 SLASH_BITDOTINFO1 = "/dotinfo"
 SlashCmdList.BITDOTINFO = function(msg)
     if BIT.IsRunning and not BIT.IsRunning("DoTInfo") then BIT.SayOff("DoTInfo") return end
+    if ns.wake then ns.wake(9) end -- keeps loops awake during /dotinfo skull, exec, plates tests
     local cmd = strlower(strtrim(msg or ""))
     if cmd == "" or cmd == "options" or cmd == "config" then
         ns.openOptions()

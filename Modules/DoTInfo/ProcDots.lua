@@ -403,6 +403,12 @@ function P.TrapPreviewFor(key)
     return trapPreview.key == key and trapPreview.dot or nil
 end
 
+function P.HasActive(now)
+    if armed and now < (armed.expiresAt or 0) + (armed.interval or 0) + TRAP_MATCH_WINDOW then return true end
+    if trapPreview and trapPreview.dot and now < (trapPreview.dot.expiresAt or 0) then return true end
+    return false
+end
+
 -- Single-tick hidden-amount trap/Grasp spring (DoesItDie PR #38 + 192a6ac): in Forever combat UNIT_COMBAT amounts
 -- are secret, so an armed trap or triggered Grasp's first hit of its school in window starts the DoT.
 local function springTrapHidden(key, unit, school, now)

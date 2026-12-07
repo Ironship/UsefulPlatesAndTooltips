@@ -213,7 +213,8 @@ function Addon.RefreshDots()
   if not plate then return hide() end
   local healthBar = healthBarOf(plate)
   if not healthBar then return hide() end
-  row:SetParent(plate)
+  local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
+  row:SetParent(host)
   row:ClearAllPoints()
   local dotOffset = tonumber(Addon.db.dotOffset) or -52
   if dotOffset ~= dotOffset then dotOffset = -52 end

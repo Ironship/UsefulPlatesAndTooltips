@@ -447,10 +447,11 @@ end
 -- Enemy nameplate execute icons
 ---------------------------------------------------------------------------
 
-local MAX_PLATES = 40
 local PLATE_LEVEL_ABOVE, FALLBACK_LEVEL = 22, 200
 local plateIcons = {}
 local shownHosts = {}
+local spareHosts = {} -- swapped with shownHosts each pass to avoid per-pass table allocation
+local EMPTY_PLATES = {}
 
 local function plateIconFor(host, plate, healthBar, pooled)
     local p = plateIcons[host]
@@ -537,7 +538,8 @@ end
 
 local function updatePlates()
     local previousHosts = shownHosts
-    shownHosts = {}
+    shownHosts = wipe(spareHosts)
+    spareHosts = previousHosts -- swap upfront so a pcall error below can't alias both tables
     if db.execShow and db.execPlates and ability and ns.plateHealthBar then
         local preview = ns.platePreview and ns.platePreview()
         if preview then drawPlateIcon(preview.plate, preview.plate, preview.healthBar, false, 1, 1) end
@@ -545,8 +547,7 @@ local function updatePlates()
             local testing = testUntil and GetTime() < testUntil
             local okTarget, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
             if not okTarget then targetPlate = nil end
-            for i = 1, MAX_PLATES do
-                local unit = "nameplate" .. i
+            for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
                 if UnitExists(unit) then
                     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
                     local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
@@ -574,7 +575,19 @@ function ns.HasPlateExecute(plate)
     return false, 0
 end
 
+-- While DoTInfo sleeps (Core.lua idle), hide plate icons so frozen ones can't linger on recycled plates.
+local function hidePlateIcons()
+    for host in pairs(shownHosts) do
+        if plateIcons[host] then
+            plateIcons[host].window:Hide()
+            plateIcons[host].active = false
+        end
+    end
+    wipe(shownHosts)
+end
+
 local events = CreateFrame("Frame")
+local driver = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("SPELLS_CHANGED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -584,7 +597,8 @@ events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 events:SetScript("OnEvent", function(self, event, ...)
     if ns.off or ns.Retail then
         self:UnregisterAllEvents()
-        self:SetScript("OnUpdate", nil)
+        driver:SetScript("OnUpdate", nil)
+        driver:Hide()
         window:Hide()
         return
     end
@@ -611,10 +625,13 @@ events:SetScript("OnEvent", function(self, event, ...)
 end)
 
 local sinceUpdate = 0
-events:SetScript("OnUpdate", function(self, elapsed)
+if ns.addDriver then ns.addDriver(driver) end
+driver:SetScript("OnHide", hidePlateIcons)
+driver:SetScript("OnUpdate", function(self, elapsed)
     if ns.off or ns.Retail then
-        self:UnregisterAllEvents()
+        events:UnregisterAllEvents()
         self:SetScript("OnUpdate", nil)
+        self:Hide()
         window:Hide()
         return
     end
@@ -635,7 +652,7 @@ events:SetScript("OnUpdate", function(self, elapsed)
 end)
 if BIT.Perf then
     BIT.Perf.Watch(events, "OnEvent", "DoTInfo.exec")
-    BIT.Perf.Watch(events, "OnUpdate", "DoTInfo.exec")
+    BIT.Perf.Watch(driver, "OnUpdate", "DoTInfo.exec")
 end
 
 -- /dotinfo exec: what's watched and estimated, and the icon shown for 5 seconds to check its position.

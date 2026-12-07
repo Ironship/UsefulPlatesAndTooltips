@@ -352,4 +352,7 @@ BIT.RegisterLocale("ruRU", {
   ["%s: no combo points, so no icon."] = "%s: нет очков серии, значок скрыт.",
   ["%s: its tooltip has no damage number this addon can read."] =
     "%s: в подсказке нет числа урона, которое аддон может прочитать.",
+  ["Hide overkill damage"] = "Скрывать избыточный урон",
+  ["Clips the DoT overlay at the enemy's current health on the target frame, focus frame and nameplates, so lethal DoTs don't extend past remaining health. The kill icon and damage numbers still use the full estimate."] =
+    "Обрезает наложение DoT по текущему здоровью противника на рамке цели, фокуса и табличках, чтобы смертельные DoT не выходили за пределы оставшегося здоровья. Значок убийства и цифры урона по-прежнему используют полную оценку.",
 })

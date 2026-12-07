@@ -352,4 +352,7 @@ BIT.RegisterLocale("deDE", {
   ["%s: no combo points, so no icon."] = "%s: keine Combopunkte, daher kein Symbol.",
   ["%s: its tooltip has no damage number this addon can read."] =
     "%s: der Tooltip enthält keine Schadenszahl, die dieses Addon lesen kann.",
+  ["Hide overkill damage"] = "Überzähligen Schaden ausblenden",
+  ["Clips the DoT overlay at the enemy's current health on the target frame, focus frame and nameplates, so lethal DoTs don't extend past remaining health. The kill icon and damage numbers still use the full estimate."] =
+    "Beschneidet die DoT-Markierung auf dem Ziel-, Fokusfenster und den Namensplaketten an der aktuellen Gesundheit des Gegners, sodass tödliche DoTs nicht über die verbleibende Gesundheit hinausragen. Das Kill-Symbol und die Schadenswerte nutzen weiterhin die volle Schätzung.",
 })

@@ -144,7 +144,9 @@ local function createWidgets(plate, healthBar)
     w.marker = invisibleBar(host)
     fitMarker(w)
     w.span = w.marker:GetStatusBarTexture()
-    w.fill = w.marker:CreateTexture(nil, "ARTWORK")
+    w.clip = CreateFrame("Frame", nil, w.marker)
+    w.clip:SetAllPoints(w.marker)
+    w.fill = w.clip:CreateTexture(nil, "ARTWORK")
     coverSpan(w.fill, w.span)
 
     -- Per-DoT segments: running-total bars, each segment between the previous bar's fill end and its own.
@@ -153,20 +155,20 @@ local function createWidgets(plate, healthBar)
         local bar = invisibleBar(w.marker)
         bar:SetAllPoints(w.marker)
         local fillEnd = bar:GetStatusBarTexture()
-        local texture = w.marker:CreateTexture(nil, "ARTWORK", nil, 1)
+        local texture = w.clip:CreateTexture(nil, "ARTWORK", nil, 1)
         if i == 1 then
             texture:SetPoint("TOPLEFT", w.marker, "TOPLEFT")
         else
             texture:SetPoint("TOPLEFT", w.segments[i - 1].fillEnd, "TOPRIGHT")
         end
         texture:SetPoint("BOTTOMRIGHT", fillEnd, "BOTTOMRIGHT")
-        local divider = w.marker:CreateTexture(nil, "OVERLAY", nil, 1)
+        local divider = w.clip:CreateTexture(nil, "OVERLAY", nil, 1)
         divider:SetColorTexture(0, 0, 0, 0.85)
         divider:SetWidth(1)
         divider:SetPoint("TOP", fillEnd, "TOPRIGHT")
         divider:SetPoint("BOTTOM", fillEnd, "BOTTOMRIGHT")
         divider:Hide()
-        local refresh = w.marker:CreateTexture(nil, "OVERLAY", nil, 3)
+        local refresh = w.clip:CreateTexture(nil, "OVERLAY", nil, 3)
         refresh:SetColorTexture(1, 0.82, 0.2, 1)
         refresh:SetWidth(3)
         refresh:SetPoint("TOP", fillEnd, "TOPRIGHT")
@@ -174,7 +176,7 @@ local function createWidgets(plate, healthBar)
         refresh:Hide()
         w.segments[i] = { bar = bar, fillEnd = fillEnd, texture = texture, divider = divider, refresh = refresh }
     end
-    w.refresh = w.marker:CreateTexture(nil, "OVERLAY", nil, 3)
+    w.refresh = w.clip:CreateTexture(nil, "OVERLAY", nil, 3)
     w.refresh:SetColorTexture(1, 0.82, 0.2, 1)
     w.refresh:SetWidth(3)
     w.refresh:SetPoint("TOP", w.span, "TOPRIGHT")
@@ -184,7 +186,7 @@ local function createWidgets(plate, healthBar)
     w.edges = {}
     for _, points in ipairs({ { true, "TOPLEFT", "TOPRIGHT" }, { true, "BOTTOMLEFT", "BOTTOMRIGHT" },
         { false, "TOPLEFT", "BOTTOMLEFT" }, { false, "TOPRIGHT", "BOTTOMRIGHT" } }) do
-        local edge = w.marker:CreateTexture(nil, "OVERLAY")
+        local edge = w.clip:CreateTexture(nil, "OVERLAY")
         edge:SetPoint(points[2], w.span, points[2])
         edge:SetPoint(points[3], w.span, points[3])
         if points[1] then edge:SetHeight(OUTLINE_THICKNESS) else edge:SetWidth(OUTLINE_THICKNESS) end
@@ -220,10 +222,12 @@ local function keepAbove(w)
     w.barLevel, w.barStrata = level, strata
     if strata then
         w.marker:SetFrameStrata(strata)
+        w.clip:SetFrameStrata(strata)
         w.iconWindow:SetFrameStrata(strata)
     end
     -- The icon sits well above: plate decorations beside the bar (the level badge) must not cover it.
     w.marker:SetFrameLevel(level + 5)
+    w.clip:SetFrameLevel(level + 6)
     w.iconWindow:SetFrameLevel(level + 20)
     w.iconBar:SetFrameLevel(level + 21)
 end
@@ -232,13 +236,12 @@ end
 local STYLE_KEYS = {
     "plateFillTexture", "plateFillColor", "plateFillOpacity", "plateDotColors", "plateOutlineStyle",
     "plateDashLength", "plateOutlineThickness", "plateOutlineColor", "plateOutlineOpacity", "plateIcon",
-    "nameplateIconSize", "nameplateIconPosition", "plateIconOffsetX", "plateIconOffsetY", "plateFillDirection", "swingKill",
+    "nameplateIconSize", "nameplateIconPosition", "plateIconOffsetX", "plateIconOffsetY", "plateFillDirection",
+    "swingKill", "hideOverkill",
 }
 
 -- Pushes the look settings onto one plate's widgets when any of them changed since the last time.
 local function applyStyle(w, db)
-    local parts = {}
-    for i, key in ipairs(STYLE_KEYS) do parts[i] = tostring(db[key]) end
     local reverse = db.plateFillDirection == "rtl"
     if db.plateFillDirection ~= "ltr" and db.plateFillDirection ~= "rtl"
         and type(w.healthBar.GetReverseFill) == "function" then
@@ -247,9 +250,12 @@ local function applyStyle(w, db)
     end
     if type(w.marker.SetReverseFill) ~= "function" then reverse = false end
     w.reverse = reverse
-    local signature = table.concat(parts, "|") .. "|" .. tostring(reverse)
-    if signature == w.signature then return end
-    w.signature = signature
+    if BIT.SettingsChanged then
+        local applied = BIT.SettingsChanged(w.signature, db, STYLE_KEYS, reverse)
+        if not applied then return end
+        w.signature = applied
+    end
+    if ns._clipToHealth then ns._clipToHealth(w.clip, w.marker, w.healthBar, db.hideOverkill, reverse) end
 
     if type(w.marker.SetReverseFill) == "function" then w.marker:SetReverseFill(reverse) end
     local start, finish = reverse and "RIGHT" or "LEFT", reverse and "LEFT" or "RIGHT"
@@ -518,6 +524,8 @@ local previewPlate, previewState
 function ns.setPlatePreview(host, state)
     local old = previewPlate
     previewPlate, previewState = host, state
+    ns._platePreviewing = host ~= nil and state ~= nil
+    if ns._platePreviewing and ns.wake then ns.wake() end
     if old and not host then
         local w = widgetsByPlate[old.plate]
         if w then hideWidgets(w) end
@@ -546,8 +554,7 @@ local function updatePreviewPlate(db)
 end
 
 local seenPlates = {}
-local PLATE_UNITS = {} -- "nameplate1".."nameplateN", built once so the 10 Hz refresh makes no strings
-for i = 1, MAX_PLATES do PLATE_UNITS[i] = "nameplate" .. i end
+local EMPTY_PLATES = {}
 local function refreshPlates()
     local db = ns.db
     wipe(seenPlates)
@@ -556,8 +563,7 @@ local function refreshPlates()
         updatePreviewPlate(db)
     end
     if db and db.nameplateMode ~= "off" and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
-        for i = 1, MAX_PLATES do
-            local unit = PLATE_UNITS[i]
+        for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
             if UnitExists(unit) then
                 local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
                 local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
@@ -589,6 +595,7 @@ driver:SetScript("OnUpdate", function(self, elapsed)
         ns.print("Nameplate display error (logged): " .. tostring(err))
     end
 end)
+if ns.addDriver then ns.addDriver(driver) end
 if BIT.Perf then BIT.Perf.Watch(driver, "OnUpdate", "DoTInfo.plates") end
 
 local function testBar(i)

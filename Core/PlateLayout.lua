@@ -517,19 +517,49 @@ local function threatPlatesBar(plate)
   if visibleHealthBar(bar) then return bar end
 end
 
--- Prefer known integrations, then visible Blizzard bars, then a cached search of addon fields.
+local hostCache = setmetatable({}, { __mode = "k" })
+local LOOKUP_TTL = 1.0
+
+local function ellesmereChildFrame(plate)
+  if type(EllesmereNameplates_NS) ~= "table" then return nil end
+  local children = { pcall(plate.GetChildren, plate) }
+  if not children[1] then return nil end
+  for i = 2, #children do
+    local child = children[i]
+    if type(child) == "table" and read(child.IsForbidden, child) ~= true
+      and readField(child, "nameplate") == plate and type(readField(child, "health")) == "table"
+      and read(child.IsVisible, child) == true then
+      return child
+    end
+  end
+end
+
+-- Prefer known integrations (Plater, EllesmereUI), falling back to Blizzard's root nameplate frame.
 function Plate.WidgetHost(plate)
   if type(plate) ~= "table" then return nil end
   local unitFrame = readField(plate, "unitFrame")
   if type(unitFrame) == "table" and readField(unitFrame, "PlateFrame") == plate then
     return unitFrame
   end
+  if type(EllesmereNameplates_NS) == "table" then
+    local now, entry = GetTime(), hostCache[plate]
+    if entry and now - entry.at < LOOKUP_TTL then
+      local cached = entry.host
+      if cached and readField(cached, "nameplate") == plate and read(cached.IsVisible, cached) == true then
+        return cached
+      elseif cached == false then
+        return plate
+      end
+    end
+    local child = ellesmereChildFrame(plate)
+    if entry then
+      entry.host, entry.at = child or false, now
+    else
+      hostCache[plate] = { host = child or false, at = now }
+    end
+    if child then return child end
+  end
   return plate
-end
-
-local function ellesmereChildBar(child, plate)
-  if child.nameplate == plate and type(child.health) == "table" and child:IsVisible()
-    and visibleHealthBar(child.health) then return child.health end
 end
 
 local function platynatorChildBar(child)
@@ -571,13 +601,14 @@ local function resolveHealthBar(plate)
       return bar, (not isSecret(path) and type(path) == "string") and path or "custom source"
     end
   end
-  if type(EllesmereNameplates_NS) == "table" then
-    local children = { pcall(plate.GetChildren, plate) }
-    if children[1] then
-      for i = 2, #children do
-        local ok, bar = pcall(ellesmereChildBar, children[i], plate)
-        if ok and type(bar) == "table" then return bar, "EllesmereUINameplates.health" end
-      end
+  local ellesmere = ellesmereChildFrame(plate)
+  if ellesmere then
+    local bar = readField(ellesmere, "health")
+    if visibleHealthBar(bar) then
+      local entry = hostCache[plate]
+      if entry then entry.host, entry.at = ellesmere, GetTime()
+      else hostCache[plate] = { host = ellesmere, at = GetTime() } end
+      return bar, "EllesmereUINameplates.health"
     end
   end
   if type(Platynator) == "table" then
@@ -606,12 +637,12 @@ end
 -- per plate, so the lookup above runs rarely however many ask. A plate that is handed to another unit forgets it at once.
 local lookupCache = setmetatable({}, { __mode = "k" })
 local rightEdgeCache = setmetatable({}, { __mode = "k" })
-local LOOKUP_TTL = 1.0
 
 clearPlateCaches = function()
   for k in pairs(lookupCache) do lookupCache[k] = nil end
   for k in pairs(searchCache) do searchCache[k] = nil end
   for k in pairs(rightEdgeCache) do rightEdgeCache[k] = nil end
+  for k in pairs(hostCache) do hostCache[k] = nil end
 end
 
 function Plate.HealthBar(plate)
@@ -627,17 +658,41 @@ function Plate.HealthBar(plate)
   return bar, path
 end
 
+-- Live set of active nameplate tokens ("nameplate1".."nameplate40") maintained from events so modules
+-- walk only the plates on screen instead of polling all 40 tokens every beat.
+local visibleUnits = {}
+Plate.VisibleUnits = visibleUnits
+
 do
+  local MAX_PLATES = 40
+  local function seedVisibleUnits()
+    for k in pairs(visibleUnits) do visibleUnits[k] = nil end
+    if type(UnitExists) ~= "function" then return end
+    for i = 1, MAX_PLATES do
+      local unit = "nameplate" .. i
+      if read(UnitExists, unit) == true then visibleUnits[unit] = true end
+    end
+  end
+  seedVisibleUnits()
+
   local watcher = CreateFrame("Frame")
   watcher:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-  watcher:SetScript("OnEvent", function(_, _, unit)
-    if type(unit) ~= "string" or (type(issecretvalue) == "function" and issecretvalue(unit))
-      or not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
+  watcher:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+  watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+  watcher:SetScript("OnEvent", function(_, event, unit)
+    if event == "PLAYER_ENTERING_WORLD" then
+      seedVisibleUnits()
+      return
+    end
+    if type(unit) ~= "string" or isSecret(unit) then return end
+    visibleUnits[unit] = (event == "NAME_PLATE_UNIT_ADDED") or nil
+    if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
     if ok and type(plate) == "table" then
       lookupCache[plate] = nil
       searchCache[plate] = nil
       rightEdgeCache[plate] = nil
+      hostCache[plate] = nil
     end
   end)
 end

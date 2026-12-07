@@ -142,6 +142,26 @@ local function deepCopy(value, skipKeys)
   return out
 end
 
+-- Value-by-value look-settings change check (zero allocations when unchanged).
+-- Returns nil if `tbl`'s `keys` (plus optional extra1/extra2) match `applied`, else a snapshot to pass next time.
+local function settingsChanged(applied, tbl, keys, extra1, extra2)
+  if applied and applied.extra1 == extra1 and applied.extra2 == extra2 then
+    local prev = applied.values
+    local same = true
+    for i = 1, #keys do
+      local key = keys[i]
+      if prev[key] ~= tbl[key] then same = false; break end
+    end
+    if same then return nil end
+  end
+  local values = {}
+  for i = 1, #keys do
+    local key = keys[i]
+    values[key] = tbl[key]
+  end
+  return { values = values, extra1 = extra1, extra2 = extra2 }
+end
+
 BIT.IsSecret = isSecret
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod
@@ -149,6 +169,7 @@ BIT.InCombat = inCombat
 BIT.Clamp = clamp
 BIT.Trim = trim
 BIT.DeepCopy = deepCopy
+BIT.SettingsChanged = settingsChanged
 
 local function characterKey()
   if type(UnitName) ~= "function" then return nil end
