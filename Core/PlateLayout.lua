@@ -520,6 +520,17 @@ end
 local hostCache = setmetatable({}, { __mode = "k" })
 local LOOKUP_TTL = 1.0
 
+-- Plater (v664+): by default ("use_ui_parent") its unit frame hangs off UIParent rather than Blizzard's plate.
+-- The plate keeps it at plate.unitFramePlater (or plate.unitFrame unless a script swapped it), with PlaterOnScreen
+-- set while Plater draws this unit (PlateFrame == plate kept as fallback for older builds/tests without PlaterOnScreen).
+local function platerUnitFrame(plate)
+  local uf = readField(plate, "unitFramePlater") or readField(plate, "unitFrame")
+  if type(uf) ~= "table" or uf == readField(plate, "UnitFrame") or read(uf.IsForbidden, uf) == true then return nil end
+  local onScreen = readField(uf, "PlaterOnScreen")
+  if onScreen == false then return nil end
+  if onScreen == true or readField(uf, "PlateFrame") == plate then return uf end
+end
+
 local function ellesmereChildFrame(plate)
   if type(EllesmereNameplates_NS) ~= "table" then return nil end
   local children = { pcall(plate.GetChildren, plate) }
@@ -537,10 +548,8 @@ end
 -- Prefer known integrations (Plater, EllesmereUI), falling back to Blizzard's root nameplate frame.
 function Plate.WidgetHost(plate)
   if type(plate) ~= "table" then return nil end
-  local unitFrame = readField(plate, "unitFrame")
-  if type(unitFrame) == "table" and readField(unitFrame, "PlateFrame") == plate then
-    return unitFrame
-  end
+  local plater = platerUnitFrame(plate)
+  if plater then return plater end
   if type(EllesmereNameplates_NS) == "table" then
     local now, entry = GetTime(), hostCache[plate]
     if entry and now - entry.at < LOOKUP_TTL then
@@ -562,14 +571,98 @@ function Plate.WidgetHost(plate)
   return plate
 end
 
-local function platynatorChildBar(child)
-  if type(child.widgets) ~= "table" or not child:IsVisible() then return end
-  for _, widget in ipairs(child.widgets) do
-    if type(widget.details) == "table" and widget.details.kind == "health"
-      and visibleHealthBar(widget.statusBar) then
-      return widget.statusBar
+-- Platynator (PR #92): on WoW: Forever its preallocated display frames may be parented to UIParent when NamePlate<i>
+-- did not exist yet, and anchored to the mob's plate via SetPoint("CENTER", nameplate, ...). Scan both UIParent and
+-- the plate (throttled), and only accept a display anchored to (or parented to) THIS plate so stale displays never
+-- leave markers floating in space.
+local platyDisplays = setmetatable({}, { __mode = "k" })
+local platyLastScan = -math.huge
+local PLATY_RESCAN_INTERVAL = 2
+
+local function scanPlatyDisplays(plate)
+  for _, parent in ipairs({ UIParent, plate }) do
+    if type(parent) == "table" and type(parent.GetChildren) == "function" then
+      local children = { pcall(parent.GetChildren, parent) }
+      if children[1] then
+        for i = 2, #children do
+          local child = children[i]
+          if type(child) == "table" and not platyDisplays[child]
+              and read(child.IsForbidden, child) ~= true
+              and type(readField(child, "widgets")) == "table" then
+            platyDisplays[child] = true
+          end
+        end
+      end
     end
   end
+end
+
+local function platyOnPlate(display, plate)
+  local ok, _, relativeTo = pcall(display.GetPoint, display, 1)
+  if ok and not isSecret(relativeTo) and type(relativeTo) == "table" then
+    return relativeTo == plate
+  end
+  return read(display.GetParent, display) == plate
+end
+
+local function platynatorChildBar(child)
+  local widgets = readField(child, "widgets")
+  if type(widgets) ~= "table" or read(child.IsShown, child) ~= true then return end
+  for _, widget in ipairs(widgets) do
+    local details = type(widget) == "table" and readField(widget, "details")
+    if type(details) == "table" and readField(details, "kind") == "health"
+        and read(widget.IsShown, widget) ~= false then
+      local bar = readField(widget, "statusBar")
+      if visibleHealthBar(bar) then return bar end
+    end
+  end
+end
+
+local function platyBarFor(plate, unit)
+  for display in pairs(platyDisplays) do
+    if read(display.IsForbidden, display) ~= true
+        and read(display.IsShown, display) == true
+        and (not unit or readField(display, "unit") == unit)
+        and platyOnPlate(display, plate) then
+      local ok, bar = pcall(platynatorChildBar, display)
+      if ok and type(bar) == "table" then return bar end
+    end
+  end
+end
+
+local function findPlatynatorBar(plate, unit)
+  if type(Platynator) ~= "table" then return nil end
+  local bar = platyBarFor(plate, unit)
+  if bar then return bar end
+  local now = GetTime()
+  if now - platyLastScan < PLATY_RESCAN_INTERVAL then return nil end
+  platyLastScan = now
+  scanPlatyDisplays(plate)
+  return platyBarFor(plate, unit)
+end
+
+-- Diagnostic summary for /dotinfo plates when Platynator is loaded.
+function Plate.PlatynatorProbe(plate, unit)
+  if type(Platynator) ~= "table" or type(plate) ~= "table" then return nil end
+  scanPlatyDisplays(plate)
+  local out = {}
+  for display in pairs(platyDisplays) do
+    if read(display.IsForbidden, display) ~= true
+        and ((unit and readField(display, "unit") == unit) or platyOnPlate(display, plate)) then
+      local ok, point, relativeTo = pcall(display.GetPoint, display, 1)
+      local where = (ok and relativeTo == plate) and "plate"
+        or (ok and relativeTo == UIParent) and "UIParent"
+        or (ok and type(relativeTo) == "table" and (read(relativeTo.GetName, relativeTo) or "other"))
+        or tostring(ok and relativeTo or "err")
+      local parent = read(display.GetParent, display)
+      local parentTag = parent == plate and "plate" or (parent == UIParent and "UIParent" or "other")
+      out[#out + 1] = string.format("{unit=%s shown=%s parent=%s anchor=%s:%s onPlate=%s bar=%s}",
+        tostring(readField(display, "unit")), tostring(read(display.IsShown, display)), parentTag,
+        tostring(ok and point or "?"), where, tostring(platyOnPlate(display, plate)),
+        platynatorChildBar(display) and "yes" or "no")
+    end
+  end
+  return #out > 0 and table.concat(out, " ") or "none"
 end
 
 local function blizzardPlateBar(plate)
@@ -584,7 +677,7 @@ local function blizzardPlateBar(plate)
   if visibleHealthBar(unitFrame.HealthBar) then return unitFrame.HealthBar, "UnitFrame.HealthBar" end
 end
 
-local function resolveHealthBar(plate)
+local function resolveHealthBar(plate, unit)
   if type(plate) ~= "table" then return nil, "no nameplate" end
   if read(plate.IsForbidden, plate) == true then return nil, "forbidden nameplate" end
   local Frames = BIT.Frames
@@ -611,18 +704,13 @@ local function resolveHealthBar(plate)
       return bar, "EllesmereUINameplates.health"
     end
   end
-  if type(Platynator) == "table" then
-    local children = { pcall(plate.GetChildren, plate) }
-    if children[1] then
-      for i = 2, #children do
-        local ok, bar = pcall(platynatorChildBar, children[i])
-        if ok and type(bar) == "table" then return bar, "Platynator.widgets.health.statusBar" end
-      end
-    end
+  local platyOk, platyBar = pcall(findPlatynatorBar, plate, unit)
+  if platyOk and type(platyBar) == "table" then
+    return platyBar, "Platynator.widgets.health.statusBar"
   end
-  local host = Plate.WidgetHost(plate)
-  if host ~= plate then
-    local bar = readField(host, "healthBar")
+  local plater = platerUnitFrame(plate)
+  if plater then
+    local bar = readField(plater, "healthBar")
     if visibleHealthBar(bar) then return bar, "Plater.unitFrame.healthBar" end
   end
   local tpOk, tpBar = pcall(threatPlatesBar, plate)
@@ -643,13 +731,14 @@ clearPlateCaches = function()
   for k in pairs(searchCache) do searchCache[k] = nil end
   for k in pairs(rightEdgeCache) do rightEdgeCache[k] = nil end
   for k in pairs(hostCache) do hostCache[k] = nil end
+  platyLastScan = -math.huge
 end
 
-function Plate.HealthBar(plate)
+function Plate.HealthBar(plate, unit)
   if type(plate) ~= "table" then return nil, "no nameplate" end
   local entry, now = lookupCache[plate], GetTime()
   if entry and now - entry.at < LOOKUP_TTL then return entry.bar, entry.path end
-  local bar, path = resolveHealthBar(plate)
+  local bar, path = resolveHealthBar(plate, unit)
   if entry then
     entry.bar, entry.path, entry.at = bar, path, now
   else

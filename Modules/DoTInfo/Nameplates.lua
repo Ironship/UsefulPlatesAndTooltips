@@ -493,7 +493,7 @@ local function updatePlate(unit, plate, db)
             return
         end
     end
-    local healthBar = findHealthBar(plate)
+    local healthBar = findHealthBar(plate, unit)
     local iconOnly = not healthBar
     if iconOnly and db.nameplateMode ~= "markerIcon" then
         if w0 then hideWidgets(w0) end
@@ -647,8 +647,12 @@ local function probePlate(unit, index)
     table.insert(parts, "forbidden=" .. tostring(forbidden))
     if forbidden then return table.concat(parts, " "), false end
 
-    local healthBar, path = findHealthBar(plate)
+    local healthBar, path = findHealthBar(plate, unit)
     table.insert(parts, "healthBar=" .. path)
+    if BIT.Plate and BIT.Plate.PlatynatorProbe then
+        local platyInfo = BIT.Plate.PlatynatorProbe(plate, unit)
+        if platyInfo then table.insert(parts, "platyForUnit=" .. platyInfo) end
+    end
     local function layout(name, region)
         table.insert(parts, name .. "=" .. geometry(region))
     end

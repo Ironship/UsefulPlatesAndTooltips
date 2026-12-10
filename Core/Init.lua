@@ -82,14 +82,16 @@ local TRANSIENT_MODULE_KEYS = {
   HealPrediction = { log = true },
 }
 local TRANSIENT_PORTED_KEYS = {
-  DoTInfo = { log = true, ticks = true, tickWeights = true, intervals = true, chars = true, auras = true },
+  DoTInfo = { log = true, ticks = true, tickWeights = true, intervals = true, chars = true, auras = true,
+    rendAndTearScaled = true, firePowerRelearned = true },
   SpellDamageInfo = { castHistory = true, misses = true, dump = true, dumpAll = true, dumpItems = true, interfaceLang = true },
 }
 local PRESERVED_MODULE_KEYS = {
   CastPrediction = { learned = true, talentEngine = true },
 }
 local PRESERVED_PORTED_KEYS = {
-  DoTInfo = { chars = true, ticks = true, tickWeights = true, intervals = true, version = true },
+  DoTInfo = { chars = true, ticks = true, tickWeights = true, intervals = true, version = true,
+    rendAndTearScaled = true, firePowerRelearned = true },
   SpellDamageInfo = { castHistory = true },
 }
 

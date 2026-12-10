@@ -619,11 +619,13 @@ local function buildTabs()
             .. "points, nothing is drawn). A crit counts as yours when you cast at that mob just before, or, for "
             .. "Deep Wounds, swing at it while alone; the first tick confirms it. Traps (Immolation Trap) are "
             .. "tracked as well." })
-        behavior:checkbox("deathMark", "Death Mark (experimental)", { tooltip = "Rogues: shows what Death Mark has "
-            .. "stored so far as one more segment, until it goes off 6 s after the finisher, never above the cap in its "
-            .. "description. Garrote and Rupture ticks count twice. Experimental, off by default: the game doesn't say "
-            .. "who hit the marked mob, so every hit on it counts as yours. In a party or raid the others' damage is "
-            .. "counted too and the estimate runs high. Not tested in game." })
+        if lists.deathMarkModes then
+            behavior:choice("deathMark", "Death Mark burst", lists.deathMarkModes, { tooltip = "Rogues: adds Death Mark's "
+                .. "burst to the estimate while it's up. \"Count stored DoT damage (safe)\" predicts its share of your own DoT "
+                .. "ticks inside its 6 seconds (Garrote and Rupture double), up to the cap: melee hits aren't counted, so it "
+                .. "stays safe in groups. \"Assume it reaches its cap\" counts the full cap, which can show the kill icon "
+                .. "early if you don't deal enough damage." })
+        end
     end
     behavior:checkbox("targetOverMouseover", "Target beats mouseover", { tooltip =
         "For packs of mobs with the same name. With the mouse over a second mob of the pack, the addon "

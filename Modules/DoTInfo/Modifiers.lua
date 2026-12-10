@@ -1,9 +1,11 @@
 -- UsefulPlatesAndTooltips module DoTInfo: combat damage modifiers and per-mob immunity memory (WoW: Forever).
 -- Ported from Does It Die (Joe Greive, MIT; see LICENSE-DoesItDie.txt):
---   * ns.Crit   — DoT tick crit tracking, character-sheet prior blend, and optional "Count crits" estimate factor.
---   * ns.Amps   — target damage-amplifying debuffs (Hemorrhage, Curse of the Elements and replacing Warlock curses),
---                 avoid filtering, 30s unseen early-forget, and meter-learning doubt checks.
---   * ns.Immune — per-NPC-ID immunity memory when a DoT repeatedly drops without ticking or reporting IMMUNE.
+--   * ns.Crit    — DoT tick crit tracking, character-sheet prior blend, and optional "Count crits" estimate factor.
+--   * ns.Amps    — target damage-amplifying debuffs (Hemorrhage, Curse of the Elements, Improved Kidney Shot),
+--                  avoid filtering, 30s unseen early-forget, and meter-learning doubt checks.
+--   * ns.Talents — dynamic combat talent bonuses (Rend and Tear, Fire Power, Shadow and Flame, Arcane Power,
+--                  Death Wish), shared hitFactor for Execute.lua, and PR #93 safe Rend and Tear migration.
+--   * ns.Immune  — per-NPC-ID immunity memory when a DoT repeatedly drops without ticking or reporting IMMUNE.
 --
 -- Kept out of Core.lua to preserve modularity and stay under Lua 5.1's 200-local limit. Forever only.
 
@@ -121,6 +123,7 @@ end
 ---------------------------------------------------------------------------
 
 local HEMORRHAGE_AFFECTS = { ["Garrote"] = true, ["Rupture"] = true }
+local KIDNEY_AFFECTS = { ["Garrote"] = true, ["Rupture"] = true, ["Eviscerate"] = true }
 local DAMAGE_AMPLIFIERS = {
     ["Hemorrhage"] = { bonus = 0.40, duration = 15, affects = HEMORRHAGE_AFFECTS, class = "ROGUE" },
     -- Forever's Curse of the Elements raises all Magic damage taken; bonusByID covers non-English clients.
@@ -133,10 +136,16 @@ local DAMAGE_AMPLIFIERS = {
     ["Curse of Recklessness"] = { bonus = 0, duration = 120, slot = "Curse", class = "WARLOCK", school = 32 },
     ["Curse of Tongues"] = { bonus = 0, duration = 30, slot = "Curse", class = "WARLOCK", school = 32 },
     ["Curse of Exhaustion"] = { bonus = 0, duration = 12, slot = "Curse", class = "WARLOCK", school = 32 },
+    -- Improved Kidney Shot (PR #90): +5%/10% from poisons/attacks while stunned (2..6s by combo points).
+    ["Kidney Shot"] = {
+        bonus = 0, duration = 2, affects = KIDNEY_AFFECTS, class = "ROGUE",
+        talent = "Improved Kidney Shot", perPoint = true,
+    },
 }
 
 if ns.registerNameTable then
     ns.registerNameTable(HEMORRHAGE_AFFECTS)
+    ns.registerNameTable(KIDNEY_AFFECTS)
     ns.registerNameTable(DAMAGE_AMPLIFIERS)
 end
 
@@ -214,17 +223,27 @@ function Amps.Doubtful(dot)
     return false
 end
 
-function Amps.OnCast(key, spellID, name, desc, avoidedAction, avoidedSchool, targetKey)
+function Amps.OnCast(key, spellID, name, desc, avoidedAction, avoidedSchool, targetKey, comboPoints)
     if not key or not name then return false end
     local spec = DAMAGE_AMPLIFIERS[name]
     if not spec then return false end
     if spec.class and playerClass() ~= spec.class then return false end
+    local talentBonus
+    if spec.talent then
+        talentBonus = ns.Talents and ns.Talents.BonusOf(spec.talent) or 0
+        if talentBonus <= 0 then return false end
+    end
     if avoidedAction and Amps.OwnsAvoid(spec.school, avoidedAction, avoidedSchool) then
         trace(string.format("AVOID %s right before %s; skipped", avoidedAction, name))
         return true
     end
     local now = GetTime()
     local factor, duration = parseAmplifier(desc, spec, spellID)
+    if talentBonus then factor = 1 + talentBonus end
+    if spec.perPoint then
+        local pts = type(comboPoints) == "number" and comboPoints > 0 and comboPoints or 1
+        duration = 1 + math.min(5, pts)
+    end
     local slot = spec.slot or name
     ampsByTarget[key] = ampsByTarget[key] or {}
     local previous = ampsByTarget[key][slot]
@@ -237,6 +256,23 @@ function Amps.OnCast(key, spellID, name, desc, avoidedAction, avoidedSchool, tar
     trace(string.format("AMP %s (id %d): x%.2f for %gs%s", name, spellID, factor, duration,
         key ~= targetKey and (" on " .. tostring(key) .. ", the target when sent") or ""))
     return true
+end
+
+-- Amplifier multiplier for a single direct hit (Execute.lua: Eviscerate under Improved Kidney Shot,
+-- Hammer of Wrath / SW:D / Shadowburn under Curse of the Elements).
+function Amps.HitFactor(key, name, schoolMask, now, namesOut)
+    local amps = key and ampsByTarget[key]
+    if not amps then return 1 end
+    now = now or GetTime()
+    local factor = 1
+    local probe = { name = name, school = schoolMask }
+    for _, amp in pairs(amps) do
+        if not amp.forgotten and now <= amp.expiresAt and amp.factor ~= 1 and ampCovers(amp, probe) then
+            factor = factor * amp.factor
+            if namesOut then namesOut[#namesOut + 1] = amp.name end
+        end
+    end
+    return factor
 end
 
 function Amps.OnAvoided(key, action, school, now, window)
@@ -347,4 +383,292 @@ end
 
 function Immune.Reset()
     if ns.db and ns.db.immune then wipe(ns.db.immune) end
+end
+
+---------------------------------------------------------------------------
+-- Dynamic Combat Talent Bonuses (ns.Talents, DoesItDie PR #89/#90/#93)
+---------------------------------------------------------------------------
+-- Delegates trait-tree reading to BIT.Talents (CastPrediction/Talents.lua) so
+-- C_Traits is only walked in one place across the whole addon.
+
+local Talents = {}
+ns.Talents = Talents
+
+local FIRE_SCHOOL = 4
+local SHADOW_SCHOOL = 32
+
+local SHADOW_FLAME_TRIGGERS = { ["Conflagrate"] = SHADOW_SCHOOL, ["Shadowburn"] = FIRE_SCHOOL }
+local TALENT_CASTS = {
+    ["Arcane Power"] = { class = "MAGE", spellID = 12042, bonus = 0.30, duration = 15, magic = true },
+    ["Death Wish"]   = { class = "WARRIOR", spellID = 12292, bonus = 0.20, duration = 30, school = PHYSICAL_SCHOOL },
+}
+local TALENT_LIST = {
+    { name = "Rend and Tear",        class = "DRUID",   ids = { 1223246 }, perRank = 0.03, maxRank = 5, kind = "bleeding" },
+    { name = "Fire Power",           class = "MAGE",    ids = { 11124 },   perRank = 0.01, maxRank = 3, kind = "count", school = FIRE_SCHOOL, cap = 4 },
+    { name = "Shadow and Flame",     class = "WARLOCK", ids = { 426316 },  perRank = 0.04, maxRank = 5, kind = "buff", duration = 20, triggers = SHADOW_FLAME_TRIGGERS },
+    { name = "Improved Kidney Shot", class = "ROGUE",   ids = { 14174 },   perRank = 0.05, maxRank = 2, kind = "amp" },
+}
+local TALENT_BY_NAME = {}
+for _, def in ipairs(TALENT_LIST) do TALENT_BY_NAME[def.name] = def end
+
+-- Known Druid bleed spell IDs (all ranks whose learned sizes could have included Rend and Tear before PR #89).
+local DRUID_BLEED_NAMES = { ["Rake"] = true, ["Rip"] = true, ["Lacerate"] = true, ["Pounce"] = true }
+local MAGE_FIRE_DOT_NAMES = { ["Fireball"] = true, ["Pyroblast"] = true, ["Ignite"] = true }
+
+if ns.registerNameTable then
+    ns.registerNameTable(SHADOW_FLAME_TRIGGERS)
+    ns.registerNameTable(TALENT_CASTS)
+    ns.registerNameTable(DRUID_BLEED_NAMES)
+    ns.registerNameTable(MAGE_FIRE_DOT_NAMES)
+end
+
+local activeBuffs = {} -- [slot] = { name, factor, school, magic, expiresAt }
+
+local function talentRank(def)
+    if not def then return nil, nil end
+    if def.class and playerClass() ~= def.class then return 0, "otherClass" end
+    if BIT.Talents and type(BIT.Talents.NodeRank) == "function" then
+        return BIT.Talents.NodeRank(def.ids, def.name)
+    end
+    return nil, nil
+end
+
+function Talents.RankOf(name)
+    return talentRank(TALENT_BY_NAME[name])
+end
+
+function Talents.BonusOf(name)
+    local def = TALENT_BY_NAME[name]
+    if not def then return 0 end
+    local rank = talentRank(def)
+    if not rank or rank <= 0 then return 0 end
+    return math.min(rank, def.maxRank) * def.perRank
+end
+
+-- PR #93 safe one-time migration helper for Rend and Tear:
+-- Never treats a rank-0 read ("tree0") or unreadable tree (nil) as final; rescales once on the first
+-- positive rank, and corrects once more if a rank-1 IsPlayerSpell guess ("known") is later read for real ("tree").
+-- Returns multiplier, newSavedEntry (or nil when nothing should be rescaled).
+function Talents.MigrateRendAndTear(saved)
+    local def = TALENT_BY_NAME["Rend and Tear"]
+    if not def or playerClass() ~= "DRUID" then return nil end
+    local rank, source = talentRank(def)
+    if not rank or rank <= 0 or source == "tree0" then return nil end
+    local factor = 1 + math.min(rank, def.maxRank) * def.perRank
+    local guessed = (source == "known")
+    if type(saved) ~= "table" then
+        return 1 / factor, { factor = factor, guessed = guessed }
+    end
+    if saved.guessed and not guessed and type(saved.factor) == "number" and saved.factor > 0 then
+        return saved.factor / factor, { factor = factor, guessed = false }
+    end
+    return nil
+end
+
+local function spellNameForTickKey(tickKey)
+    local spellID = type(tickKey) == "number" and tickKey or tonumber(tostring(tickKey):match("^(%d+)"))
+    return spellID and C_Spell and C_Spell.GetSpellName and BIT.SafeCall(C_Spell.GetSpellName, spellID) or nil
+end
+
+local function migrateRendAndTearTicks()
+    local db = ns.db
+    if not db or not db.ticks or playerClass() ~= "DRUID" then return end
+    db.rendAndTearScaled = db.rendAndTearScaled or {}
+    local by, entry = Talents.MigrateRendAndTear(db.rendAndTearScaled.ticks)
+    if not by then return end
+    db.rendAndTearScaled.ticks = entry
+    if by == 1 then return end
+    for tickKey, val in pairs(db.ticks) do
+        local sname = type(val) == "number" and spellNameForTickKey(tickKey)
+        if sname and DRUID_BLEED_NAMES[sname] then
+            db.ticks[tickKey] = math.floor(val * by * 100 + 0.5) / 100
+            trace(string.format("TALENT Rend and Tear: rescaled %s (%s) %.1f -> %.1f", sname, tostring(tickKey), val, db.ticks[tickKey]))
+        end
+    end
+end
+
+local function migrateFirePowerTicks()
+    local db = ns.db
+    if not db or not db.ticks or playerClass() ~= "MAGE" then return end
+    if db.firePowerRelearned then return end
+    if Talents.BonusOf("Fire Power") <= 0 then return end
+    db.firePowerRelearned = true
+    for tickKey in pairs(db.ticks) do
+        local sname = spellNameForTickKey(tickKey)
+        if sname and MAGE_FIRE_DOT_NAMES[sname] then
+            db.ticks[tickKey] = nil
+            if db.tickWeights then db.tickWeights[tickKey] = nil end
+            trace(string.format("TALENT Fire Power: forgot learned tick for %s (%s) to relearn unbuffed", sname, tostring(tickKey)))
+        end
+    end
+end
+
+local function countFireDots(targetKey, when, includeDot)
+    return type(ns._countEffects) == "function"
+        and ns._countEffects(targetKey, FIRE_SCHOOL, nil, 4, when, includeDot, false) or 0
+end
+
+local function hasOwnBleed(targetKey, now)
+    return type(ns._countEffects) == "function"
+        and ns._countEffects(targetKey, PHYSICAL_SCHOOL, nil, 1, now, nil, false) > 0 or false
+end
+
+local function buffCovers(buff, schoolMask)
+    if buff.magic then return type(schoolMask) == "number" and schoolMask ~= PHYSICAL_SCHOOL end
+    return buff.school ~= nil and buff.school == schoolMask
+end
+
+function Talents.OnPlayerCast(spellID, name, now)
+    if not name then return end
+    now = now or GetTime()
+    local class = playerClass()
+    local castSpec = TALENT_CASTS[name]
+    if not castSpec and type(spellID) == "number" and not isSecret(spellID) then
+        for _, spec in pairs(TALENT_CASTS) do
+            if spec.spellID == spellID then castSpec = spec; break end
+        end
+    end
+    if castSpec and (not castSpec.class or castSpec.class == class) then
+        activeBuffs[name] = {
+            name = name, factor = 1 + castSpec.bonus,
+            school = castSpec.school, magic = castSpec.magic,
+            expiresAt = now + castSpec.duration,
+        }
+        trace(string.format("TALENT BUFF %s: x%.2f for %ds", name, 1 + castSpec.bonus, castSpec.duration))
+        return
+    end
+    if class == "WARLOCK" then
+        local targetSchool = SHADOW_FLAME_TRIGGERS[name]
+        if targetSchool then
+            local bonus = Talents.BonusOf("Shadow and Flame")
+            if bonus > 0 then
+                local slot = "Shadow and Flame:" .. targetSchool
+                activeBuffs[slot] = {
+                    name = "Shadow and Flame", factor = 1 + bonus,
+                    school = targetSchool, expiresAt = now + 20,
+                }
+                trace(string.format("TALENT BUFF Shadow and Flame (%s): x%.2f for 20s", name, 1 + bonus))
+            end
+        end
+    end
+end
+
+-- Called when a player DoT is created: attaches cast-time Rend and Tear factor on Druid bleeds and runs
+-- one-time migration of previously learned tick sizes if applicable.
+function Talents.OnDotCast(dot)
+    if not dot then return end
+    local class = playerClass()
+    if class == "DRUID" and dot.school == PHYSICAL_SCHOOL then
+        migrateRendAndTearTicks()
+        local bonus = Talents.BonusOf("Rend and Tear")
+        if bonus > 0 then dot.talentFactor = 1 + bonus end
+    elseif class == "MAGE" and dot.school == FIRE_SCHOOL then
+        migrateFirePowerTicks()
+    end
+end
+
+function Talents.HasDynamic(dot, now)
+    if not dot then return false end
+    if dot.talentFactor and dot.talentFactor ~= 1 then return true end
+    if dot.school == FIRE_SCHOOL and playerClass() == "MAGE" and Talents.BonusOf("Fire Power") > 0 then return true end
+    now = now or GetTime()
+    for _, buff in pairs(activeBuffs) do
+        if buff.expiresAt >= now and buffCovers(buff, dot.school) then return true end
+    end
+    return false
+end
+
+function Talents.TickFactor(dot, when)
+    if not dot then return 1 end
+    when = when or GetTime()
+    local factor = dot.talentFactor or 1
+    if dot.school == FIRE_SCHOOL and playerClass() == "MAGE" then
+        local bonus = Talents.BonusOf("Fire Power")
+        if bonus > 0 then
+            local n = math.min(4, countFireDots(dot.targetKey, when, dot))
+            if n > 0 then factor = factor * (1 + bonus * n) end
+        end
+    end
+    for _, buff in pairs(activeBuffs) do
+        if when <= buff.expiresAt and buffCovers(buff, dot.school) then
+            factor = factor * buff.factor
+        end
+    end
+    return factor
+end
+
+-- Combined hit multiplier for Execute.lua (amplifiers + Rend and Tear + active buffs + Fire Power).
+function Talents.HitFactor(unitOrKey, name, schoolMask, now)
+    now = now or GetTime()
+    local key = unitOrKey
+    if unitOrKey == "target" or unitOrKey == "focus" or (type(unitOrKey) == "string" and unitOrKey:find("^nameplate")) then
+        key = ns.Internals and ns.Internals.unitKey and ns.Internals.unitKey(unitOrKey) or unitOrKey
+    end
+    local names = {}
+    local factor = Amps.HitFactor(key, name, schoolMask, now, names)
+    local class = playerClass()
+    if class == "DRUID" and schoolMask == PHYSICAL_SCHOOL and hasOwnBleed(key, now) then
+        local bonus = Talents.BonusOf("Rend and Tear")
+        if bonus > 0 then
+            factor = factor * (1 + bonus)
+            names[#names + 1] = "Rend and Tear"
+        end
+    elseif class == "MAGE" and schoolMask == FIRE_SCHOOL then
+        local bonus = Talents.BonusOf("Fire Power")
+        if bonus > 0 then
+            local n = math.min(4, countFireDots(key, now))
+            if n > 0 then
+                factor = factor * (1 + bonus * n)
+                names[#names + 1] = string.format("Fire Power x%d", n)
+            end
+        end
+    end
+    for _, buff in pairs(activeBuffs) do
+        if now <= buff.expiresAt and buffCovers(buff, schoolMask) then
+            factor = factor * buff.factor
+            names[#names + 1] = buff.name
+        end
+    end
+    return factor, table.concat(names, " + ")
+end
+
+function Talents.HasActive(now)
+    for _, buff in pairs(activeBuffs) do
+        if buff.expiresAt > now then return true end
+    end
+    return false
+end
+
+function Talents.Housekeep(now)
+    for slot, buff in pairs(activeBuffs) do
+        if now > buff.expiresAt + 1 then activeBuffs[slot] = nil end
+    end
+end
+
+function Talents.StatusLines()
+    local class = playerClass() or "?"
+    local src = BIT.Talents and BIT.Talents.ReadSource and BIT.Talents.ReadSource() or "unreadable"
+    local lines = { string.format("DoTInfo talents (%s): %s", class, src) }
+    local any = false
+    for _, def in ipairs(TALENT_LIST) do
+        if def.class == class then
+            any = true
+            local rank, how = talentRank(def)
+            local pct = rank and rank > 0 and (math.min(rank, def.maxRank) * def.perRank * 100) or 0
+            lines[#lines + 1] = string.format("  %s: %s/%d (%s, +%.0f%%)", def.name,
+                rank ~= nil and tostring(rank) or "?", def.maxRank, tostring(how or "unknown"), pct)
+        end
+    end
+    if not any then lines[#lines + 1] = "  (no dynamic DoT talents for this class)" end
+    local now = GetTime()
+    for _, buff in pairs(activeBuffs) do
+        if buff.expiresAt > now then
+            lines[#lines + 1] = string.format("  active buff: %s x%.2f (%.1fs left)", buff.name, buff.factor, buff.expiresAt - now)
+        end
+    end
+    return lines
+end
+
+function Talents.Reset()
+    wipe(activeBuffs)
 end

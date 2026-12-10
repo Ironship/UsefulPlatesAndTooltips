@@ -428,7 +428,6 @@ function UI.NativeWindow(name, title, width, height)
   local close = frame.CloseButton
   if nativeChrome and (type(frame.SetTitle) == "function" or type(frame.TitleText) == "table") then
     if type(frame.SetTitle) == "function" then frame:SetTitle(title) else frame.TitleText:SetText(title) end
-    if type(close) == "table" then close:SetScript("OnClick", function() frame:Hide() end) end
   else
     local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 16, -16)
@@ -441,6 +440,8 @@ function UI.NativeWindow(name, title, width, height)
       frame.CloseButton = close
     end
   end
+  -- UIPanelCloseButton's template OnClick goes through HideUIPanel, which does nothing in combat.
+  if type(close) == "table" then close:SetScript("OnClick", function() frame:Hide() end) end
   return frame, nativeChrome, close
 end
 

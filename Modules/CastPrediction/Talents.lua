@@ -15,6 +15,7 @@ local ns = BIT.Module("CastPrediction")
 
 local Talents = {}
 ns.Talents = Talents
+BIT.Talents = Talents -- shared trait-tree rank reader for DoTInfo (Modifiers, ProcDots) and Core/TalentMods
 
 local CACHE_SECONDS = 30
 
@@ -64,9 +65,16 @@ end
 -- only matter together with an aura, and the ones whose magnitude depends on the state of the target.
 Talents.LIST = {
     -- Since build 70753: 1% a rank (up to 3 ranks) for each Fire effect on the target, up to four effects (3% to 12%;
-    -- the client curve of build 70755). The count of effects is not read yet, so it is held back until it is.
+    -- the client curve of build 70755). Counts our active pure-Fire DoTs on the target via BIT.DoTInfo.CountTargetEffects.
     { key = "MAGE_FIRE_POWER", class = "MAGE", en = "Fire Power", ids = { 11124 }, perRank = 0.01, maxRank = 3,
-        verify = true, schools = { fire = true } },
+        schools = { fire = true }, dotCount = { school = 4, cap = 4 } },
+    -- Soul Siphon: 4% a rank (up to 3 ranks) on Drain Life, Drain Soul and Wrack per Corruption, Siphon Life, or
+    -- Bane of Agony effect of ours on the target, up to 3 effects (12% / 24% / 36%).
+    { key = "WARLOCK_SOUL_SIPHON", class = "WARLOCK", en = "Soul Siphon", ids = { 17804 }, perRank = 0.04, maxRank = 3,
+        spells = { ["Drain Life"] = true, ["Drain Soul"] = true, ["Wrack"] = true },
+        spellIds = { 689, 1120 },
+        dotCount = { names = { ["Corruption"] = true, ["Siphon Life"] = true, ["Bane of Agony"] = true, ["Curse of Agony"] = true },
+            spellIds = { 172, 18265, 980 }, cap = 3 } },
     -- Crusade: all damage +1% / +2% (client curve of build 70755; a further 1% / 2% against Demons and Undead is not applied).
     { key = "PALADIN_CRUSADE", class = "PALADIN", en = "Crusade", ids = { 1311083 }, perRank = 0.01, maxRank = 2,
         schools = { physical = true, holy = true, fire = true, nature = true, frost = true, frostfire = true,
@@ -117,93 +125,229 @@ end
 Talents.PercentFor = percentFor
 
 ---------------------------------------------------------------------------------------------
--- Reading the talent tree (C_ClassTalents / C_Traits), by node spell name
+-- Reading the talent tree (C_Traits combat + active configs, Classic API fallback)
 ---------------------------------------------------------------------------------------------
 
--- { [name] = { rank = n, maxRank = n, spellID = id } } for every node the client names, or nil.
-local function collectTree()
-    if type(C_Traits) ~= "table" or type(C_ClassTalents) ~= "table" then return nil end
-    local configID
-    if type(C_ClassTalents.GetActiveConfigID) == "function" then
-        local ok, id = pcall(C_ClassTalents.GetActiveConfigID)
-        if ok and not isSecret(id) and type(id) == "number" then configID = id end
-    end
-    if not configID then return nil end
-    local ok, info = pcall(C_Traits.GetConfigInfo, configID)
-    if not ok or isSecret(info) or type(info) ~= "table" then return nil end
-    local treeIDs = info.treeIDs
-    if type(treeIDs) ~= "table" then return nil end
+local safeCall = BIT.SafeCall
 
-    local found, any = {}, false
-    local byId = {}
-    local list = {} -- every node with its tree position, for the census
-    local function spellIDOf(nodeID, nodeInfo)
-        local id = nodeInfo.spellID
-        if type(id) == "number" and not isSecret(id) then return id end
-        local entry = nodeInfo.activeEntry
-        if type(entry) ~= "number" or isSecret(entry) then return nil end
-        local okEntry, entryInfo = pcall(C_Traits.GetEntryInfo, configID, entry)
-        if not okEntry or isSecret(entryInfo) or type(entryInfo) ~= "table" then return nil end
-        local definition = entryInfo.definitionID
-        if type(definition) ~= "number" or isSecret(definition) then return nil end
-        local okDef, definitionInfo = pcall(C_Traits.GetDefinitionInfo, definition)
-        if not okDef or isSecret(definitionInfo) or type(definitionInfo) ~= "table" then return nil end
-        id = definitionInfo.spellID or definitionInfo.overrideSpellID
-        if type(id) == "number" and not isSecret(id) then return id end
-        return nil
+local function plainNumber(v)
+    return type(v) == "number" and not isSecret(v) and v or nil
+end
+
+-- { [name] = { rank = n, maxRank = n, spellID = id } } for every node the client names, or nil.
+-- Walks BOTH Forever's spec-group combat config (C_SpecializationInfo.GetCombatConfigIDForSpecGroup)
+-- and Retail's C_ClassTalents.GetActiveConfigID and keeps the highest rank seen for each talent:
+-- on Forever those two configs can disagree across sessions/reloads (DoesItDie PR #90/#93).
+local function collectTree()
+    local found, byId, list, listIdx = {}, {}, {}, {}
+    local any = false
+
+    local function record(spellID, name, rank, maxRank)
+        rank = plainNumber(rank)
+        if not rank then return end
+        maxRank = plainNumber(maxRank)
+        if type(name) == "string" and name ~= "" and not isSecret(name) then
+            local prev = found[name]
+            if not prev or rank > prev.rank then
+                found[name] = { rank = rank, maxRank = maxRank or (prev and prev.maxRank), spellID = spellID or (prev and prev.spellID) }
+            end
+        end
+        if spellID then
+            local prev = byId[spellID]
+            if not prev or rank > prev.rank then
+                byId[spellID] = { rank = rank, maxRank = maxRank or (prev and prev.maxRank), spellID = spellID }
+                local idx = listIdx[spellID]
+                local item = { id = spellID, name = name, rank = rank, maxRank = maxRank }
+                if idx then list[idx] = item else list[#list + 1] = item; listIdx[spellID] = #list end
+            end
+        end
     end
-    for i = 1, #treeIDs do
-        local treeID = treeIDs[i]
-        if type(treeID) == "number" and not isSecret(treeID) then
-            local okNodes, nodeIDs = pcall(C_Traits.GetTreeNodes, treeID)
-            if okNodes and not isSecret(nodeIDs) and type(nodeIDs) == "table" then
-                for j = 1, #nodeIDs do
-                    local nodeID = nodeIDs[j]
-                    if type(nodeID) == "number" and not isSecret(nodeID) then
-                        local okNode, nodeInfo = pcall(C_Traits.GetNodeInfo, configID, nodeID)
-                        if okNode and not isSecret(nodeInfo) and type(nodeInfo) == "table" then
-                            any = true
-                            local rank = nodeInfo.ranksPurchased
-                            local maxRank = nodeInfo.maxRanks
-                            local spellID = spellIDOf(nodeID, nodeInfo)
-                            local name = spellID and spellName(spellID)
-                            if name and type(rank) == "number" and not isSecret(rank) then
-                                found[name] = { rank = rank, maxRank = maxRank, spellID = spellID }
-                            end
-                            -- by spell id too: a name is localised, the id is not
-                            if spellID and type(rank) == "number" and not isSecret(rank) then
-                                byId[spellID] = { rank = rank, maxRank = maxRank, spellID = spellID }
-                                list[#list + 1] = { id = spellID, name = name, rank = rank, maxRank = maxRank }
+
+    local function readDefinition(configID, entryID)
+        local entryInfo = safeCall(C_Traits.GetEntryInfo, configID, entryID)
+        local defID = type(entryInfo) == "table" and plainNumber(entryInfo.definitionID)
+        if not defID then return nil, nil end
+        local defInfo = safeCall(C_Traits.GetDefinitionInfo, defID)
+        if type(defInfo) ~= "table" or isSecret(defInfo) then return nil, nil end
+        local id = plainNumber(defInfo.spellID) or plainNumber(defInfo.overrideSpellID)
+        local name = (type(defInfo.overrideName) == "string" and not isSecret(defInfo.overrideName) and defInfo.overrideName ~= "")
+            and defInfo.overrideName or (id and spellName(id))
+        return id, name
+    end
+
+    local function bestNodeRank(nodeInfo, entryID, singleEntry)
+        local rank = 0
+        local active = nodeInfo.activeEntry
+        if type(active) == "table" and not isSecret(active) then
+            if entryID == nil or active.entryID == entryID then
+                local ar = plainNumber(active.rank)
+                if ar and ar > rank then rank = ar end
+            end
+        end
+        if singleEntry then
+            for _, field in ipairs({ "activeRank", "currentRank", "ranksPurchased" }) do
+                local v = plainNumber(nodeInfo[field])
+                if v and v > rank then rank = v end
+            end
+        end
+        return rank
+    end
+
+    local sources = {}
+    if type(C_Traits) == "table" and type(C_Traits.GetConfigInfo) == "function" then
+        local configs, seen = {}, {}
+        local function addConfig(configID, label)
+            configID = plainNumber(configID)
+            if configID and not seen[configID] then
+                seen[configID] = true
+                configs[#configs + 1] = { id = configID, label = label }
+            end
+        end
+        if type(C_SpecializationInfo) == "table" and type(C_SpecializationInfo.GetCombatConfigIDForSpecGroup) == "function" then
+            local group = plainNumber(safeCall(C_SpecializationInfo.GetActiveSpecGroup))
+            addConfig(safeCall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group or 1),
+                "combat config, spec group " .. tostring(group or "1"))
+        end
+        if type(C_ClassTalents) == "table" and type(C_ClassTalents.GetActiveConfigID) == "function" then
+            addConfig(safeCall(C_ClassTalents.GetActiveConfigID), "active config")
+        end
+
+        for _, cfg in ipairs(configs) do
+            local configID = cfg.id
+            local info = safeCall(C_Traits.GetConfigInfo, configID)
+            local treeIDs = type(info) == "table" and not isSecret(info) and info.treeIDs
+            if type(treeIDs) == "table" then
+                local nodesRead = 0
+                for i = 1, #treeIDs do
+                    local treeID = plainNumber(treeIDs[i])
+                    local nodeIDs = treeID and safeCall(C_Traits.GetTreeNodes, treeID)
+                    if type(nodeIDs) == "table" and not isSecret(nodeIDs) then
+                        for j = 1, #nodeIDs do
+                            local nodeID = plainNumber(nodeIDs[j])
+                            local nodeInfo = nodeID and safeCall(C_Traits.GetNodeInfo, configID, nodeID)
+                            if type(nodeInfo) == "table" and not isSecret(nodeInfo) then
+                                any = true
+                                nodesRead = nodesRead + 1
+                                local maxRank = plainNumber(nodeInfo.maxRanks)
+                                local entryIDs = type(nodeInfo.entryIDs) == "table" and not isSecret(nodeInfo.entryIDs) and nodeInfo.entryIDs
+                                if entryIDs and #entryIDs > 0 then
+                                    local single = (#entryIDs == 1)
+                                    for k = 1, #entryIDs do
+                                        local entryID = plainNumber(entryIDs[k])
+                                        if entryID then
+                                            local sid, sname = readDefinition(configID, entryID)
+                                            if sid or sname then
+                                                record(sid, sname, bestNodeRank(nodeInfo, entryID, single), maxRank)
+                                            end
+                                        end
+                                    end
+                                else
+                                    -- Fallback for nodes without entryIDs (e.g. direct spellID or numeric activeEntry).
+                                    local sid = plainNumber(nodeInfo.spellID)
+                                    local sname = sid and spellName(sid)
+                                    if not sid then
+                                        local active = nodeInfo.activeEntry
+                                        local entryID = plainNumber(active) or (type(active) == "table" and plainNumber(active.entryID))
+                                        if entryID then sid, sname = readDefinition(configID, entryID) end
+                                    end
+                                    if sid or sname then
+                                        record(sid, sname, bestNodeRank(nodeInfo, nil, true), maxRank)
+                                    end
+                                end
                             end
                         end
                     end
                 end
+                if nodesRead > 0 then
+                    sources[#sources + 1] = string.format("trait config %d, %d nodes (%s)", configID, nodesRead, cfg.label)
+                end
             end
         end
     end
+
+    -- Classic Era / legacy talent API fallback when C_Traits is absent or returned nothing.
+    if not any and type(GetNumTalentTabs) == "function" then
+        local tabs = plainNumber(safeCall(GetNumTalentTabs))
+        local modern = type(C_SpecializationInfo) == "table" and type(C_SpecializationInfo.GetTalentInfo) == "function"
+            and C_SpecializationInfo.GetTalentInfo or nil
+        if tabs and tabs > 0 and (modern or type(GetTalentInfo) == "function") then
+            local talentsRead = 0
+            for tab = 1, tabs do
+                local count = plainNumber(safeCall(GetNumTalents, tab)) or 0
+                for idx = 1, count do
+                    local name, rank, maxRank, sid
+                    if modern then
+                        local ti = safeCall(modern, { specializationIndex = tab, talentIndex = idx })
+                        if type(ti) == "table" and not isSecret(ti) then
+                            name, rank, maxRank, sid = ti.name, ti.rank, ti.maxRank, plainNumber(ti.spellID)
+                        end
+                    else
+                        local ok, n, _, _, _, r, mr = pcall(GetTalentInfo, tab, idx)
+                        if ok then name, rank, maxRank = n, r, mr end
+                    end
+                    if type(name) == "string" and not isSecret(name) then
+                        any = true
+                        talentsRead = talentsRead + 1
+                        record(sid, name, rank, maxRank)
+                    end
+                end
+            end
+            if talentsRead > 0 then
+                sources[#sources + 1] = string.format("talent API, %d talents", talentsRead)
+            end
+        end
+    end
+
     if not any then return nil end
-    return found, byId, list
+    return found, byId, list, table.concat(sources, "; ")
 end
 Talents._collectTree = collectTree
 
-local treeCache, idCache, treeCacheAt
+local treeCache, idCache, treeSourceCache, treeCacheAt
 function Talents.Invalidate()
-    treeCache, idCache, treeCacheAt = nil, nil, nil
+    treeCache, idCache, treeSourceCache, treeCacheAt = nil, nil, nil, nil
     if BIT.TalentMods then BIT.TalentMods.Invalidate() end
 end
 
 local function tree()
     local ok, t = pcall(GetTime)
     local now = ok and type(t) == "number" and t or 0
-    if treeCache and now - (treeCacheAt or 0) < CACHE_SECONDS then return treeCache, idCache end
+    if treeCache and now - (treeCacheAt or 0) < CACHE_SECONDS then return treeCache, idCache, treeSourceCache end
     treeCacheAt = now
-    local okCollect, collected, byId = pcall(collectTree)
+    local okCollect, collected, byId, _, source = pcall(collectTree)
     treeCache = (okCollect and collected) or nil
     idCache = (okCollect and byId) or nil
-    return treeCache, idCache
+    treeSourceCache = (okCollect and source) or nil
+    return treeCache, idCache, treeSourceCache
 end
 
--- The rank of one curated talent: the manual override first, else the tree by name, else
+function Talents.ReadSource()
+    local _, _, source = tree()
+    return source
+end
+
+-- Shared lookup in the cached talent tree by spell ID first, then English/localized name.
+local function findNode(ids, name, altName)
+    local t, byId = tree()
+    if byId and type(ids) == "table" then
+        for _, id in ipairs(ids) do
+            if byId[id] then return byId[id] end
+        end
+    end
+    if t then
+        if name and t[name] then return t[name] end
+        if altName and t[altName] then return t[altName] end
+        if type(ids) == "table" then
+            for _, id in ipairs(ids) do
+                local localName = spellName(id)
+                if localName and t[localName] then return t[localName] end
+            end
+        end
+    end
+    return nil
+end
+
+-- The rank of one curated talent: the manual override first, else the tree by id/name, else
 -- IsPlayerSpell (only a one-rank talent can be told apart this way). nil when nothing knows.
 local function rankOf(entry)
     local settings = ns._settings and ns._settings()
@@ -212,23 +356,14 @@ local function rankOf(entry)
     if forced == "off" then return 0 end
     if forced == "max" then return entry.maxRank end
 
-    local t, byId = tree()
-    if byId and entry.ids then
-        for _, id in ipairs(entry.ids) do
-            if byId[id] then return byId[id].rank, byId[id] end
-        end
-    end
-    if t then
-        local node = t[entry.en] or (entry.de and t[entry.de])
-        if node then return node.rank, node end
-    end
+    local node = findNode(entry.ids, entry.en, entry.de)
+    if node then return node.rank, node end
 
     if entry.maxRank == 1 and entry.ids then
         local fn = IsPlayerSpell or IsSpellKnown
         if type(fn) == "function" then
             for _, id in ipairs(entry.ids) do
-                local ok, known = pcall(fn, id)
-                if ok and not isSecret(known) and known == true then return 1 end
+                if safeCall(fn, id) == true then return 1 end
             end
         end
     end
@@ -237,15 +372,24 @@ end
 Talents.RankOf = rankOf
 
 -- The rank the talent tree gives a talent by spell id (else by name), with no settings or overrides involved: for
--- other modules (DoTInfo's Ignite and Deep Wounds). nil when the tree cannot be read or does not list it.
+-- other modules (DoTInfo's Ignite, Deep Wounds, Modifiers, and Core/TalentMods).
+-- Returns rank, source ("tree" when >0 from tree, "tree0" when 0 from tree, "known" when IsPlayerSpell fallback -> 1),
+-- or nil when unreadable / not listed.
 function Talents.NodeRank(ids, name)
-    local t, byId = tree()
-    if byId and type(ids) == "table" then
-        for _, id in ipairs(ids) do
-            if byId[id] then return byId[id].rank end
+    local node = findNode(ids, name)
+    local rank = node and node.rank or nil
+    if rank and rank > 0 then return rank, "tree" end
+    -- Tree returned 0 or wasn't readable: if the spell itself is known, count as rank 1 (flagged "known" so
+    -- rescaling doesn't mistake a rank-1 guess or a transient 0 read for a real rank).
+    if type(ids) == "table" then
+        local fn = IsPlayerSpell or IsSpellKnown
+        if type(fn) == "function" then
+            for _, id in ipairs(ids) do
+                if safeCall(fn, id) == true then return 1, "known" end
+            end
         end
     end
-    if t and name and t[name] then return t[name].rank end
+    if rank == 0 then return 0, "tree0" end
     return nil
 end
 
@@ -322,9 +466,26 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet)
                     unknown = true
                 elseif rank > 0 and not entry.verify then
                     local add = percentFor(entry, rank)
+                    local countNote = ""
+                    if entry.dotCount then
+                        local dc = entry.dotCount
+                        if dc.spellIds and not dc._resolved then
+                            local allResolved = true
+                            for _, sid in ipairs(dc.spellIds) do
+                                local loc = spellName(sid)
+                                if loc then dc.names[loc] = true else allResolved = false end
+                            end
+                            if allResolved then dc._resolved = true end
+                        end
+                        local countFn = BIT.DoTInfo and BIT.DoTInfo.CountTargetEffects
+                        local effects = type(countFn) == "function"
+                            and countFn("target", dc.school, dc.names, dc.cap) or 0
+                        add = add * effects
+                        if effects > 0 then countNote = string.format(" x%d", effects) end
+                    end
                     if add > 0 then
                         percent = percent + add
-                        notes[#notes + 1] = string.format("%s %d/%d +%.0f%%", entry.en, rank, entry.maxRank, add * 100)
+                        notes[#notes + 1] = string.format("%s %d/%d%s +%.0f%%", entry.en, rank, entry.maxRank, countNote, add * 100)
                     end
                 end
             end
@@ -446,9 +607,10 @@ end
 function Talents.ProbeLines()
     local class = playerClass()
     local lines = {}
-    local t = tree()
-    lines[#lines + 1] = string.format("class %s; talent tree %s; Retail=%s",
+    local t, _, source = tree()
+    lines[#lines + 1] = string.format("class %s; talent tree %s%s; Retail=%s",
         tostring(class), t and (tostring((next(t) ~= nil) and "read" or "empty")) or "unavailable",
+        source and (" (" .. source .. ")") or "",
         tostring(isRetail()))
     for _, entry in ipairs(Talents.LIST) do
         if entry.class == class then

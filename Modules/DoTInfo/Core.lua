@@ -216,7 +216,7 @@ local DEFAULTS = {
     nativeShowAll = false, -- diagnostic (Forever): native segments are drawn even where a plain DoT of the same name is
     nativeStacks = false, -- Forever: the stack count of the Deadly Poison segment as a small number above the bar
     nativeAllDots = true, -- experimental (Forever): a native aura segment for every DoT you know (RogueAuras.lua)
-    deathMark = false, -- experimental: Death Mark (rogue) stored damage (DeathMark.lua); counts others' hits in a group
+    deathMark = "dots", -- Forever rogue: "dots" (stored DoT damage, safe), "cap", or "off" (DeathMark.lua)
     debug = false,
     -- Accuracy
     waitFirstTick = "off",
@@ -566,11 +566,13 @@ local function tickShape(dot, number)
     return shape[math.max(1, math.min(i, #shape))] * stacks
 end
 
--- Combined per-tick multiplier: tick shape & stacks times any active target damage amplifier (Hemorrhage, CoE).
+-- Combined per-tick multiplier: tick shape & stacks times any active target damage amplifier (Hemorrhage, CoE,
+-- Improved Kidney Shot) and dynamic combat talents (Rend and Tear, Fire Power, Shadow and Flame, Arcane Power, Death Wish).
 function ns._tickFactor(dot, number, when)
     local f = tickShape(dot, number)
-    if not ns.Retail and ns.Amps then
-        f = f * ns.Amps.Factor(dot, when)
+    if not ns.Retail then
+        if ns.Amps then f = f * ns.Amps.Factor(dot, when) end
+        if ns.Talents then f = f * ns.Talents.TickFactor(dot, when) end
     end
     return f
 end
@@ -837,6 +839,7 @@ local function onCastSent(spellID, castGUID, targetName)
         pendingCast.name, pendingCast.desc = name, desc -- Capture before a finisher spends its points.
     end
     local finisher = isFinisherDescription(desc) or (ns.Retail and ns.Retail.IsFinisher(spellID))
+        or (not ns.Retail and ns.DeathMark and ns.DeathMark.Is and ns.DeathMark.Is(spellID, name))
     if not ok then return end
     if not finisher then
         -- A builder's combo points before it lands, for judging an avoid right after it (ns._resolveComboCheck).
@@ -1214,25 +1217,11 @@ local function onPlayerCast(spellID, castGUID)
     if not ns.Retail and ns.Learn and ns.Learn.NoteWrack then
         ns.Learn.NoteWrack(key, name, key and dotsByTarget[key], desc, GetTime())
     end
-    if not ns.Retail and ns.Amps then
-        local avoided, avoidedSchool = avoidJustBefore(key, true)
-        ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"))
-    end
-    local awarded
-    local pointsBefore = ns._builderAtSend
-    ns._builderAtSend = nil
-    if type(desc) == "string" and not isSecret(desc) then
-        awarded = tonumber(desc:match("Awards (%d+) combo point")) or ns.locale.comboPointsAwarded(desc)
-        if awarded and not ns.Retail then onBuilderCast(awarded, key) end
-    end
-    if IGNORED_SPELLS[name] then
-        -- DOT-7: this drop used to be silent (no marker, no log line), which made an ignore or a name
-        -- collision look exactly like "the addon does not handle this spell". Record it like every other
-        -- decision, so a cast that shows nothing always has its reason in the log.
-        trace(string.format("IGNORED %s (id %d): on the ignore list", name, spellID))
-        return
+    if not ns.Retail and ns.Talents then
+        ns.Talents.OnPlayerCast(spellID, name, GetTime())
     end
     local isFinisher = isFinisherDescription(desc) or (ns.Retail and ns.Retail.IsFinisher(spellID))
+        or (not ns.Retail and ns.DeathMark and ns.DeathMark.Is and ns.DeathMark.Is(spellID, name))
     local comboPoints, comboSource
     if isFinisher then
         comboPoints, comboSource = comboPointsForCast()
@@ -1241,10 +1230,29 @@ local function onPlayerCast(spellID, castGUID)
             comboSource = comboPoints and "read" or "unknown"
         end
     end
-    -- Death Mark stores damage instead of dealing it over time (DeathMark.lua).
-    if ns.DeathMark then
-        local handled, markedKey = ns.DeathMark.OnCast(key, spellID, name, desc, comboPoints, comboSource)
+    if not ns.Retail and ns.Amps then
+        local avoided, avoidedSchool = avoidJustBefore(key, true)
+        ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"), comboPoints)
+    end
+    local awarded
+    local pointsBefore = ns._builderAtSend
+    ns._builderAtSend = nil
+    if type(desc) == "string" and not isSecret(desc) then
+        awarded = tonumber(desc:match("Awards (%d+) combo point")) or ns.locale.comboPointsAwarded(desc)
+        if awarded and not ns.Retail then onBuilderCast(awarded, key) end
+    end
+    -- Death Mark stores damage instead of dealing it over time (DeathMark.lua, DoesItDie PR #91).
+    if not ns.Retail and ns.DeathMark then
+        local avoided = avoidJustBefore(key)
+        local handled, markedKey = ns.DeathMark.OnCast(key, spellID, name, desc, comboPoints, comboSource, avoided)
         if handled then return markedKey end
+    end
+    if IGNORED_SPELLS[name] then
+        -- DOT-7: this drop used to be silent (no marker, no log line), which made an ignore or a name
+        -- collision look exactly like "the addon does not handle this spell". Record it like every other
+        -- decision, so a cast that shows nothing always has its reason in the log.
+        trace(string.format("IGNORED %s (id %d): on the ignore list", name, spellID))
+        return
     end
     local total, school, duration, statedInterval
     if ns.Retail then total, school, duration, statedInterval = ns.Retail.Parse(spellID, desc, comboPoints, parseDot)
@@ -1300,7 +1308,10 @@ local function onPlayerCast(spellID, castGUID)
     local dot = newDot(spellID, tickKey, name, total, school, duration, statedInterval, now)
     dot.targetKey = key
     dot.boost = amplified
-    dot.directFactor = not ns.Retail and ns.Amps and ns.Amps.Factor(dot, now) or 1
+    if not ns.Retail and ns.Talents then ns.Talents.OnDotCast(dot) end
+    dot.directFactor = not ns.Retail and (
+        (ns.Amps and ns.Amps.Factor(dot, now) or 1) * (ns.Talents and ns.Talents.TickFactor(dot, now) or 1)
+    ) or 1
     dot.confirmationPending = not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name] or nil
     if ns.Retail then ns.Retail.ApplyRefresh(dot, previous, now) end
     if not ns.Retail and ns.Immune then ns.Immune.CheckOnCast(dot, key, name) end
@@ -1838,7 +1849,6 @@ local function onUnitCombat(unit, action, flag, amount, school)
         combatFrameHits[signature] = hit
     end
     local lastCombatFed = hit.fed
-    if ns.DeathMark then ns.DeathMark.OnHit(key, amount, now) end
 
     local best, bestName, bestDistance, bestIndex
     -- A shield that ate the whole tick reports ABSORB with amount 0. Zero matches no learned
@@ -1916,7 +1926,6 @@ local function onUnitCombat(unit, action, flag, amount, school)
     end
     local tickIndex = anchorTick(best, bestIndex, now)
     lastCombatFed[bestName] = true
-    if ns.DeathMark then ns.DeathMark.OnTick(key, bestName, amount, now) end
     local nowShown = wasWaiting and not isWaiting(best)
     trace(string.format("TICK %s %d%s on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName, amount,
         isCrit and " CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
@@ -2088,6 +2097,8 @@ local function housekeep(now)
         ns._resolveComboCheck(now)
         ns._verifyAuras(now)
         if ns.Amps then ns.Amps.Housekeep(now, dotsByTarget, ns._isObservable, CFG.TICK_MATCH_WINDOW) end
+        if ns.Talents then ns.Talents.Housekeep(now) end
+        if ns.DeathMark then ns.DeathMark.Housekeep(now) end
     end
     for guid, sent in pairs(ns._retailPending) do
         if (sent.stoppedAt and now - sent.stoppedAt > CFG.CAST_STOP_GRACE)
@@ -2152,8 +2163,6 @@ local function housekeep(now)
 end
 
 local function remainingDamage(dot)
-    -- Death Mark (DeathMark.lua): what it stored lands at once when it ends.
-    if dot.burst then return GetTime() <= dot.expiresAt + CFG.TICK_MATCH_WINDOW and dot.total or 0 end
     if dot.predictionOnly then
         if ns.Retail then return ns.Retail.Remaining(dot, GetTime()) end
         return dot.total * math.max(0, math.min(1, (dot.expiresAt - GetTime()) / dot.duration))
@@ -2161,8 +2170,11 @@ local function remainingDamage(dot)
     if dot.nextTickAt > dot.expiresAt + dot.interval / 2 then return 0 end
     local ticksLeft = math.floor((dot.expiresAt - dot.nextTickAt) / dot.interval + 0.5) + 1
     local critFactor = not ns.Retail and ns.Crit and ns.Crit.Factor(dot) or 1
-    local hasAmps = not ns.Retail and ns.Amps and ns.Amps.Has(dot.targetKey)
-    if not dot.shape and not hasAmps then
+    local hasDynamic = not ns.Retail and (
+        (ns.Amps and ns.Amps.Has(dot.targetKey))
+        or (ns.Talents and ns.Talents.HasDynamic(dot, GetTime()))
+    )
+    if not dot.shape and not hasDynamic then
         return ticksLeft * expectedTick(dot) * (dot.stacks or 1) * critFactor
     end
     local average, total = expectedTick(dot), 0
@@ -2173,14 +2185,46 @@ local function remainingDamage(dot)
     return total * critFactor
 end
 
--- What ProcDots.lua and Party.lua need from the tracking (kept as fields: this file is at Lua's limit of local variables).
+-- What ProcDots.lua, DeathMark.lua, Modifiers.lua and Party.lua need from the tracking (kept as fields: Lua 5.1 local budget).
 ns.Internals = {
     newDot = newDot, plausibleTickAmount = plausibleTickAmount, saveLearnedTick = saveLearnedTick,
     anchorTick = anchorTick, remainingDamage = remainingDamage, dotsByTarget = dotsByTarget, trace = trace,
+    expectedTick = expectedTick, tickNumberAt = tickNumberAt, isWaiting = isWaiting,
     getDb = function() return db end, unitKey = unitKey,
     parseDot = parseDot, spellNameAndDescription = spellNameAndDescription,
     schoolByName = SCHOOL_BY_NAME, defaultTickInterval = CFG.DEFAULT_TICK_INTERVAL,
 }
+
+-- Shared target effect counter used by DoTInfo/Modifiers.lua (Fire Power) and CastPrediction/Talents.lua (Fire Power, Soul Siphon).
+function ns._countEffects(key, schoolMask, names, cap, when, includeDot, skipWaiting)
+    if ns.off or ns.Retail then return 0 end
+    local dots = key and dotsByTarget[key]
+    when = when or GetTime()
+    local count, seenSelf = 0, false
+    if dots then
+        for name, dot in pairs(dots) do
+            if dot.expiresAt and dot.expiresAt >= when and (not skipWaiting or not isWaiting(dot)) then
+                local match = (schoolMask and dot.school == schoolMask)
+                    or (type(names) == "table" and names[name] == true)
+                if match then
+                    count = count + 1
+                    if dot == includeDot then seenSelf = true end
+                    if cap and count >= cap then return cap end
+                end
+            end
+        end
+    end
+    if includeDot and not seenSelf and (not schoolMask or includeDot.school == schoolMask) then
+        count = count + 1
+        if cap and count >= cap then return cap end
+    end
+    return count
+end
+
+BIT.DoTInfo = BIT.DoTInfo or {}
+function BIT.DoTInfo.CountTargetEffects(unit, schoolMask, names, cap)
+    return ns._countEffects(unitKey(unit or "target"), schoolMask, names, cap, GetTime(), nil, true)
+end
 
 -- Known ticks first, description estimates next, own clocks last. Freeze each visible effect's position
 -- through damage/clock refinements and refreshes; a corrected amount must not reshuffle its neighbours.
@@ -2234,6 +2278,11 @@ local function dotBreakdown(key)
             school = trapPrev.school, appliedAt = trapPrev.appliedAt, expiresAt = trapPrev.expiresAt,
             segmentOrder = { rank = 3, appliedAt = trapPrev.appliedAt },
             damage = remainingDamage(trapPrev), provisional = true })
+    end
+    -- Death Mark's predicted burst (DeathMark.lua, DoesItDie PR #91).
+    if not ns.Retail and ns.DeathMark and ns.DeathMark.Entry and key then
+        local burst = ns.DeathMark.Entry(key, GetTime())
+        if burst then table.insert(list, burst) end
     end
     -- Party members' DoTs on the same mob (Party.lua, DoesItDie PR #37 + #51), when enabled.
     if ns.party and key then ns.party.addRemote(key, list) end
@@ -3597,6 +3646,9 @@ function ns.ensureDB()
     db.auras = db.auras or {} -- spell names whose debuff has been read on a mob (ns._verifyAuras)
     db.immune = db.immune or {} -- per-NPC-ID immunity drop counts (Modifiers.lua)
     db.log = db.log or {}
+    -- Migrate pre-PR-#91 boolean deathMark setting to mode string ("dots" / "cap" / "off").
+    if db.deathMark == true then db.deathMark = "dots"
+    elseif db.deathMark == false then db.deathMark = "off" end
     applyDefaults()
     ns.db = db
 end
@@ -3963,6 +4015,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if ns._absorbedAt then wipe(ns._absorbedAt) end
         if ns.ProcDots then ns.ProcDots.Reset() end
         if ns.Amps then ns.Amps.Reset() end
+        if ns.Talents then ns.Talents.Reset() end
+        if ns.DeathMark then ns.DeathMark.Reset() end
         if ns.Learn and ns.Learn.Reset then ns.Learn.Reset() end
         pendingCast, comboAtSend, ns._builderAtSend, ns._comboCheck = nil, nil, nil, nil
         forgetPendingOutcomes()
@@ -3996,6 +4050,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local old = type(token) == "string" and not isSecret(token) and ("plate:" .. token) or nil
         if old and ns._absorbedAt then ns._absorbedAt[old] = nil end
         if old and ns.Amps then ns.Amps.ClearKey(old) end
+        if old and ns.DeathMark then ns.DeathMark.ClearKey(old) end
         if old and ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey(old) end
         if old and (dotsByTarget[old] or (pendingCast and pendingCast.key == old)
             or (castInProgress and castInProgress.key == old)) then
@@ -4019,6 +4074,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         dotsByTarget.target = nil -- only used when the target's GUID is secret
         if ns._absorbedAt then ns._absorbedAt.target = nil end
         if ns.Amps then ns.Amps.ClearKey("target") end
+        if ns.DeathMark then ns.DeathMark.ClearKey("target") end
         if ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey("target") end
         if pendingCast and pendingCast.key == "target" then pendingCast.key = nil end
         resetComboCount() -- combo points belong to the target they were built on
@@ -4117,6 +4173,8 @@ do
             if next(dots) then return "DoTs" end
         end
         if ns.Amps and ns.Amps.HasActive and ns.Amps.HasActive(now) then return "a damage bonus" end
+        if ns.Talents and ns.Talents.HasActive and ns.Talents.HasActive(now) then return "a talent buff" end
+        if ns.DeathMark and ns.DeathMark.HasActive and ns.DeathMark.HasActive(now) then return "Death Mark" end
         local remote = ns.party and ns.party.remote
         if remote then
             for _, mobs in pairs(remote) do
@@ -4195,6 +4253,12 @@ SlashCmdList.BITDOTINFO = function(msg)
     elseif cmd == "exec" then
         if ns.executeCommand then ns.executeCommand()
         else print(BIT.L("Execute icon is not available on this client.")) end
+    elseif cmd == "talents" then
+        if ns.Talents and ns.Talents.StatusLines then
+            for _, line in ipairs(ns.Talents.StatusLines()) do print(line) end
+        else
+            print(BIT.L("Dynamic DoT talents are not available on this client."))
+        end
     elseif cmd == "party" then
         if ns.party and ns.party.status then ns.party.status()
         else print(BIT.L("Party DoTs are not available on this client.")) end

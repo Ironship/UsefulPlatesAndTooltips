@@ -144,6 +144,7 @@ BIT.RegisterLocale("ruRU", {
 
   -- таланты и ауры в списках (названия заклинаний не переводятся)
   ["Fire Power"] = "Fire Power",
+  ["Soul Siphon"] = "Soul Siphon",
   ["Crusade"] = "Crusade",
   ["Sacred Arbiter"] = "Sacred Arbiter",
   ["Barrage"] = "Barrage",

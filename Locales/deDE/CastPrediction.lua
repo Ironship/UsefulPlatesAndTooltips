@@ -144,6 +144,7 @@ BIT.RegisterLocale("deDE", {
 
   -- the talents and auras of the rows (the spell names stay as they are)
   ["Fire Power"] = "Fire Power",
+  ["Soul Siphon"] = "Soul Siphon",
   ["Crusade"] = "Crusade",
   ["Sacred Arbiter"] = "Sacred Arbiter",
   ["Barrage"] = "Barrage",

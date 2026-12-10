@@ -20,14 +20,14 @@ local POWER_NAMES = { [RAGE] = "rage", [ENERGY] = "energy" }
 -- findAbility checks IDs, name and the spellbook and picks the strongest known rank). Ferocious Bite base cost
 -- is 25 energy on Forever (overridden live by C_Spell.GetSpellPowerCost when readable).
 local EXECUTES = {
-    WARRIOR = { name = "Execute", ids = { 20662, 20661, 20660, 20658, 5308 }, melee = true, power = RAGE, cost = 15 },
-    DRUID = { name = "Ferocious Bite", ids = { 31018, 22829, 22828, 22827, 22568 }, melee = true, finisher = true,
-        power = ENERGY, cost = 25 },
+    WARRIOR = { name = "Execute", ids = { 20662, 20661, 20660, 20658, 5308 }, melee = true, mask = 1, power = RAGE, cost = 15 },
+    DRUID = { name = "Ferocious Bite", ids = { 31018, 22829, 22828, 22827, 22568 }, melee = true, mask = 1, finisher = true,
+        rendAndTear = true, power = ENERGY, cost = 25 },
     ROGUE = { name = "Eviscerate", ids = { 31016, 11300, 11299, 8624, 8623, 6762, 6761, 6760, 2098 }, melee = true,
-        finisher = true },
-    PALADIN = { name = "Hammer of Wrath", ids = { 24239, 24274, 24275 }, school = 2 },
-    PRIEST = { name = "Shadow Word: Death", ids = {}, school = 6 },
-    WARLOCK = { name = "Shadowburn", ids = { 18871, 18870, 18869, 18868, 18867, 17877 }, school = 6 },
+        mask = 1, finisher = true },
+    PALADIN = { name = "Hammer of Wrath", ids = { 24239, 24274, 24275 }, school = 2, mask = 2 },
+    PRIEST = { name = "Shadow Word: Death", ids = {}, school = 6, mask = 32 },
+    WARLOCK = { name = "Shadowburn", ids = { 18871, 18870, 18869, 18868, 18867, 17877 }, school = 6, mask = 32 },
 }
 
 local db
@@ -209,6 +209,32 @@ local function learnedRatio(spellID)
     return saved and saved.ratio or 1
 end
 
+local function talentBonus(info)
+    if not (ns.Talents and ns.Talents.HitFactor) then return 1, "" end
+    return ns.Talents.HitFactor("target", (ability and ability.name) or info.name, info.mask or 1)
+end
+
+-- PR #89/#93: rescale previously learned Ferocious Bite ratios once Rend and Tear's real rank is known.
+local function rescaleOldRatios()
+    local d = db or ns.db
+    if not d or not ability or not ability.info.rendAndTear then return end
+    if not (ns.Talents and ns.Talents.MigrateRendAndTear) then return end
+    d.rendAndTearScaled = d.rendAndTearScaled or {}
+    local by, entry = ns.Talents.MigrateRendAndTear(d.rendAndTearScaled.execute)
+    if not by then return end
+    d.rendAndTearScaled.execute = entry
+    if by == 1 or not d.execRatios then return end
+    local ids = { [ability.spellID] = true }
+    for _, id in ipairs(ability.info.ids) do ids[id] = true end
+    for id in pairs(ids) do
+        local saved = d.execRatios[id]
+        if saved and saved.ratio then
+            trace(string.format("EXEC Rend and Tear: learned ratio %d %.3f -> %.3f", id, saved.ratio, saved.ratio * by))
+            saved.ratio = math.floor(saved.ratio * by * 1000 + 0.5) / 1000
+        end
+    end
+end
+
 local function estimate()
     if not ability then return nil end
     local info, points = ability.info, nil
@@ -227,12 +253,14 @@ local function estimate()
             .. string.format(" (%d: %s)", ability.spellID, shown)
     end
     local extra = perPower > 0 and extraPower(ability.spellID, info) or 0
+    rescaleOldRatios()
     local ratio = learnedRatio(ability.spellID)
-    local hit = (low + perPower * (extra or 0)) * ratio
-    return hit, string.format("%s: %s%d%s x %.2f learned = %d", ability.name,
+    local bonus, bonusNames = talentBonus(info)
+    local hit = (low + perPower * (extra or 0)) * ratio * bonus
+    return hit, string.format("%s: %s%d%s x %.2f learned%s = %d", ability.name,
         points and string.format("%d point(s) ", points) or "", low,
         perPower > 0 and string.format(" + %d %s x %g", extra or 0, POWER_NAMES[info.power] or "power", perPower)
-        or "", ratio, hit)
+        or "", ratio, bonus ~= 1 and string.format(" x %.2f %s", bonus, bonusNames) or "", hit)
 end
 
 ---------------------------------------------------------------------------
@@ -245,7 +273,7 @@ local atSend = {}
 local function onCastSent(castGUID, spellID)
     if not ability or isSecret(spellID) or spellID ~= ability.spellID then return end
     if not castGUID or isSecret(castGUID) then return end
-    local sent = { extra = extraPower(spellID, ability.info) or false }
+    local sent = { extra = extraPower(spellID, ability.info) or false, bonus = (talentBonus(ability.info)) }
     if ability.info.finisher then sent.points, sent.pointsRead = comboPoints() end
     atSend[castGUID] = sent
 end
@@ -266,7 +294,8 @@ local function onCastSucceeded(castGUID, spellID)
     elseif finisher and not (sent and sent.pointsRead and sent.points and sent.points > 0) then
         t.unclear = "combo points weren't readable at a cast (counted ones can be too few)"
     end
-    t.expected = t.expected + (low + high) / 2 + perPower * (extra or 0)
+    local bonus = sent and sent.bonus or (talentBonus(ability.info))
+    t.expected = t.expected + ((low + high) / 2 + perPower * (extra or 0)) * bonus
 end
 
 local function critFactor(info)
