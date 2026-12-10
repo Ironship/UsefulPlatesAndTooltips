@@ -82,7 +82,7 @@ local active = false -- the badge part is running (module on, setting on AND the
 -- keep the closures bound to the real functions, not to nil globals).
 local scheduleRefresh, requestBaganatorRefresh
 -- /upt bagprobe reads these while it is defined before them, same capture rule.
-local widgetProbes, baganatorRegistered, moduleOn
+local widgetProbes, baganatorRegistered, padBagRegistered, moduleOn
 
 local safeBound
 local function safeStatBound()
@@ -472,10 +472,11 @@ end
 function M.BagProbe(link)
   local function say(m) if BIT.Say then BIT.Say("bagprobe: " .. tostring(m)) end end
   -- the wiring itself first: a gate here means no badge can ever draw, whatever the item
-  say(string.format("wiring: active=%s running=%s switch=%s setting=%s baganator=%s",
+  say(string.format("wiring: active=%s running=%s switch=%s setting=%s baganator=%s padbag=%s",
     tostring(active), tostring(BIT.IsRunning("StatsInfo")), tostring(moduleOn()),
     tostring(M.settings and M.settings.bagMarkers),
-    (baganatorRegistered and "widget registered" or "NO WIDGET (Baganator missing at load)")))
+    (baganatorRegistered and "widget registered" or "NO WIDGET (Baganator missing at load)"),
+    (padBagRegistered and "overlay registered" or "not loaded")))
   if type(link) ~= "string" or link == "" then
     say("shift-click an item after the command, e.g. /upt bagprobe [Sword]")
     return
@@ -1198,6 +1199,83 @@ local function unregisterEUI()
   end
 end
 
+-- PadBag public item overlay hook (PadBagAPI.RegisterItemOverlay): zero-taint, lives on PadBag's
+-- dedicated non-interactive pbOverlayHost above slot icons/borders and honors every arrow setting.
+local padBagSlots = setmetatable({}, { __mode = "k" })
+local function paintPadBag(button, record)
+  local marker = record.marker
+  local link, count = linkOf(record.bag, record.slot)
+  local verdict
+  if active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo") and type(record.link) == "string"
+      and ask(button.IsVisible, button) == true and link == record.link and count ~= 0 then
+    local state, answer = M.BagVerdictState(link)
+    if state == "ok" then verdict = answer end
+  end
+  if not verdict or verdict.verdict == "none" then
+    if marker then M.PaintVerdictMarker(marker, nil) end
+    return
+  end
+  if not marker then
+    if ask(InCombatLockdown) == true then return end
+    marker = CreateFrame("Frame", nil, record.host)
+    marker:EnableMouse(false)
+    marker:SetSize(MARKER_W, MARKER_H)
+    marker:SetPoint("TOPRIGHT", record.host, "TOPRIGHT", MARKER_DX, MARKER_DY)
+    record.marker = marker
+  end
+  local hostStrata = ask(record.host.GetFrameStrata, record.host)
+  if type(hostStrata) == "string" and hostStrata ~= "" then
+    ask(marker.SetFrameStrata, marker, hostStrata)
+  end
+  ask(marker.SetFrameLevel, marker, (ask(record.host.GetFrameLevel, record.host) or 1) + 1)
+  M.SeatMarker(marker, record.host)
+  M.PaintVerdictMarker(marker, verdict)
+end
+
+local function padBagOnUpdate(button, data)
+  if isSecret(button) or type(button) ~= "table" or isSecret(data) then return end
+  local record = padBagSlots[button]
+  if type(data) ~= "table" or isSecret(data.bag) or isSecret(data.slot) or isSecret(data.itemLink)
+      or type(data.bag) ~= "number" or type(data.slot) ~= "number" or data.slot < 1
+      or type(data.itemLink) ~= "string" or isSecret(data.host) or type(data.host) ~= "table" then
+    if record and record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    if record then record.link = nil end
+    return
+  end
+  local host = data.host
+  if record and record.host ~= host then
+    if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    record = nil
+  end
+  record = record or { host = host }
+  record.bag, record.slot, record.link = data.bag, data.slot, data.itemLink
+  padBagSlots[button] = record
+  paintPadBag(button, record)
+end
+
+local function registerPadBag()
+  local api = _G.PadBagAPI
+  if not active or padBagRegistered == api or type(api) ~= "table"
+      or type(api.RegisterItemOverlay) ~= "function" then return end
+  local ok = pcall(api.RegisterItemOverlay, WIDGET_ID, padBagOnUpdate)
+  if not ok then return end
+  padBagRegistered = api
+  if type(api.IsShown) == "function" and ask(api.IsShown) == true
+      and type(api.RefreshItemOverlays) == "function" then
+    ask(api.RefreshItemOverlays)
+  end
+end
+
+local function unregisterPadBag()
+  if padBagRegistered then
+    ask(padBagRegistered.UnregisterItemOverlay, WIDGET_ID)
+    padBagRegistered = nil
+  end
+  for _, record in pairs(padBagSlots) do
+    if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+  end
+end
+
 -- The per-slot memo (Pawn-style, clean-room: the pattern, not the code): a verdict is
 -- recomputed only when the slot's link changed, or when the revision counter grew -- a
 -- settings change, a gear swap or a level-up, i.e. anything that can give an UNCHANGED
@@ -1245,6 +1323,7 @@ moduleOn = function() return BIT.IsSwitchedOn("StatsInfo") end
 
 local function refreshVisible()
   for button, record in pairs(euiSlots) do paintEUI(button, record) end
+  for button, record in pairs(padBagSlots) do paintPadBag(button, record) end
   -- `active` first: DisableBagMarkers must stop the drawing at once even when the setting
   -- itself is still on (the live module switch), or the very refresh it calls repaints.
   if not active or not (M.settings and M.settings.bagMarkers)
@@ -1425,6 +1504,7 @@ function M.EnableBagMarkers()
   if not (M.settings and M.settings.bagMarkers == true) then
     active = false
     unregisterEUI()
+    unregisterPadBag()
     clearEvents()
     hideAll()
     return
@@ -1434,6 +1514,7 @@ function M.EnableBagMarkers()
   ensureEvents()
   registerBaganator()
   registerEUI()
+  registerPadBag()
   M.RefreshBags(true)
   requestBaganatorRefresh()
 end
@@ -1441,6 +1522,7 @@ end
 function M.DisableBagMarkers()
   active = false
   unregisterEUI()
+  unregisterPadBag()
   clearEvents()
   for k in pairs(pendingCreate) do pendingCreate[k] = nil end
   for _, map in ipairs({ wanted, outstanding, arrived, waits }) do
@@ -1455,6 +1537,7 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent", function(self, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == "EllesmereUIBags" then registerEUI(); return end
+    if arg1 == "PadBag" then registerPadBag(); return end
     if arg1 == "Baganator" then
       -- the user enabled Baganator later; Baganator owns the bag grid now
       registerBaganator()
@@ -1472,6 +1555,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     ensureEvents()
     registerBaganator()
     registerEUI()
+    registerPadBag()
     return
   end
   if not active then return end
