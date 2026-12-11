@@ -210,6 +210,15 @@ local function itemHeal(t)
       if not lo then lo = match(t, "heals (" .. NUM .. ") damage") end
       if not lo then lo = match(t, "heals (" .. NUM .. ") health") end
     end
+    -- Dual-restore potions: "Restores 90 to 150 mana and 90 to 150 health." (or health first)
+    if mlo and not lo then
+      lo, hi = match(t, "mana and (" .. NUM .. ") to (" .. NUM .. ") health")
+      if not lo then lo = match(t, "mana and (" .. NUM .. ") health") end
+    end
+    if lo and not mlo then
+      mlo, mhi = match(t, "health and (" .. NUM .. ") to (" .. NUM .. ") mana")
+      if not mlo then mlo = match(t, "health and (" .. NUM .. ") mana") end
+    end
   end
   return lo, hi, mlo, mhi, dur, minutes
 end

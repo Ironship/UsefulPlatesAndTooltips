@@ -1481,7 +1481,7 @@ end
 local frame = CreateFrame("Frame")
 
 local UPDATE_EVENTS = {
-  "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
+  "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
   "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PET_BAR_UPDATE", "PET_BAR_UPDATE_USABLE",
   -- an item's data can arrive after its button was drawn (a consumable dragged onto a
   -- bar): paint the numbers again once it is here
@@ -1509,7 +1509,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
       ns.DecideLangsAtLoad()
       loadSettings()
       ns.InitInterfaceL(db.interfaceLang)
-    elseif arg1 == "Blizzard_GamepadActionBars" then
+    elseif arg1 == "Blizzard_GamepadActionBars" or arg1 == "AutoBar" then
       if ns._buttons then ns._buttons.markCollectDue() end
       ns.Refresh()
     end
@@ -1600,7 +1600,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     if event == "UPDATE_OVERRIDE_ACTIONBAR" or event == "UPDATE_VEHICLE_ACTIONBAR" then if ns._buttons then ns._buttons.collect() end end
     -- out of combat the target's speed can be read again, and bars that were put off until the fight ended exist
     if event == "PLAYER_REGEN_ENABLED" then readTargetSpeed(); if ns._buttons then ns._buttons.markCollectDue() end end
-    if event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "PET_BAR_UPDATE" then if ns._buttons then ns._buttons.markCollectDue() end end
+    if event == "PLAYER_ENTERING_WORLD" or event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "PET_BAR_UPDATE" then
+      if ns._buttons then ns._buttons.markCollectDue() end
+    end
     ns.Refresh()
   end
 end)

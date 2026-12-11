@@ -43,6 +43,13 @@ local sideLabels = {} -- [button] = our smaller FontString for a reduction next 
 local labButtons, labHooked, labOwner = {}, {}, {}
 local labSeen = false
 
+-- AutoBar keeps secure buttons (items, spells, macros) in AutoBar.buttonList / AutoBar.barList,
+-- and flyout choices under frame.popupHeader.popupButtonList. Never write fields onto those frames.
+local autoBarButtons, autoBarHooked = {}, {}
+local autoBarPopupHooked = setmetatable({}, { __mode = "k" })
+local autoBarSeen = false
+local collectDue, lastCollect = true, -100
+
 local function labLibraries()
   local libs = {}
   if type(LibStub) ~= "table" or type(LibStub.IterateLibraries) ~= "function" then return libs end
@@ -151,6 +158,75 @@ local function collectButtons()
       end
       if type(host.HookScript) == "function" then pcall(host.HookScript, host, "OnShow", refresh) end
       gamepadHosts[host] = true
+    end
+  end
+  -- AutoBar: anchor buttons (food, water, potions, bandages, buffs, spells, macros) and popup buttons.
+  local ab = _G.AutoBar
+  if type(ab) == "table" then
+    autoBarSeen = true
+    local function onAutoBarRefresh()
+      collectDue = true
+      if ns.Refresh then ns.Refresh() end
+    end
+    local function addAutoBarFrame(frame, isPopup)
+      if type(frame) ~= "table" then return end
+      if type(frame.IsForbidden) == "function" then
+        local okF, forb = pcall(frame.IsForbidden, frame)
+        if okF and forb then return end
+      end
+      if type(frame.GetAttribute) ~= "function" then return end
+      autoBarButtons[frame] = true
+      add(frame)
+      if isPopup and not autoBarPopupHooked[frame] and type(frame.HookScript) == "function" then
+        autoBarPopupHooked[frame] = true
+        pcall(frame.HookScript, frame, "PostClick", onAutoBarRefresh)
+      end
+    end
+    local function addAutoBarButton(btn)
+      if type(btn) ~= "table" then return end
+      local frame = rawget(btn, "frame")
+      addAutoBarFrame(frame, false)
+      local header = type(frame) == "table" and rawget(frame, "popupHeader") or nil
+      local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
+      if type(popups) == "table" then
+        for _, popup in pairs(popups) do
+          if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame"), true) end
+        end
+      end
+    end
+    if type(ab.buttonList) == "table" then
+      for _, btn in pairs(ab.buttonList) do addAutoBarButton(btn) end
+    end
+    if type(ab.barList) == "table" then
+      for _, bar in pairs(ab.barList) do
+        if type(bar) == "table" and type(bar.buttonList) == "table" then
+          for _, btn in pairs(bar.buttonList) do addAutoBarButton(btn) end
+        end
+      end
+    end
+    if type(hooksecurefunc) == "function" then
+      if not autoBarHooked[ab] then
+        autoBarHooked[ab] = true
+        -- Never hook AutoBar.ABSchedulerTick: AutoBar passes it directly to C_Timer.After, which
+        -- rejects hooksecurefunc wrappers on WoW 12.x/Forever. SetupButton/SetupPopups/UpdateCount
+        -- cover every AutoBar update path instead.
+        if type(ab.MoveButtonsModeOn) == "function" then pcall(hooksecurefunc, ab, "MoveButtonsModeOn", onAutoBarRefresh) end
+        if type(ab.MoveButtonsModeOff) == "function" then pcall(hooksecurefunc, ab, "MoveButtonsModeOff", onAutoBarRefresh) end
+      end
+      local abBtn = _G.AutoBarButton
+      if type(abBtn) == "table" and not autoBarHooked[abBtn] then
+        autoBarHooked[abBtn] = true
+        if type(abBtn.SetupButton) == "function" then pcall(hooksecurefunc, abBtn, "SetupButton", onAutoBarRefresh) end
+        if type(abBtn.SetupPopups) == "function" then pcall(hooksecurefunc, abBtn, "SetupPopups", onAutoBarRefresh) end
+      end
+      local abClass = type(ab.Class) == "table" and ab.Class or nil
+      local abClassBtn = type(abClass) == "table" and abClass.Button or nil
+      if type(abClassBtn) == "table" and not autoBarHooked[abClassBtn] then
+        autoBarHooked[abClassBtn] = true
+        if type(abClassBtn.UpdateCount) == "function" then
+          pcall(hooksecurefunc, abClassBtn, "UpdateCount", function() if ns.Refresh then ns.Refresh() end end)
+        end
+      end
     end
   end
 end
@@ -574,6 +650,15 @@ local function buttonTextOf(view, reduction)
     return short(view.hot.total), Format.HEAL_COLOR,
       short(view.manaOverTime.total), Format.WEAPON_COLOR, "stacked"
   end
+  -- A potion that restores both health and mana (Rejuvenation Potion): health in green above mana in blue.
+  if view and view.mana and view.heal then
+    local healVal = (view.heal.min + view.heal.max) / 2
+    local manaVal = (view.mana.min + view.mana.max) / 2
+    if healVal >= 0.5 and manaVal >= 0.5 then
+      return short(healVal), Format.HEAL_COLOR,
+        short(manaVal), Format.WEAPON_COLOR, "stacked"
+    end
+  end
   -- Two stacked labels: damage in gold, healing in green. Only simultaneous self-heals get "+".
   if view and (view.transfer or view.percentSelfHeal
       or ((view.direct or view.dot) and (view.heal or view.hot))) then
@@ -947,6 +1032,175 @@ local function labContent(button)
   return nil
 end
 
+-- What an AutoBar button (anchor or popup) holds via its secure attributes: an item, a spell,
+-- an action slot, or a macro. Returns slot, spellID, itemID, countShown (matching labContent).
+local function autoBarContent(button)
+  local ab = _G.AutoBar
+  if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
+  if type(button.GetAttribute) ~= "function" then return nil end
+  local function readAttr(key)
+    local ok, v = pcall(button.GetAttribute, button, key)
+    if ok and not isSecret(v) then return v end
+    return nil
+  end
+  local kind = readAttr("type") or readAttr("type1")
+  if type(kind) ~= "string" or kind == "" then return nil end
+  -- When an AutoBar button runs out of items/spells in show_empty_buttons/alwaysShow mode,
+  -- AutoBarButton:SetupButton clears itemId to nil without clearing type or itemLink.
+  local rawItemId = readAttr("itemId")
+  local rawGuid = readAttr("AutoBarGUID")
+  local rawMacroId = readAttr("macroId")
+  if rawItemId == nil and rawGuid == nil and rawMacroId == nil and kind ~= "action" then return nil end
+
+  local function countShown(itemID)
+    local countFS = rawget(button, "count") or rawget(button, "Count")
+    if type(countFS) == "table" and type(countFS.IsShown) == "function" and type(countFS.GetText) == "function" then
+      local okS, shown = pcall(countFS.IsShown, countFS)
+      if okS and not isSecret(shown) and shown then
+        local okT, text = pcall(countFS.GetText, countFS)
+        if okT and not isSecret(text) and type(text) == "string" and text ~= "" then return true end
+      end
+      return false
+    end
+    if type(itemID) == "number" then
+      local get = type(C_Item) == "table" and C_Item.GetItemCount or GetItemCount
+      if type(get) == "function" then
+        local okc, n = pcall(get, itemID)
+        return okc and not isSecret(n) and type(n) == "number" and n > 1
+      end
+    end
+    return false
+  end
+
+  local function resolveItemID(v)
+    if type(v) == "number" and v > 0 then return v end
+    if type(v) == "string" and v ~= "" then
+      local num = tonumber(v)
+      if num and num > 0 then return num end
+      local fromLink = tonumber(v:match("item:(%d+)"))
+      if fromLink and fromLink > 0 then return fromLink end
+      local getInst = (type(C_Item) == "table" and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+      if type(getInst) == "function" then
+        local ok, id = pcall(getInst, v)
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+      end
+    end
+    return nil
+  end
+
+  local function resolveSpellID(v)
+    if type(v) == "number" and v > 0 then return v end
+    if type(v) == "string" and v ~= "" then
+      local num = tonumber(v)
+      if num and num > 0 then return num end
+      -- Ask the client first so Classic/Forever spell names always resolve to the highest known rank.
+      if type(C_Spell) == "table" then
+        if type(C_Spell.GetSpellInfo) == "function" then
+          local ok, info = pcall(C_Spell.GetSpellInfo, v)
+          if ok and not isSecret(info) and type(info) == "table"
+            and not isSecret(info.spellID) and type(info.spellID) == "number" and info.spellID > 0 then
+            return info.spellID
+          end
+        end
+        if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
+          local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
+          if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+        end
+      end
+      if type(GetSpellInfo) == "function" then
+        local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+      end
+    end
+    local link = readAttr("itemLink")
+    if type(link) == "string" then
+      local id = tonumber(link:match("spell:(%d+)"))
+      if id and id > 0 then return id end
+    end
+    local search = _G.AutoBarSearch
+    if type(v) == "string" and type(search) == "table" and type(search.GetRegisteredSpellInfo) == "function" then
+      local ok, info = pcall(search.GetRegisteredSpellInfo, v)
+      if ok and type(info) == "table" then
+        if type(info.spell_link) == "string" then
+          local id = tonumber(info.spell_link:match("spell:(%d+)"))
+          if id and id > 0 then return id end
+        end
+        if not isSecret(info.spell_id) and type(info.spell_id) == "number" and info.spell_id > 0 then
+          return info.spell_id
+        end
+      end
+    end
+    return nil
+  end
+
+  if kind == "item" then
+    if rawItemId == nil then return nil end
+    local id = resolveItemID(rawItemId) or resolveItemID(readAttr("itemLink")) or resolveItemID(readAttr("item") or readAttr("item1"))
+    if not id then
+      local bagslot = readAttr("item")
+      if type(bagslot) == "string" then
+        local bag, bagSlot = bagslot:match("^(%d+)%s+(%d+)$")
+        local getContainerID = (type(C_Container) == "table" and C_Container.GetContainerItemID) or GetContainerItemID
+        if bag and bagSlot and type(getContainerID) == "function" then
+          local ok, cid = pcall(getContainerID, tonumber(bag), tonumber(bagSlot))
+          if ok and not isSecret(cid) and type(cid) == "number" and cid > 0 then id = cid end
+        end
+      end
+    end
+    if id then return nil, nil, id, countShown(id) end
+  elseif kind == "spell" then
+    local id = resolveSpellID(readAttr("spell") or readAttr("spell1"))
+    if id then return nil, id, nil, countShown(nil) end
+  elseif kind == "action" then
+    local slot = tonumber(readAttr("action") or readAttr("action1"))
+    if slot and slot > 0 then return slot end
+  elseif kind == "macro" then
+    local macro = readAttr("macro")
+    if macro ~= nil then
+      if type(GetMacroSpell) == "function" then
+        local okm, id = pcall(GetMacroSpell, macro)
+        if okm and not isSecret(id) and type(id) == "number" and id > 0 then return nil, id, nil, countShown(nil) end
+      end
+      if type(GetMacroItem) == "function" then
+        local okm, name, link = pcall(GetMacroItem, macro)
+        if okm and not isSecret(name) and not isSecret(link) then
+          local id = resolveItemID(link) or resolveItemID(name)
+          if id then return nil, nil, id, countShown(id) end
+        end
+      end
+    end
+    local link = readAttr("itemLink")
+    if type(link) == "string" then
+      local sid = tonumber(link:match("spell:(%d+)"))
+      if sid and sid > 0 then return nil, sid, nil, countShown(nil) end
+      local iid = tonumber(link:match("item:(%d+)"))
+      if iid and iid > 0 then return nil, nil, iid, countShown(iid) end
+    end
+    local target = readAttr("macro_action")
+    if type(target) ~= "string" or target == "" then
+      local body = readAttr("macrotext") or readAttr("macroBody")
+      if type(body) == "string" and body ~= "" then
+        local raw = body:match("#showtooltip%s+([^\r\n]+)") or body:match("#show%s+([^\r\n]+)")
+          or body:match("/cast%s+([^\r\n]+)") or body:match("/use%s+([^\r\n]+)")
+        if raw then
+          if type(SecureCmdOptionParse) == "function" then
+            local okp, parsed = pcall(SecureCmdOptionParse, raw)
+            if okp and not isSecret(parsed) and type(parsed) == "string" then raw = parsed end
+          end
+          target = raw:match("^%s*(.-)%s*$")
+        end
+      end
+    end
+    if type(target) == "string" and target ~= "" then
+      local sid = resolveSpellID(target)
+      if sid then return nil, sid, nil, countShown(nil) end
+      local iid = resolveItemID(target)
+      if iid then return nil, nil, iid, countShown(iid) end
+    end
+  end
+  return nil
+end
+
 function ns._actionTarget(slot)
   if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return nil, nil end
   local ok, kind, id, sub = pcall(GetActionInfo, slot)
@@ -969,6 +1223,7 @@ local function updateButton(button, pet)
       local ok, value = pcall(sourceSlots[button], button)
       if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
     elseif labButtons[button] then slot, labSpell, labItem, labCount = labContent(button)
+    elseif autoBarButtons[button] then slot, labSpell, labItem, labCount = autoBarContent(button)
     else slot = slotOf(button) end
   end
   local mainText, mainColor, sideText, sideColor, layout
@@ -1073,12 +1328,14 @@ end
 
 -- /sdi buttons: what the number on each collected button was made from (for a bar that shows none).
 function ns.DescribeButtons(out)
-  local lab, plainCount = 0, 0
+  local lab, autoBarCount, plainCount = 0, 0, 0
   for _, b in ipairs(buttons) do
-    if labButtons[b] then lab = lab + 1 else plainCount = plainCount + 1 end
+    if labButtons[b] then lab = lab + 1
+    elseif autoBarButtons[b] then autoBarCount = autoBarCount + 1
+    else plainCount = plainCount + 1 end
   end
-  out(string.format("%d buttons (%d Blizzard/other, %d LibActionButton), %d pet; button mode %s, position %s",
-    #buttons, plainCount, lab, #petButtons, tostring(ns.db.button), tostring(ns.db.position)))
+  out(string.format("%d buttons (%d Blizzard/other, %d LibActionButton, %d AutoBar), %d pet; button mode %s, position %s",
+    #buttons, plainCount, lab, autoBarCount, #petButtons, tostring(ns.db.button), tostring(ns.db.position)))
   local shown = 0
   for _, b in ipairs(buttons) do
     local slot, labSpell, labItem
@@ -1092,22 +1349,26 @@ function ns.DescribeButtons(out)
       local ok, value = pcall(sourceSlots[b], b)
       if ok and not isSecret(value) then slot = value end
     elseif labButtons[b] then slot, labSpell, labItem = labContent(b)
+    elseif autoBarButtons[b] then slot, labSpell, labItem = autoBarContent(b)
     else slot = slotOf(b) end
     local spellID = labSpell or spellOnSlot(slot)
+    local itemID = labItem or (not spellID and itemOnSlot(slot) or nil)
     local name = "?"
     if type(b.GetName) == "function" then
       local ok, n = pcall(b.GetName, b)
       if ok and not isSecret(n) and n then name = tostring(n) end
     end
     local fs = labels[b]
-    if spellID or labItem or (slot and shown < 6) then
+    if spellID or itemID or (slot and shown < 6) then
       shown = shown + 1
-      local view = spellID and ns.Compute(spellID, false) or nil
+      local view = spellID and ns.Compute(spellID, false) or (itemID and ns.ComputeItem(itemID) or nil)
       local value, kind = Estimate.ButtonValue(view, ns.db.button)
       local raw = ""
       if slot and type(GetActionInfo) == "function" then
         local ok, kindA, idA = pcall(GetActionInfo, slot)
         if ok and not isSecret(kindA) and not isSecret(idA) then raw = tostring(kindA) .. ":" .. tostring(idA) end
+      elseif itemID then
+        raw = "item:" .. tostring(itemID)
       end
       local okV, btnVisible = pcall(b.IsVisible, b)
       out(string.format("%s slot=%s action=%s spell=%s value=%s label=%s%s button=%s", name, tostring(slot), raw,
@@ -1203,7 +1464,6 @@ local pending = false
 -- once when an event says the bars changed (collectDue). It used to run before every refresh: a scan of every button
 -- name of every bar, the libraries and the crossbar's pages, several times a second.
 local COLLECT_EVERY = 1.5
-local collectDue, lastCollect = true, -100
 -- Two refreshes are at least this far apart: the events that ask for one (every aura change, every cast, every
 -- power or attack power tick of the player) came in bursts, and each refresh walks every button.
 local REFRESH_GAP = 0.25
@@ -1259,9 +1519,9 @@ run = function()
   lastRun = textClock()
   local runStart = BIT.Perf and BIT.Perf.Begin()
   if not continuing then
-    -- EUI can create additional bars after login or defer them until combat ends.
+    -- EUI and AutoBar can create additional bars/popups after login or defer them until combat ends.
     if type(EllesmereUI) == "table" or type(EABButton1) == "table"
-      or type(GamepadMainActionBarFrame) == "table" or labSeen then
+      or type(GamepadMainActionBarFrame) == "table" or labSeen or autoBarSeen or type(_G.AutoBar) == "table" then
       if collectDue or lastRun - lastCollect >= COLLECT_EVERY then
         collectDue, lastCollect = false, lastRun
         local prevMain, prevPet = #buttons, #petButtons

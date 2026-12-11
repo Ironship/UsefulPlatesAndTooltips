@@ -191,8 +191,8 @@ local BAR_PREFIXES = {
 }
 
 local buttons, seenButton = {}, {}
-local gamepadButtons, euiButtons, labButtons, sourceSlots = {}, {}, {}, {}
-local labHooked, labOwner, gamepadHosts = {}, {}, {}
+local gamepadButtons, euiButtons, labButtons, autoBarButtons, sourceSlots = {}, {}, {}, {}, {}
+local labHooked, labOwner, gamepadHosts, autoBarHooked = {}, {}, {}, {}
 local scheduleRescan
 
 if type(BIT.Plate) == "table" and type(BIT.Plate.OnActionButtonSourcesChanged) == "function" then
@@ -297,6 +297,51 @@ local function collectButtons()
       if type(host.HookScript) == "function" then pcall(host.HookScript, host, "OnShow", function() scheduleRescan() end) end
     end
   end
+  -- AutoBar: anchor and popup buttons that hold spells or spell macros.
+  local ab = _G.AutoBar
+  if type(ab) == "table" then
+    local function addAutoBarFrame(f)
+      if type(f) ~= "table" then return end
+      if type(f.IsForbidden) == "function" then
+        local okF, forb = pcall(f.IsForbidden, f)
+        if okF and forb then return end
+      end
+      if type(f.GetAttribute) ~= "function" then return end
+      autoBarButtons[f] = true
+      addButton(f)
+    end
+    local function addAutoBarBtn(btn)
+      if type(btn) ~= "table" then return end
+      local f = rawget(btn, "frame")
+      addAutoBarFrame(f)
+      local header = type(f) == "table" and rawget(f, "popupHeader") or nil
+      local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
+      if type(popups) == "table" then
+        for _, popup in pairs(popups) do
+          if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame")) end
+        end
+      end
+    end
+    if type(ab.buttonList) == "table" then
+      for _, btn in pairs(ab.buttonList) do addAutoBarBtn(btn) end
+    end
+    if type(ab.barList) == "table" then
+      for _, bar in pairs(ab.barList) do
+        if type(bar) == "table" and type(bar.buttonList) == "table" then
+          for _, btn in pairs(bar.buttonList) do addAutoBarBtn(btn) end
+        end
+      end
+    end
+    if type(hooksecurefunc) == "function" then
+      local function rescanSoon() if scheduleRescan then scheduleRescan() end end
+      local abBtn = _G.AutoBarButton
+      if type(abBtn) == "table" and not autoBarHooked[abBtn] then
+        autoBarHooked[abBtn] = true
+        if type(abBtn.SetupButton) == "function" then pcall(hooksecurefunc, abBtn, "SetupButton", rescanSoon) end
+        if type(abBtn.SetupPopups) == "function" then pcall(hooksecurefunc, abBtn, "SetupPopups", rescanSoon) end
+      end
+    end
+  end
 end
 
 -- ClassicConsoleGamepadUI hides Blizzard's bars and draws its own slots (children of ClassicConsoleGamepadUIBar), each
@@ -351,6 +396,74 @@ local function labSpell(button)
   return nil
 end
 
+local function autoBarSpell(button)
+  local ab = _G.AutoBar
+  if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
+  if type(button.GetAttribute) ~= "function" then return nil end
+  local function readAttr(key)
+    local ok, v = pcall(button.GetAttribute, button, key)
+    if ok and not isSecret(v) then return v end
+    return nil
+  end
+  local kind = readAttr("type") or readAttr("type1")
+  if type(kind) ~= "string" or kind == "" then return nil end
+  if readAttr("itemId") == nil and readAttr("AutoBarGUID") == nil and readAttr("macroId") == nil and kind ~= "action" then
+    return nil
+  end
+  if kind == "action" then
+    local slot = tonumber(readAttr("action") or readAttr("action1"))
+    if slot and slot > 0 then return spellOnSlot(slot) end
+    return nil
+  end
+  local function resolveSpell(v)
+    if type(v) == "number" and v > 0 then return v end
+    if type(v) == "string" and v ~= "" then
+      local num = tonumber(v)
+      if num and num > 0 then return num end
+      if type(C_Spell) == "table" then
+        if type(C_Spell.GetSpellInfo) == "function" then
+          local ok, info = pcall(C_Spell.GetSpellInfo, v)
+          if ok and not isSecret(info) and type(info) == "table"
+            and not isSecret(info.spellID) and type(info.spellID) == "number" and info.spellID > 0 then
+            return info.spellID
+          end
+        end
+        if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
+          local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
+          if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+        end
+      end
+      if type(GetSpellInfo) == "function" then
+        local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+      end
+    end
+    local link = readAttr("itemLink")
+    if type(link) == "string" then
+      local id = tonumber(link:match("spell:(%d+)"))
+      if id and id > 0 then return id end
+    end
+    return nil
+  end
+  if kind == "spell" then
+    return resolveSpell(readAttr("spell") or readAttr("spell1"))
+  elseif kind == "macro" then
+    local macro = readAttr("macro")
+    if macro ~= nil and type(GetMacroSpell) == "function" then
+      local okm, id = pcall(GetMacroSpell, macro)
+      if okm and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+    end
+    local link = readAttr("itemLink")
+    if type(link) == "string" then
+      local id = tonumber(link:match("spell:(%d+)"))
+      if id and id > 0 then return id end
+    end
+    local target = readAttr("macro_action")
+    if type(target) == "string" and target ~= "" then return resolveSpell(target) end
+  end
+  return nil
+end
+
 local function buttonSpell(button)
   if gamepadButtons[button] then
     local ok, value = pcall(button.CalculateAction, button)
@@ -367,6 +480,8 @@ local function buttonSpell(button)
     return nil
   elseif labButtons[button] then
     return labSpell(button)
+  elseif autoBarButtons[button] then
+    return autoBarSpell(button)
   end
   return spellOnSlot(slotOf(button))
 end
