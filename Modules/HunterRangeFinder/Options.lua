@@ -416,7 +416,7 @@ local function build(parent)
     rows, tabs, activeTab = {}, {}, nil
     local _, class = UnitClass("player")
     local isHunter = class == "HUNTER"
-    settings = M.settings or BIT.Settings(M.moduleName, DEFAULTS)
+    local settings = M.settings or BIT.Settings(M.moduleName, DEFAULTS)
     parent:HookScript("OnHide", function()
         if preview then setLocked(true) end
     end)

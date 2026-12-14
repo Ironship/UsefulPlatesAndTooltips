@@ -2350,6 +2350,7 @@ function M.Probe()
   local db = type(BIT.GlobalDB) == "function" and BIT.GlobalDB() or BIT.DB()
   if type(db.probes) ~= "table" then db.probes = {} end
   db.probes[#db.probes + 1] = p
+  while #db.probes > 20 do table.remove(db.probes, 1) end
   local count = 0
   for _ in pairs(p.items) do count = count + 1 end
   BIT.Say(string.format("probe %d recorded (%s level %s, %d equipped items). It is saved at logout or /reload.",
