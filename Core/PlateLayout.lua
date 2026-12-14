@@ -520,6 +520,24 @@ end
 local hostCache = setmetatable({}, { __mode = "k" })
 local LOOKUP_TTL = 1.0
 
+-- The nameplate unit token behind a Blizzard plate frame, when the plate itself carries it. Callers that only
+-- have the plate (most modules) still get exact Platynator display matching without each one repeating this.
+local function plateUnit(plate)
+  local unit = readField(plate, "namePlateUnitToken")
+  if type(unit) == "string" and not isSecret(unit) then return unit end
+  local uf = readField(plate, "UnitFrame")
+  if type(uf) == "table" then
+    unit = readField(uf, "unit") or readField(uf, "displayedUnit")
+  end
+  if type(unit) == "string" and not isSecret(unit) then return unit end
+end
+
+local function currentTargetPlate()
+  if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlateForUnit) ~= "function" then return nil end
+  local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+  if ok and type(plate) == "table" and read(plate.IsForbidden, plate) ~= true then return plate end
+end
+
 -- Plater (v664+): by default ("use_ui_parent") its unit frame hangs off UIParent rather than Blizzard's plate.
 -- The plate keeps it at plate.unitFramePlater (or plate.unitFrame unless a script swapped it), with PlaterOnScreen
 -- set while Plater draws this unit (PlateFrame == plate kept as fallback for older builds/tests without PlaterOnScreen).
@@ -579,19 +597,34 @@ local platyDisplays = setmetatable({}, { __mode = "k" })
 local platyLastScan = -math.huge
 local PLATY_RESCAN_INTERVAL = 2
 
-local function scanPlatyDisplays(plate)
-  for _, parent in ipairs({ UIParent, plate }) do
-    if type(parent) == "table" and type(parent.GetChildren) == "function" then
-      local children = { pcall(parent.GetChildren, parent) }
-      if children[1] then
-        for i = 2, #children do
-          local child = children[i]
-          if type(child) == "table" and not platyDisplays[child]
-              and read(child.IsForbidden, child) ~= true
-              and type(readField(child, "widgets")) == "table" then
-            platyDisplays[child] = true
-          end
-        end
+local function addPlatyDisplays(parent)
+  if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return end
+  local children = { pcall(parent.GetChildren, parent) }
+  if not children[1] then return end
+  for i = 2, #children do
+    local child = children[i]
+    if type(child) == "table" and not platyDisplays[child]
+        and read(child.IsForbidden, child) ~= true
+        and type(readField(child, "widgets")) == "table" then
+      platyDisplays[child] = true
+    end
+  end
+end
+
+-- deep: also looks inside UIParent frames named "Platynator...", in case its fixed target display hangs off a
+-- container of its own (DoesItDie 6101b81).
+local function scanPlatyDisplays(plate, deep)
+  addPlatyDisplays(UIParent)
+  addPlatyDisplays(plate)
+  if not deep or type(UIParent) ~= "table" or type(UIParent.GetChildren) ~= "function" then return end
+  local children = { pcall(UIParent.GetChildren, UIParent) }
+  if not children[1] then return end
+  for i = 2, #children do
+    local child = children[i]
+    if type(child) == "table" then
+      local name = read(child.GetName, child)
+      if type(name) == "string" and not isSecret(name) and name:find("^Platynator") then
+        addPlatyDisplays(child)
       end
     end
   end
@@ -641,6 +674,78 @@ local function findPlatynatorBar(plate, unit)
   return platyBarFor(plate, unit)
 end
 
+local function isNameplateFrame(frame)
+  if type(frame) ~= "table" then return false end
+  if readField(frame, "namePlateUnitToken") ~= nil then return true end
+  local name = read(frame.GetName, frame)
+  return type(name) == "string" and not isSecret(name) and name:find("^NamePlate%d+$") ~= nil
+end
+
+local function platyOnOtherPlate(display, plate)
+  local ok, _, relativeTo = pcall(display.GetPoint, display, 1)
+  if ok and not isSecret(relativeTo) and type(relativeTo) == "table" then
+    return relativeTo ~= plate and isNameplateFrame(relativeTo)
+  end
+  local parent = read(display.GetParent, display)
+  return parent ~= plate and isNameplateFrame(parent)
+end
+
+-- Platynator's fixed target display (DoesItDie 6101b81): a shown display claiming the target's plate token (or
+-- "target") that is anchored to neither this plate nor another nameplate, so an ordinary platyOnPlate match
+-- rejects it. Only the target's own plate can return it, so a leftover display can't draw elsewhere on screen.
+local function platyTargetBarFor(plate, unit)
+  for display in pairs(platyDisplays) do
+    local ok, bar = pcall(function()
+      if read(display.IsForbidden, display) == true then return nil end
+      local displayUnit = readField(display, "unit")
+      if displayUnit ~= unit and displayUnit ~= "target" then return nil end
+      if read(display.IsVisible, display) ~= true or platyOnPlate(display, plate) or platyOnOtherPlate(display, plate) then
+        return nil
+      end
+      return platynatorChildBar(display)
+    end)
+    if ok and bar then return bar end
+  end
+end
+
+local platyTargetLastScan = -math.huge
+
+local function findPlatyTargetBar(plate, unit, force)
+  local bar = platyTargetBarFor(plate, unit)
+  if bar then return bar end
+  local now = GetTime()
+  if not force and now - platyTargetLastScan < PLATY_RESCAN_INTERVAL then return nil end
+  platyTargetLastScan = now
+  scanPlatyDisplays(plate, true)
+  return platyTargetBarFor(plate, unit)
+end
+
+-- The bar of Platynator's fixed target display for the current target. With no plate, finds the target's plate
+-- itself; with one, that plate must be the target's. `force` ignores the rescan throttle (for /dotinfo plates).
+function Plate.TargetDisplayBar(plate, unit, force)
+  if type(Platynator) ~= "table" then return nil end
+  local targetPlate = currentTargetPlate()
+  if not targetPlate then return nil end
+  if plate == nil then
+    plate, unit = targetPlate, unit or plateUnit(targetPlate) or "target"
+  end
+  if type(plate) ~= "table" or plate ~= targetPlate then return nil end
+  local ok, bar = pcall(findPlatyTargetBar, plate, unit or plateUnit(plate) or "target", force)
+  if ok and type(bar) == "table" then return bar end
+end
+
+local displayHost
+
+-- Shared host frame for widgets drawn on a fixed target display (the display isn't the plate's and Platynator
+-- may reassign it, so marks hang off a frame of our own, like DoesItDie's platyTargetHost).
+function Plate.TargetDisplayHost()
+  if not displayHost then
+    displayHost = CreateFrame("Frame", nil, UIParent)
+    displayHost:SetAllPoints(UIParent)
+  end
+  return displayHost
+end
+
 -- Diagnostic summary for /dotinfo plates when Platynator is loaded.
 function Plate.PlatynatorProbe(plate, unit)
   if type(Platynator) ~= "table" or type(plate) ~= "table" then return nil end
@@ -680,6 +785,7 @@ end
 local function resolveHealthBar(plate, unit)
   if type(plate) ~= "table" then return nil, "no nameplate" end
   if read(plate.IsForbidden, plate) == true then return nil, "forbidden nameplate" end
+  unit = unit or plateUnit(plate)
   local Frames = BIT.Frames
   if Frames then
     local path = Frames.Get("plate")
@@ -732,6 +838,7 @@ clearPlateCaches = function()
   for k in pairs(rightEdgeCache) do rightEdgeCache[k] = nil end
   for k in pairs(hostCache) do hostCache[k] = nil end
   platyLastScan = -math.huge
+  platyTargetLastScan = -math.huge
 end
 
 function Plate.HealthBar(plate, unit)
@@ -771,6 +878,7 @@ do
   watcher:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_ENTERING_WORLD" then
       seedVisibleUnits()
+      platyTargetLastScan = -math.huge
       return
     end
     if type(unit) ~= "string" or isSecret(unit) then return end
@@ -783,6 +891,7 @@ do
       rightEdgeCache[plate] = nil
       hostCache[plate] = nil
     end
+    platyTargetLastScan = -math.huge
   end)
 end
 

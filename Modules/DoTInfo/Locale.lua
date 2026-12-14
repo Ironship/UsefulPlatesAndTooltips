@@ -40,6 +40,7 @@ L.SPELL_IDS = {
     ["Insect Swarm"] = 5570, ["Curse of Agony"] = 980, ["Fireball"] = 133, ["Pyroblast"] = 11366,
     ["Amplify Curse"] = 18288, ["Curse of Weakness"] = 702, ["Curse of Exhaustion"] = 18223, -- Core.lua, ns.AMPLIFY_USES
     ["Curse of the Elements"] = 1311677, ["Curse of Recklessness"] = 704, ["Curse of Tongues"] = 1714,
+    ["Wrack"] = 1316697, -- Forever's warlock talent (MeterLearning safeguard; channel shown by CastPrediction)
     ["Hemorrhage"] = 16511, ["Entangling Roots"] = 339, ["Nature's Grasp"] = 16689,
     ["Serpent Sting"] = 1978, ["Holy Fire"] = 14914,
     ["Rip"] = 1079, ["Rupture"] = 1943, ["Siphon Life"] = 18265,

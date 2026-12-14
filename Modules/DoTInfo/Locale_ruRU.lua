@@ -64,6 +64,7 @@ ns.locale.register({
     ["Scorpid Poison"] = { "Яд скорпида" },
     ["Shadow Word: Pain"] = { "Слово Тьмы: Боль" },
     ["Siphon Life"] = { "Вытягивание жизни" },
+    ["Wrack"] = { "Судороги" },
     ["Starshards"] = { "Звездные осколки" },
     ["Volley"] = { "Град стрел" },
     ["Wound Poison"] = { "Нейтрализующий яд" },

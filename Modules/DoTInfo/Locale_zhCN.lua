@@ -55,6 +55,7 @@ local NAMES = {
     ["Rip"] = { "撕扯" },
     ["Rupture"] = { "割裂" },
     ["Siphon Life"] = { "生命虹吸" },
+    ["Wrack"] = { "折磨" },
     ["Serpent Sting"] = { "毒蛇钉刺", "毒蛇釘刺" },
     ["Scorpid Poison"] = { "蝎毒", "蠍毒" },
     ["Pyroblast"] = { "炎爆术", "炎爆術" },

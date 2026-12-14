@@ -1215,7 +1215,7 @@ local function onPlayerCast(spellID, castGUID)
         return
     end
     if not ns.Retail and ns.Learn and ns.Learn.NoteWrack then
-        ns.Learn.NoteWrack(key, name, key and dotsByTarget[key], desc, GetTime())
+        ns.Learn.NoteWrack(key, spellID, name, key and dotsByTarget[key], desc, GetTime())
     end
     if not ns.Retail and ns.Talents then
         ns.Talents.OnPlayerCast(spellID, name, GetTime())

@@ -2071,7 +2071,7 @@ local widgetsByPlate = {}
 
 local function createPlateWidgets(plate, healthBar)
     local host = BIT.Plate.WidgetHost(plate)
-    local w = { healthBar = healthBar, host = host, signature = nil, displayDamage = 0 }
+    local w = { plate = plate, healthBar = healthBar, host = host, signature = nil, displayDamage = 0 }
     w.clip = CreateFrame("Frame", nil, host)
     w.clip:SetClipsChildren(true)
     w.marker = CreateFrame("StatusBar", nil, w.clip)
@@ -2297,15 +2297,26 @@ local function refreshPlates(now, unit)
             local forbidden = read(plate.IsForbidden, plate)
             if not forbidden then
                 seenPlates[plate] = true
-                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate)
+                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate, unit)
+                local dotLethal = (BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
+                    and BIT.Plate.DotKillDamage(unit, true) or 0
+                local state = {
+                    school = cast.view.school, channel = cast.channel, preview = cast.preview,
+                    spellID = cast.spellID, min = cast.prediction.min, dotLethal = dotLethal,
+                }
                 if healthBar then
-                    local w = widgetsFor(plate, healthBar)
-                    local dotLethal = (BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
-                        and BIT.Plate.DotKillDamage(unit, true) or 0
-                    drawPlate(w, cast.prediction.value, UnitHealthMax(unit), UnitHealth(unit), {
-                        school = cast.view.school, channel = cast.channel, preview = cast.preview,
-                        spellID = cast.spellID, min = cast.prediction.min, dotLethal = dotLethal,
-                    })
+                    drawPlate(widgetsFor(plate, healthBar), cast.prediction.value, UnitHealthMax(unit),
+                        UnitHealth(unit), state)
+                end
+                -- Platynator's fixed target display (DoesItDie 6101b81): the same cast marker and kill icon there too.
+                if BIT.Plate and BIT.Plate.TargetDisplayBar then
+                    local targetHost = BIT.Plate.TargetDisplayHost and BIT.Plate.TargetDisplayHost()
+                    local displayBar = targetHost and BIT.Plate.TargetDisplayBar(plate)
+                    if displayBar then
+                        seenPlates[targetHost] = true
+                        drawPlate(widgetsFor(targetHost, displayBar), cast.prediction.value, UnitHealthMax(unit),
+                            UnitHealth(unit), state)
+                    end
                 end
             end
         end

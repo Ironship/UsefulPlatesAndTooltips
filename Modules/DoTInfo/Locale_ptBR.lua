@@ -39,6 +39,7 @@ local NAMES = {
     ["Rip"] = { "Rasgar" },
     ["Rupture"] = { "Ruptura" },
     ["Siphon Life"] = { "Sifão de Vida" },
+    ["Wrack"] = { "Destruição" },
     ["Serpent Sting"] = { "Picada de Serpente" },
     ["Scorpid Poison"] = { "Peçonha de Escorpídeo" },
     ["Pyroblast"] = { "Ignimpacto" },

@@ -555,6 +555,26 @@ end
 
 local seenPlates = {}
 local EMPTY_PLATES = {}
+
+-- Platynator's fixed target display (DoesItDie 6101b81): the target's marker and kill icon are drawn a second
+-- time on that display's bar, in the nameplate look. The widgets hang off Plate.TargetDisplayHost() (not the
+-- plate's host and not a Blizzard plate), and seenPlates hides them as soon as no fixed display shows.
+local function updatePlatyTarget(unit, plate, db)
+    if type(Platynator) ~= "table" or not BIT.Plate.TargetDisplayBar then return end
+    local entries, total = ns.dotBreakdownForUnit(unit)
+    if total <= 0 then return end
+    if type(UnitIsDeadOrGhost) == "function" then
+        local ok, dead = pcall(UnitIsDeadOrGhost, unit)
+        if ok and not isSecret(dead) and dead == true then return end
+    end
+    local ok, bar = pcall(BIT.Plate.TargetDisplayBar, plate, unit)
+    if not ok or type(bar) ~= "table" then return end
+    local host = BIT.Plate.TargetDisplayHost and BIT.Plate.TargetDisplayHost()
+    if not host then return end
+    seenPlates[host] = true
+    drawPlate(widgetsFor(host, bar), entries, total, UnitHealthMax(unit), UnitHealth(unit), db, false, unit)
+end
+
 local function refreshPlates()
     local db = ns.db
     wipe(seenPlates)
@@ -563,6 +583,12 @@ local function refreshPlates()
         updatePreviewPlate(db)
     end
     if db and db.nameplateMode ~= "off" and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+        -- The target's plate, by frame (UnitIsUnit is secret in dungeons), for Platynator's fixed target display.
+        local targetPlate
+        if type(Platynator) == "table" and UnitExists("target") then
+            local ok, found = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+            if ok and type(found) == "table" then targetPlate = found end
+        end
         for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
             if UnitExists(unit) then
                 local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
@@ -570,6 +596,7 @@ local function refreshPlates()
                 if ok and plate and not forbidden then
                     seenPlates[plate] = true
                     updatePlate(unit, plate, db)
+                    if plate == targetPlate then updatePlatyTarget(unit, plate, db) end
                 end
             end
         end
@@ -652,6 +679,13 @@ local function probePlate(unit, index)
     if BIT.Plate and BIT.Plate.PlatynatorProbe then
         local platyInfo = BIT.Plate.PlatynatorProbe(plate, unit)
         if platyInfo then table.insert(parts, "platyForUnit=" .. platyInfo) end
+    end
+    if BIT.Plate and BIT.Plate.TargetDisplayBar then
+        local okTarget, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+        if okTarget and targetPlate == plate then
+            local okBar, targetBar = pcall(BIT.Plate.TargetDisplayBar, plate, unit, true)
+            table.insert(parts, "platyTarget=" .. (okBar and targetBar and geometry(targetBar) or "none"))
+        end
     end
     local function layout(name, region)
         table.insert(parts, name .. "=" .. geometry(region))

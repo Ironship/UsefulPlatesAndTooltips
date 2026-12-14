@@ -38,11 +38,40 @@ local inCombat = false
 
 -- Wrack (Forever warlock channel): speeds up Siphon Life, Corruption, and Bane of Agony ticks on its target,
 -- producing extra ticks the timer does not count; mark their tallies doubtful so the meter doesn't learn high.
+-- Known by spell ID (Forever's 1316697) or name: `WRACK` is a name-keyed table, so it also answers to every
+-- language's name and the client's own name for the ID (Locale.lua's SPELL_IDS; DoesItDie fd77203).
 local WRACK = { ["Wrack"] = true }
+local WRACK_IDS = { [1316697] = true }
 local WRACK_SPEEDS = { ["Siphon Life"] = true, ["Corruption"] = true, ["Bane of Agony"] = true, ["Curse of Agony"] = true }
 if ns.registerNameTable then
   ns.registerNameTable(WRACK)
   ns.registerNameTable(WRACK_SPEEDS)
+end
+
+local function isWrack(spellID, name)
+  if type(spellID) == "number" and not BIT.IsSecret(spellID) and WRACK_IDS[spellID] then return true end
+  return type(name) == "string" and not BIT.IsSecret(name) and WRACK[name] == true
+end
+
+-- Wrack's duration from its tooltip in any language (DoesItDie fd77203): its first three non-percentage numbers
+-- are interval, damage per tick and duration in some order; sorting leaves the smallest as the interval, the
+-- largest as the tick and the middle as the duration. Falls back to the fixed 6 s when the text is unreadable.
+local function wrackDuration(desc)
+  if type(desc) ~= "string" or BIT.IsSecret(desc) then return 6 end
+  for _, sep in ipairs({ ",", "%.", " ", "\194\160", "\226\128\175" }) do
+    desc = desc:gsub("(%d)" .. sep .. "(%d%d%d)%f[^%d]", "%1%2")
+  end
+  local numbers = {}
+  for number, after in desc:gmatch("(%d+)([^%d]?[^%d]?[^%d]?[^%d]?)") do
+    local rest = after:gsub("^ ", ""):gsub("^\194\160", ""):gsub("^\226\128\175", "")
+    if not (rest:find("^%%") or rest:find("^\239\188\133")) then table.insert(numbers, tonumber(number)) end
+    if #numbers == 3 then break end
+  end
+  if #numbers < 3 then return 6 end
+  table.sort(numbers)
+  local every, lasts = numbers[1], numbers[2]
+  if every <= 0 or lasts < every then return 6 end
+  return lasts
 end
 
 local function trace(message)
@@ -81,13 +110,13 @@ function Learn.MarkAmpDoubt(dot)
   markDoubt(dot, "ampDoubt")
 end
 
--- Called when the player starts casting a spell (before IGNORED_SPELLS): if it is Wrack, record its window on
--- `key` and flag every active sped-up DoT already on that mob so the meter skips learning them this fight.
-function Learn.NoteWrack(key, name, dots, desc, now)
-  if not key or not name or not WRACK[name] then return false end
+-- Called when the player starts casting a spell (before IGNORED_SPELLS): if it is Wrack (by spell ID or in any
+-- client language), record its window on `key` and flag every active sped-up DoT already on that mob so the
+-- meter skips learning them this fight.
+function Learn.NoteWrack(key, spellID, name, dots, desc, now)
+  if not key or not isWrack(spellID, name) then return false end
   now = now or GetTime()
-  local duration = type(desc) == "string" and tonumber(desc:match("for (%d+%.?%d*) sec")) or 6
-  wrackByTarget[key] = now + duration
+  wrackByTarget[key] = now + wrackDuration(desc)
   if dots then
     for dotName, other in pairs(dots) do
       if WRACK_SPEEDS[dotName] and other.expiresAt and other.expiresAt > now then

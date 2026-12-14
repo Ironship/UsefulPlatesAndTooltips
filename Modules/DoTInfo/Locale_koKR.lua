@@ -42,6 +42,7 @@ local NAMES = {
     ["Rip"] = { "도려내기" },
     ["Rupture"] = { "파열" },
     ["Siphon Life"] = { "생명력 착취" },
+    ["Wrack"] = { "괴멸" },
     ["Serpent Sting"] = { "독사 쐐기" },
     ["Scorpid Poison"] = { "전갈 독" },
     ["Pyroblast"] = { "불덩이 작렬" },

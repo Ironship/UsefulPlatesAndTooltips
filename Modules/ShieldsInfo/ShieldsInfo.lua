@@ -694,6 +694,11 @@ local function nameplateBars()
       end
     end
   end
+  -- Platynator's fixed target display (DoesItDie 6101b81): the absorb overlay on its bar too.
+  if BIT.Plate and type(BIT.Plate.TargetDisplayBar) == "function" then
+    local bar = BIT.Plate.TargetDisplayBar()
+    if usableBar(bar) then out[#out + 1] = { unit = "target", bar = bar } end
+  end
   return out
 end
 

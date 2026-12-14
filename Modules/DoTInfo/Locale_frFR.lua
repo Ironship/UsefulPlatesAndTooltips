@@ -66,6 +66,7 @@ local NAMES = {
     ["Holy Fire"] = { "Flammes sacrées" },              -- F
     ["Rip"] = { "Déchirure" },                          -- F
     ["Siphon Life"] = { "Siphon de vie" },              -- F
+    ["Wrack"] = { "Calvaire" },                         -- Forever talent (spell 1316697)
     ["Serpent Sting"] = { "Morsure de serpent" },       -- F
     ["Pyroblast"] = { "Explosion pyrotechnique" },      -- F
     ["Frostfire Bolt"] = { "Trait de givrefeu" },       -- S (Forever's own spell)
