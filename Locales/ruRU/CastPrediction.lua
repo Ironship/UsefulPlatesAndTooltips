@@ -80,8 +80,9 @@ BIT.RegisterLocale("ruRU", {
   ["Damage"] = "Урон",
   ["Damage range"] = "Диапазон урона",
   ["Percent of the target's health"] = "Процент здоровья цели",
-  ["Damage is the single estimate picked on the Prediction tab; the range shows both ends; the percent needs a readable target health (out of combat in Forever)."] =
-    "Урон — это выбранная на вкладке «Прогноз» оценка; диапазон показывает обе границы. Для расчёта процента здоровье цели должно быть доступно (в Forever — вне боя).",
+  ["Damage per cost (higher is better)"] = "Урон за единицу затрат (чем больше, тем лучше)",
+  ["Damage is the single estimate picked on the Prediction tab; the range shows both ends; the percent needs a readable target health (out of combat in Forever); per cost divides the estimate by the spell's mana, rage, focus or energy cost."] =
+    "Урон — это выбранная на вкладке «Прогноз» оценка; диапазон показывает обе границы. Для расчёта процента здоровье цели должно быть доступно (в Forever — вне боя); за единицу затрат оценка делится на стоимость заклинания в мане, ярости, концентрации или энергии.",
 
   -- вкладка «Таблички»
   ["NAMEPLATES"] = "ТАБЛИЧКИ",

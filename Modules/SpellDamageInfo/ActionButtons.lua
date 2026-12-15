@@ -736,7 +736,7 @@ local function buttonTextOf(view, reduction)
       if #t <= SIDE_MAX_CHARS then sideText = t end
     end
   elseif view and view.absorb and view.absorb >= 0.5 then
-    mainText = Format.Short(view.absorb)
+    mainText = short(view.absorb)
     mainColor = Format.ABSORB_COLOR
   elseif view and view.finisher and view.finisherAt and not view.finisherAt.known then
     -- the combo count the client cannot say: a neutral placeholder, never a precise amount

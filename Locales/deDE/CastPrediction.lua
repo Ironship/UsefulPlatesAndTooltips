@@ -80,8 +80,9 @@ BIT.RegisterLocale("deDE", {
   ["Damage"] = "Schaden",
   ["Damage range"] = "Schadensspanne",
   ["Percent of the target's health"] = "Prozent der Gesundheit des Ziels",
-  ["Damage is the single estimate picked on the Prediction tab; the range shows both ends; the percent needs a readable target health (out of combat in Forever)."] =
-    "Schaden ist die einzelne Schätzung, die im Reiter Prognose gewählt wurde; die Spanne zeigt beide Enden; für den Prozentwert muss die Gesundheit des Ziels lesbar sein (in Forever außerhalb des Kampfes).",
+  ["Damage per cost (higher is better)"] = "Schaden pro Kosteneinheit (höher ist besser)",
+  ["Damage is the single estimate picked on the Prediction tab; the range shows both ends; the percent needs a readable target health (out of combat in Forever); per cost divides the estimate by the spell's mana, rage, focus or energy cost."] =
+    "Schaden ist die einzelne Schätzung, die im Reiter Prognose gewählt wurde; die Spanne zeigt beide Enden; für den Prozentwert muss die Gesundheit des Ziels lesbar sein (in Forever außerhalb des Kampfes); pro Kosteneinheit teilt die Schätzung durch die Mana-, Wut-, Fokus- oder Energiekosten des Zaubers.",
 
   -- the Nameplates tab
   ["NAMEPLATES"] = "NAMENSPLAKETTEN",
