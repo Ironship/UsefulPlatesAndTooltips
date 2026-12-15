@@ -91,47 +91,42 @@ end
 
 local function cfg() return settings or DEFAULTS end
 
+-- Moves an old switch key to its new key, keeping the new key's value when it already has one.
+local function moveKey(tbl, old, new)
+  if type(tbl) == "table" and tbl[old] ~= nil then
+    if tbl[new] == nil then tbl[new] = tbl[old] end
+    tbl[old] = nil
+  end
+end
+
 -- A spell the LETHAL table does not list is keyed by its spell id ("~19434"), the same on every client
 -- language: the switches used to be keyed by the client's spell name, so a player who changed the game
 -- language got a second list of "other spells" whose old switches did nothing. Old name keys are moved
 -- onto ids as soon as the client can resolve the name; the ones from another language are dropped from
 -- the discovered list (lethalOther) and only kept as switches when they cannot be resolved.
+local function migrateKeyTable(tbl, get, dropUnresolved)
+  if type(tbl) ~= "table" then return end
+  local moves = {}
+  for k in pairs(tbl) do
+    if type(k) == "string" and k:sub(1, 1) == "~" and not k:match("^~%d+$") then
+      local ok, id = pcall(get, k:sub(2))
+      if ok and not isSecret(id) and type(id) == "number" and id > 0 then
+        moves[#moves + 1] = { k, "~" .. tostring(id) }
+      elseif dropUnresolved then
+        moves[#moves + 1] = { k }
+      end
+    end
+  end
+  for _, m in ipairs(moves) do
+    if m[2] then moveKey(tbl, m[1], m[2]) else tbl[m[1]] = nil end
+  end
+end
+
 local function migrateLethalKeys()
   local get = type(C_Spell) == "table" and C_Spell.GetSpellIDForSpellIdentifier
   if type(get) ~= "function" then return end
-  local off, other = settings.lethalOff, settings.lethalOther
-  if type(other) == "table" then
-    local moves = {}
-    for k, v in pairs(other) do
-      if type(k) == "string" and k:sub(1, 1) == "~" and not k:match("^~%d+$") then
-        local ok, id = pcall(get, k:sub(2))
-        if ok and not isSecret(id) and type(id) == "number" and id > 0 then
-          moves[#moves + 1] = { old = k, new = "~" .. tostring(id), v = v }
-        else
-          moves[#moves + 1] = { old = k, drop = true }
-        end
-      end
-    end
-    for _, m in ipairs(moves) do
-      if not m.drop and other[m.new] == nil then other[m.new] = m.v end
-      other[m.old] = nil
-    end
-  end
-  if type(off) == "table" then
-    local moves = {}
-    for k, v in pairs(off) do
-      if type(k) == "string" and k:sub(1, 1) == "~" and not k:match("^~%d+$") then
-        local ok, id = pcall(get, k:sub(2))
-        if ok and not isSecret(id) and type(id) == "number" and id > 0 then
-          moves[#moves + 1] = { old = k, new = "~" .. tostring(id), v = v }
-        end
-      end
-    end
-    for _, m in ipairs(moves) do
-      if off[m.new] == nil then off[m.new] = m.v end
-      off[m.old] = nil
-    end
-  end
+  migrateKeyTable(settings.lethalOther, get, true)
+  migrateKeyTable(settings.lethalOff, get, false)
 end
 
 -- BIT.Settings hands a table default over as it is; these two belong to the saved settings alone.
@@ -829,16 +824,8 @@ local function lethalKey(spellID)
   -- a switch saved under the old name key ("~Aimed Shot") follows the spell when it is seen on a bar
   if settings then
     local legacy = "~" .. name
-    local off = settings.lethalOff
-    if type(off) == "table" and off[legacy] ~= nil then
-      if off[key] == nil then off[key] = off[legacy] end
-      off[legacy] = nil
-    end
-    local other = settings.lethalOther
-    if type(other) == "table" and other[legacy] ~= nil then
-      if other[key] == nil then other[key] = other[legacy] end
-      other[legacy] = nil
-    end
+    moveKey(settings.lethalOff, legacy, key)
+    moveKey(settings.lethalOther, legacy, key)
   end
   return key
 end

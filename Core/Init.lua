@@ -164,6 +164,46 @@ local function settingsChanged(applied, tbl, keys, extra1, extra2)
   return { values = values, extra1 = extra1, extra2 = extra2 }
 end
 
+-- The resource word for a power type: localized through L's POWER_* fields when L is given, English otherwise.
+function BIT.PowerWord(powerType, L)
+  local key = powerType == 1 and "POWER_RAGE" or powerType == 2 and "POWER_FOCUS"
+    or powerType == 3 and "POWER_ENERGY" or "POWER_MANA"
+  if L and type(L[key]) == "string" then return L[key] end
+  if powerType == 1 then return "rage" elseif powerType == 2 then return "focus"
+  elseif powerType == 3 then return "energy" else return "mana" end
+end
+
+-- The spell's own resource cost as the client states it for the player: the cost in the player's current
+-- resource (mana, rage, focus or energy) when the client lists one, else the first positive cost. Returns
+-- amount, powerType (Enum.PowerType number: 0 mana, 1 rage, 2 focus, 3 energy), or nil when the spell is
+-- free, the client cannot say, or the values are hidden. Shared by SpellDamageInfo's per-cost buttons and
+-- tooltip efficiency line and CastPrediction's per-cost label.
+local function spellCost(spellID)
+  if isSecret(spellID) or type(spellID) ~= "number" then return nil end
+  local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
+    or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
+  if type(get) ~= "function" then return nil end
+  local ok, costs = pcall(get, spellID)
+  if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
+  local want
+  if type(UnitPowerType) == "function" then
+    local okP, pType = pcall(UnitPowerType, "player")
+    if okP and not isSecret(pType) and type(pType) == "number" then want = pType end
+  end
+  local fallbackCost, fallbackType
+  for _, entry in ipairs(costs) do
+    if type(entry) == "table" and not isSecret(entry) then
+      local cost, pType = entry.cost, entry.type
+      if not isSecret(cost) and not isSecret(pType) and type(cost) == "number" and cost > 0 and cost < math.huge
+        and type(pType) == "number" then
+        if want == nil or pType == want then return cost, pType end
+        if not fallbackCost then fallbackCost, fallbackType = cost, pType end
+      end
+    end
+  end
+  return fallbackCost, fallbackType
+end
+
 BIT.IsSecret = isSecret
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod
@@ -172,6 +212,7 @@ BIT.Clamp = clamp
 BIT.Trim = trim
 BIT.DeepCopy = deepCopy
 BIT.SettingsChanged = settingsChanged
+BIT.SpellCost = spellCost
 
 local function characterKey()
   if type(UnitName) ~= "function" then return nil end

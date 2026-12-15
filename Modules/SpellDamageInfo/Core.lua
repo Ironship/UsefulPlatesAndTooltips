@@ -213,35 +213,9 @@ local function getCastTime(spellID)
   return nil
 end
 
--- The spell's own resource cost as the client states it for the player: the cost in the player's current
--- resource (mana, rage, focus, energy) when the client lists one, else the first positive cost. Returns
--- amount, powerType (Enum.PowerType number: 0 mana, 1 rage, 2 focus, 3 energy), or nil when the spell is
--- free, the client cannot say, or the values are hidden. Used by the "per cost" button mode and the
--- tooltip's efficiency line (damage, healing or absorb per point of cost; higher is better).
+-- The spell's resource cost (Core/Init.lua's BIT.SpellCost, shared with CastPrediction's per-cost label).
 local function spellCost(spellID)
-  if isSecret(spellID) or type(spellID) ~= "number" then return nil end
-  local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
-    or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
-  if type(get) ~= "function" then return nil end
-  local ok, costs = pcall(get, spellID)
-  if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
-  local want
-  if type(UnitPowerType) == "function" then
-    local okP, pType = pcall(UnitPowerType, "player")
-    if okP and not isSecret(pType) and type(pType) == "number" then want = pType end
-  end
-  local fallbackCost, fallbackType
-  for _, entry in ipairs(costs) do
-    if type(entry) == "table" and not isSecret(entry) then
-      local cost, pType = entry.cost, entry.type
-      if not isSecret(cost) and not isSecret(pType) and type(cost) == "number" and cost > 0 and cost < math.huge
-        and type(pType) == "number" then
-        if want == nil or pType == want then return cost, pType end
-        if not fallbackCost then fallbackCost, fallbackType = cost, pType end
-      end
-    end
-  end
-  return fallbackCost, fallbackType
+  if type(BIT.SpellCost) == "function" then return BIT.SpellCost(spellID) end
 end
 ns.SpellCost = spellCost
 

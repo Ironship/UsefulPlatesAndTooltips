@@ -1712,22 +1712,7 @@ end
 -- maximum health, or "Frostbolt 4.3/mana" (damage per point of the spell's resource cost, higher is
 -- better). maxHealth may be secret in combat; then the percent mode falls back to damage.
 function ns.SpellCost(spellID)
-    local sdi = BIT.modules and BIT.modules.SpellDamageInfo
-    if sdi and type(sdi.SpellCost) == "function" then
-        local ok, cost, powerType = pcall(sdi.SpellCost, spellID)
-        if ok and type(cost) == "number" and cost > 0 and not isSecret(cost) then return cost, powerType end
-    end
-    local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
-        or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
-    if type(get) ~= "function" then return nil end
-    local ok, costs = pcall(get, spellID)
-    if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
-    for _, entry in ipairs(costs) do
-        if type(entry) == "table" and not isSecret(entry) and not isSecret(entry.cost) and not isSecret(entry.type)
-            and type(entry.cost) == "number" and entry.cost > 0 and entry.cost < math.huge then
-            return entry.cost, entry.type
-        end
-    end
+    if type(BIT.SpellCost) == "function" then return BIT.SpellCost(spellID) end
 end
 
 local function labelText(state, maxHealth)
@@ -1746,11 +1731,9 @@ local function labelText(state, maxHealth)
         local cost, powerType = number(state.cost), state.costType
         if not cost then cost, powerType = ns.SpellCost(state.spellID) end
         if cost and cost > 0 then
-            local word = powerType == 1 and "rage" or powerType == 2 and "focus"
-                or powerType == 3 and "energy" or "mana"
             local rate = (state.value or 0) / cost
             local text = rate >= 10 and string.format("%.0f", rate) or string.format("%.1f", rate)
-            return string.format("%s %s/%s", name, text, word)
+            return string.format("%s %s/%s", name, text, BIT.PowerWord(powerType))
         end
     end
     return string.format("%s %d", name, value)

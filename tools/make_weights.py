@@ -187,37 +187,34 @@ MEASURED_FILLS = [
 ]
 
 
+# One flat rule list: (run, measure, stat to fill, anchor stat, fill / anchor ratio, source of the ratio).
+FILL_RULES = [
+    (run, measure, stat, anchor,
+     sum(EP_PRESETS[p][p_stat] / EP_PRESETS[p][p_anchor] for p in presets) / len(presets),
+     ", ".join(presets))
+    for run, measure, stat, anchor, presets, p_stat, p_anchor in EP_FILLS
+] + [
+    (run, measure, stat, anchor, ratio, "the Preraid-gear run of the same build")
+    for run, measure, stat, anchor, ratio in MEASURED_FILLS
+]
+
+
 def fill_from_presets(metric, run_name, kind):
-    """Adds the weights EP_FILLS and MEASURED_FILLS name where the run has none, a negative or non-significant one,
-    or only a tiny past-cap value against the expected one."""
-    for run, measure, stat, anchor, presets, p_stat, p_anchor in EP_FILLS:
+    """Adds the weights FILL_RULES name where the run has none, a negative or non-significant one, or only a tiny
+    past-cap value against the expected one."""
+    for run, measure, stat, anchor, ratio, source in FILL_RULES:
         if run != run_name or measure != kind:
             continue
         value, ci = metric.get(stat, [0, 0])
         base = metric.get(anchor, [0, 0])[0]
-        ratios = [EP_PRESETS[p][p_stat] / EP_PRESETS[p][p_anchor] for p in presets]
-        if base <= 0 or not ratios:
-            continue
-        ratio = sum(ratios) / len(ratios)
-        expected = base * ratio
-        if value > 0 and value >= ci and value >= CAPPED_SHARE * expected:
-            continue
-        metric[stat] = [expected, 0]
-        print(f"  {run_name} {kind}: {stat} had {value:+.4f}, filled as {ratio:.2f} x {anchor} = {expected:.4f} "
-              f"from {', '.join(presets)}")
-    for run, measure, stat, anchor, ratio in MEASURED_FILLS:
-        if run != run_name or measure != kind:
-            continue
-        value, ci = metric.get(stat, [0, 0])
-        base = metric.get(anchor, [0, 0])[0]
-        if base <= 0:
+        if base <= 0 or not ratio:
             continue
         expected = base * ratio
         if value > 0 and value >= ci and value >= CAPPED_SHARE * expected:
             continue
         metric[stat] = [expected, 0]
         print(f"  {run_name} {kind}: {stat} had {value:+.4f}, filled as {ratio:.4f} x {anchor} = {expected:.4f} "
-              f"from the Preraid-gear run of the same build")
+              f"from {source}")
 
 
 # The caps of a spec. The numbers are the game's own: the Forever character sheet's hit tooltip lists them

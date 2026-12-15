@@ -600,6 +600,7 @@ end
 
 -- The client's power type number -> the resource word of the efficiency line.
 local function powerWord(powerType, L)
+  if BIT and type(BIT.PowerWord) == "function" then return BIT.PowerWord(powerType, L) end
   if powerType == 1 then return L.POWER_RAGE or "rage" end
   if powerType == 2 then return L.POWER_FOCUS or "focus" end
   if powerType == 3 then return L.POWER_ENERGY or "energy" end
