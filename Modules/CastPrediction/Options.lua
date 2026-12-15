@@ -22,15 +22,15 @@ local preview = { health = 35, spell = 3 } -- TRY IT: a lethal Shadow Bolt by de
 
 -- The sample casts the preview walks through, in the order of the button.
 local SAMPLE_SPELLS = {
-    { name = "Frostbolt",      spellID = 116,   min = 410, max = 450, school = 16 },
-    { name = "Fireball",       spellID = 133,   min = 600, max = 760, school = 4 },
-    { name = "Shadow Bolt",    spellID = 686,   min = 480, max = 540, school = 32 },
-    { name = "Lightning Bolt", spellID = 403,   min = 430, max = 490, school = 8 },
-    { name = "Pyroblast",      spellID = 11366, min = 780, max = 980, school = 4 },
-    { name = "Aimed Shot",     spellID = 19434, min = 380, max = 440, school = 1 },
-    { name = "Arcane Missiles (channel)", spellID = 5143, min = 280, max = 320, school = 64, channel = true },
-    { name = "Eviscerate",     spellID = 2098,  min = 410, max = 500, school = 1, preview = true },
-    { name = "Ferocious Bite", spellID = 22568, min = 520, max = 640, school = 1, preview = true },
+    { name = "Frostbolt",      spellID = 116,   min = 410, max = 450, school = 16, cost = 100 },
+    { name = "Fireball",       spellID = 133,   min = 600, max = 760, school = 4, cost = 140 },
+    { name = "Shadow Bolt",    spellID = 686,   min = 480, max = 540, school = 32, cost = 130 },
+    { name = "Lightning Bolt", spellID = 403,   min = 430, max = 490, school = 8, cost = 105 },
+    { name = "Pyroblast",      spellID = 11366, min = 780, max = 980, school = 4, cost = 170 },
+    { name = "Aimed Shot",     spellID = 19434, min = 380, max = 440, school = 1, cost = 120 },
+    { name = "Arcane Missiles (channel)", spellID = 5143, min = 280, max = 320, school = 64, cost = 85, channel = true },
+    { name = "Eviscerate",     spellID = 2098,  min = 410, max = 500, school = 1, cost = 35, costType = 3, preview = true },
+    { name = "Ferocious Bite", spellID = 22568, min = 520, max = 640, school = 1, cost = 35, costType = 3, preview = true },
 }
 
 local function db() return ns._settings() end
@@ -56,6 +56,9 @@ local function previewState()
         preview = spell.preview,
         health = health,
         maxHealth = 100 * HEALTH_SCALE,
+        -- the sample's own cost, so the "per cost" label reads the same on any client
+        cost = spell.cost,
+        costType = spell.costType,
     }
 end
 
@@ -344,8 +347,10 @@ local function buildLabelTab(parent)
         { id = "amount", label = "Damage" },
         { id = "range", label = "Damage range" },
         { id = "percent", label = "Percent of the target's health" },
+        { id = "percost", label = "Damage per cost (higher is better)" },
     }, "Damage is the single estimate picked on the Prediction tab; the range shows both ends; "
-        .. "the percent needs a readable target health (out of combat in Forever)."), y)
+        .. "the percent needs a readable target health (out of combat in Forever); per cost divides the "
+        .. "estimate by the spell's mana, rage, focus or energy cost."), y)
     y = place(choiceRow(parent, "Text position", "labelPosition", {
         { id = "left", label = "Left of the bar" },
         { id = "center", label = "Centered on the bar" },

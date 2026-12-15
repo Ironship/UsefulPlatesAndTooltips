@@ -1,7 +1,7 @@
 """Builds Modules/StatsInfo/EffectData.lua: what the effects of Forever's items, its consumables and its set
 bonuses give in stats, so StatsInfo can rate them (an item's value is not only its static stats).
 
-    python tools/make_effects.py [--sha <wowsims/forever commit>] [--build 1.60.1.70790]
+    python tools/make_effects.py [--sha <wowsims/forever commit>] [--build 1.60.1.71427]
 
 Sources (cached in tools/db2-cache, delete it to fetch again):
   * wowsims/forever (MIT, github.com/wowsims/forever) at one pinned commit: assets/database/db.json (the items with
@@ -37,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "tools" / "db2-cache"
 OUT = ROOT / "Modules" / "StatsInfo" / "EffectData.lua"
-SIM_SHA = "c831b30f914b3b1b070cf63bc87d3af6953657b3"  # wowsims/forever master, 2026-11-19
+SIM_SHA = "35c457067d324d6dc2e32482d17789246b9835c9"  # wowsims/forever master, 2026-12-15
 SIM_RAW = "https://raw.githubusercontent.com/wowsims/forever/{sha}/{path}"
 
 STAT_KEYS = ["ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_AGILITY_SHORT", "ITEM_MOD_STAMINA_SHORT",
@@ -256,7 +256,7 @@ def lua_stats(d, pct=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sha", default=SIM_SHA)
-    ap.add_argument("--build", default="1.60.1.70790")
+    ap.add_argument("--build", default="1.60.1.71427")
     args = ap.parse_args()
     db = json.load(open(fetch(SIM_RAW.format(sha=args.sha, path="assets/database/db.json"),
                               CACHE / f"sim-db-{args.sha[:8]}.json"), encoding="utf-8"))

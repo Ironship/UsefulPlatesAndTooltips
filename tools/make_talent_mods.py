@@ -1,6 +1,6 @@
 """Writes Core/TalentModsData.lua: the talents of WoW: Forever that raise damage or healing, with the percent of every rank.
 
-    python tools/make_talent_mods.py [--build 1.60.1.70755]
+    python tools/make_talent_mods.py [--build 1.60.1.71427]
 
 Everything comes from the client's own tables (wago.tools CSVs, cached in tools/db2-cache, delete it to fetch again):
   TraitTree / TraitNode / TraitNodeXTraitNodeEntry / TraitNodeEntry   which talents sit on a live class tree, and their ranks
@@ -36,9 +36,11 @@ CLASS_SET = {"3": "MAGE", "4": "WARRIOR", "5": "WARLOCK", "6": "PRIEST", "7": "D
 CLASS_MASK = {1: "WARRIOR", 2: "PALADIN", 4: "HUNTER", 8: "ROGUE", 16: "PRIEST", 64: "SHAMAN", 128: "MAGE", 256: "WARLOCK",
               1024: "DRUID"}
 NOT_CLASS_LINE = re.compile(r"^(Pet|Beast Training|Mounts|Companions|Meditation|Racial|Orc Racial|Comprehension|Runes|GENERIC)")
+# Moonfury: removed by the December 7, 2026 hotfix, but the 1.60.1.71427 tables still carry the retired druid tree
+# 1083 with a flat 2% / rank Moonfury (its curve is gone); the live tree 1089 has no Moonfury.
 SKIP = re.compile(r"Weapon Specialization|Wand Specialization|Lone Wolf|Bestial Wrath|Death Wish|Arcane Power|Power Infusion|"
                   r"Shadowform|Bastion|^Ice Barrier$|Decimation|Frost Warding|"
-                  r"Improved Health Funnel|Ranged Weapon")
+                  r"Improved Health Funnel|Ranged Weapon|^Moonfury$")
 OPS = {"0": "d", "22": "o", "8": "both", "3": 0, "12": 1, "23": 2}
 
 
@@ -58,7 +60,7 @@ def fetch(table, build):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--build", default="1.60.1.70755")
+    ap.add_argument("--build", default="1.60.1.71427")
     build = ap.parse_args().build
 
     def rows(table):

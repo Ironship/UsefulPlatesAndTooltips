@@ -11,6 +11,10 @@
 --     the mage's Ice Barrier since the 20 and 30 Oct hotfixes,
 --   * Improved Shadow Bolt, Shadow and Flame, Decimation (warlock), Power in Light, Shadow Weaving and
 --     Shadowform (priest), Stormstrike and Rage of the Farseer (shaman), the Gnome racial Eureka!,
+--   * Moonkin Form (shapeshift form 31, not a buff aura) +10% Arcane and Nature through its passive 24905,
+--   * Maelstrom Weapon: the talent's passive raises spell hit by 1/3/5/7/9% (rank 1 to 5; probe only, a landed
+--     cast's damage does not depend on it) and each stack of buff 408505 (up to five) adds 3/6/9/12/15% Lightning
+--     Bolt damage by rank, with -20% cast time and mana cost a stack that leave the cast's damage unchanged,
 --   * the spell-specific bonus against your own damage-over-time: Incinerate +25% on Immolate.
 --   Lava Burst's +20% against Flame Shock is gone with the spell (Blizzard's launch notes of 3 Nov; build 70753 still
 --   lists the spell).
@@ -49,7 +53,8 @@ end
 -- personal debuff such as Improved Shadow Bolt, or your own Immolate). group: of the entries sharing a
 -- group only the first that applies is used (two ways to read one effect). class: the entry is listed in
 -- the settings for that class only. notSpells: the aura never applies to these casts. verify: the magnitude or the school list still needs a live read; never applied
--- until then.
+-- until then. form: the entry is a shapeshift form (SpellShapeshiftForm id), read through GetShapeshiftFormID
+-- instead of the aura list. talentPerStack: the percent of the `talent` entry is per stack, capped at maxStacks.
 Auras.LIST = {
     { key = "PLAYER_ARCANE_POWER", en = "Arcane Power", unit = "player", class = "MAGE",
         ids = { 12042 }, names = { "Arcane Power" }, percent = 0.30, schools = MAGIC },
@@ -107,10 +112,10 @@ Auras.LIST = {
             589, 594, 970, 992, 2767, 10892, 10893, 10894 }, -- Holy Fire, and since build 70753 Shadow Word: Pain
         names = { "Holy Fire", "Shadow Word: Pain" }, talent = "PRIEST_POWER_IN_LIGHT",
         spells = { ["Smite"] = true, ["Penance"] = true }, own = true },
-    -- Shadow Weaving stacks (15258) sit on the target and raise only the priest's own Shadow damage, 2% a
-    -- stack to five.
+    -- Shadow Weaving stacks (15258) sit on the target and raise only the priest's own Shadow damage, 3% a
+    -- stack to five (December 7, 2026 hotfix: was 2% a stack).
     { key = "TARGET_SHADOW_WEAVING", foreverOnly = true, en = "Shadow Weaving", unit = "target", debuff = true, class = "PRIEST",
-        ids = { 15258 }, names = { "Shadow Weaving" }, perStack = 0.02, maxStacks = 5,
+        ids = { 15258 }, names = { "Shadow Weaving" }, perStack = 0.03, maxStacks = 5,
         schools = { shadow = true }, own = true },
     { key = "PLAYER_SHADOWFORM", foreverOnly = true, en = "Shadowform", unit = "player", class = "PRIEST",
         ids = { 15473 }, names = { "Shadowform" }, percent = 0.15, schools = { shadow = true } },
@@ -122,6 +127,20 @@ Auras.LIST = {
     { key = "PLAYER_RAGE_OF_THE_FARSEER", foreverOnly = true, en = "Rage of the Farseer", unit = "player", class = "SHAMAN",
         ids = { 425336 }, names = { "Rage of the Farseer" }, percent = 0.30,
         schools = { fire = true, frost = true, nature = true } },
+    -- Maelstrom Weapon: buff 408505 stacks up to five times; each stack adds 3/6/9/12/15% Lightning Bolt damage from
+    -- rank 1 to 5 of talent 408498 (its passive also raises spell hit by 1/3/5/7/9%, which the probe lists but a
+    -- landed cast's damage does not depend on). The Lightning Bolt ranks are the player ladder of build 71427.
+    { key = "PLAYER_MAELSTROM_WEAPON", foreverOnly = true, en = "Maelstrom Weapon", unit = "player", class = "SHAMAN",
+        ids = { 408505 }, names = { "Maelstrom Weapon" }, spells = { ["Lightning Bolt"] = true },
+        spellIds = { 403, 529, 548, 915, 943, 6041, 10391, 10392, 15207, 15208 },
+        talent = "SHAMAN_MAELSTROM_WEAPON", talentPerStack = true, maxStacks = 5 },
+
+    -- Druid
+    -- Moonkin Form (24858) is a shapeshift (form 31), never a buff in the aura list: while the shapeshift bar says
+    -- Moonkin, its passive 24905 raises Arcane and Nature damage by 10% (aura 79, school mask 72).
+    { key = "PLAYER_MOONKIN_FORM", foreverOnly = true, en = "Moonkin Form", unit = "player", class = "DRUID",
+        ids = { 24858 }, names = { "Moonkin Form" }, form = 31, percent = 0.10,
+        schools = { arcane = true, nature = true } },
 
     -- Hunter
     { key = "PLAYER_RAPID_KILLING", foreverOnly = true, en = "Rapid Killing", unit = "player", class = "HUNTER",
@@ -238,6 +257,14 @@ end
 
 -- The stacks of one entry's aura on its unit, or nil when no API answers at all.
 local function stacksOf(entry, cache)
+    if entry.form then
+        -- Shapeshift forms are not auras: GetShapeshiftFormID names the active one (SpellShapeshiftForm id:
+        -- 1 Cat, 5 Bear, 8 Dire Bear, 31 Moonkin Form); 0 or another form is not this entry.
+        if type(GetShapeshiftFormID) ~= "function" then return nil, true end
+        local ok, form = pcall(GetShapeshiftFormID)
+        if not ok or isSecret(form) then return nil, true end
+        return tonumber(form) == entry.form and 1 or 0, false
+    end
     local key = entry.unit .. (entry.debuff and ":d" or ":b")
     local found, unreadable, mine
     local cached = cache[key]
@@ -275,7 +302,11 @@ local function percentOf(entry, stacks)
         if not talent then return nil end
         local rank = ns.Talents.RankOf(talent)
         if rank == nil then return nil end -- the rank is unknown: add nothing, say so
-        return ns.Talents.PercentFor(talent, rank)
+        local percent = ns.Talents.PercentFor(talent, rank)
+        if entry.talentPerStack and percent > 0 then
+            return percent * math.min(stacks, entry.maxStacks or stacks)
+        end
+        return percent
     end
     if entry.perStack then return entry.perStack * math.min(stacks, entry.maxStacks or stacks) end
     return entry.percent or 0
@@ -342,9 +373,22 @@ function Auras.ProbeLines()
         local stacks, unreadable = stacksOf(entry, cache)
         local db = settings()
         local forced = db and db.auraForce and db.auraForce[entry.key] or "auto"
-        lines[#lines + 1] = string.format("%s [%s]: stacks %s%s (force %s)%s", entry.en, entry.unit,
+        local extra = ""
+        if entry.form then extra = extra .. string.format(" [shapeshift form %d]", entry.form) end
+        if entry.talent and ns.Talents and ns.Talents.ByKey then
+            local talent = ns.Talents.ByKey(entry.talent)
+            local hit = talent and talent.spellHitByRank
+            if hit then
+                local rank = ns.Talents.RankOf(talent)
+                local percent = rank and rank > 0 and hit[math.min(rank, #hit)] or nil
+                if percent and percent > 0 then
+                    extra = extra .. string.format(" [+%.0f%% spell hit, rank %d]", percent * 100, rank)
+                end
+            end
+        end
+        lines[#lines + 1] = string.format("%s [%s]: stacks %s%s (force %s)%s%s", entry.en, entry.unit,
             stacks and tostring(stacks) or "?", unreadable and " (unreadable)" or "", tostring(forced),
-            entry.verify and " [magnitude to verify]" or "")
+            entry.verify and " [magnitude to verify]" or "", extra)
     end
     return lines
 end

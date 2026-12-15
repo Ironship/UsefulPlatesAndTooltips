@@ -20,6 +20,7 @@ Live damage markers on target, focus, party, raid, and nameplate health bars for
 
 *   Spell-power, talent tree, and aura-aware damage ranges with automatic non-crit hit calibration.
 *   Shrinking real-time channel bar overlays (e.g., *Arcane Missiles*, *Mind Flay*), action-targeting (`softenemy`) support, **will-kill** skull/icon indicators, and automatic DoT-to-Cast kill suppression.
+*   Label text modes: damage, damage range, percent of target health, or **damage per cost** (per mana, rage, focus or energy; higher is better).
 
 ![Cast Prediction and Action Bar Details](https://media.forgecdn.net/attachments/description/1724766/description_258418bc-5df1-4848-8310-e38a9258c9d9.png)
 
@@ -52,7 +53,7 @@ Tracks your active DoTs on enemy nameplates and unit frames with remaining damag
 
 ## Action Bar Numbers & Tooltip Details (`SpellDamageInfo`)
 
-Displays predicted direct damage, DoT totals, healing, HoTs, absorbs, mana gains, and percentage self-heals directly on Blizzard, ElvUI, EllesmereUI, DaylightUI, Bartender4, and WoW: Forever native gamepad action bars — alongside tooltip breakdowns.
+Displays predicted direct damage, DoT totals, healing, HoTs, absorbs, mana gains, and percentage self-heals directly on Blizzard, ElvUI, EllesmereUI, DaylightUI, Bartender4, and WoW: Forever native gamepad action bars — alongside tooltip breakdowns. Button modes include total, direct, per second, and **per cost** (damage, healing or absorb per point of mana, rage, focus or energy; higher is better), and spell tooltips can show an **efficiency** line (per cost) to compare spells.
 
 ![Damage Prediction](https://i.imgur.com/ySumj4S.png) ![Healing Prediction](https://i.imgur.com/xvGpoTg.png)
 

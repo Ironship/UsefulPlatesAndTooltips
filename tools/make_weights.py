@@ -83,12 +83,13 @@ METRICS = {"damage": "DPS", "threat": "TPS", "survival": "TMI"}
 # into Weights.lua with approximate = true so the tooltip marks it "(approx.)". The same model rates
 # every healer spec (one file, several entries in SPECS below). HEALER_RUNS keeps the two sources
 # apart: a spec named here is taken from the healer file, never from a sim run.
-# Feral forms fight with the weapon's DPS (the sim never measures it: its shapeshifted
-# runs carry no "Main Hand DPS" row). Game-measured on Forever: a 16.0 DPS weapon adds
-# ~15.6 melee DPS in Bear Form, i.e. 1 weapon DPS ~= 1 feral DPS ~= 14 Feral Attack Power
-# (the classic 14 AP = 1 DPS rule; the sim's own Feral Attack Power row confirms the rate).
-# So a feral damage/threat mainHand is 14 * the run's Feral Attack Power weight, in points
-# of the measure's reference stat. Survival keeps mainHand 0 (DPS does not mitigate).
+# Feral forms fight with the weapon's DPS. The current sim measures it directly: its feral runs carry a
+# "Main Hand DPS" row (the weapon damage of Cat and Bear Form), which the loop below already places in mainHand.
+# Older runs without that row measured Feral Attack Power instead; Forever: a 16.0 DPS weapon adds ~15.6 melee
+# DPS in Bear Form, i.e. 1 weapon DPS ~= 1 feral DPS ~= 14 Feral Attack Power (the classic 14 AP = 1 DPS rule,
+# the sim's own Feral Attack Power row confirms the rate). For those runs a feral damage/threat mainHand is
+# 14 * the Feral Attack Power weight, in points of the measure's reference stat. Survival keeps mainHand 0
+# (DPS does not mitigate).
 FERAL_RUNS = {"druid_bear", "druid_cat"}
 FERAL_AP_PER_DPS = 14
 HEALER_RUNS = {"druid_restoration", "priest_holy", "paladin_holy", "shaman_restoration"}
@@ -146,42 +147,77 @@ SPECS = {
 
 
 # ForeverSim leaves a stat out of a run when the run's gear has it capped (no Melee Hit Rating at all for Arms,
-# Retribution and Survival: their sim gear is at the hit cap), which this table would read as "hit is worthless", and
+# Retribution and Survival: their sim gear is at the hit cap), or reports only a tiny past-cap weight for it (0.02 to
+# 0.19 against an expected 0.8 to 1.7 on the latest run), which this table would read as "hit is almost worthless", and
 # a few weights come out negative (a mana-limited build that runs dry sooner with Haste), which count as 0. For a
 # player under the cap an item's hit is the most valuable stat it can have, so both gaps are filled from the sim
 # repo's own EP presets (tools/data/ep_presets.json), as a ratio to a stat the run did measure:
 #   weight = the run's anchor weight x preset(stat) / preset(anchor), the mean of the presets named.
+# A measured value below CAPPED_SHARE of that ratio is the capped gear speaking and is replaced too.
 # (run, measure, stat to fill, anchor stat in the run, [presets], preset stat, preset anchor stat)
+CAPPED_SHARE = 0.5
 EP_FILLS = [
     ("warrior_arms", "damage", "Melee Hit Rating", "Melee Crit Rating", ["warrior__dps/Pre-BiS - Arms"],
      "StatHitRating", "StatCritRating"),
     ("paladin_retribution", "damage", "Melee Hit Rating", "Melee Crit Rating",
      ["paladin__retribution/Holy Shock", "paladin__retribution/Unsealed Wrath"], "StatHitRating", "StatCritRating"),
-    ("hunter_sv", "damage", "Melee Hit Rating", "Melee Crit Rating", ["hunter__dps/Melee"],
+    ("hunter_sv", "damage", "Melee Hit Rating", "Melee Crit Rating", ["hunter__dps/Turret"],
+     "StatHitRating", "StatCritRating"),
+    ("hunter_mm", "damage", "Melee Hit Rating", "Melee Crit Rating", ["hunter__dps/Turret"],
+     "StatHitRating", "StatCritRating"),
+    ("hunter_bm", "damage", "Melee Hit Rating", "Melee Crit Rating", ["hunter__dps/Turret"],
      "StatHitRating", "StatCritRating"),
     ("hunter_mm", "damage", "Melee Haste Rating", "Melee Crit Rating", ["hunter__dps/Turret"],
      "StatHasteRating", "StatCritRating"),
+    ("shaman_enhancement", "damage", "Melee Hit Rating", "Melee Crit Rating", ["shaman__enhancement/Pre-BiS"],
+     "StatHitRating", "StatCritRating"),
     ("priest_smite", "damage", "Spell Haste Rating", "Spell Crit Rating", ["priest__dps/Smite"],
      "StatHasteRating", "StatCritRating"),
 ]
 EP_PRESETS = json.load(open(os.path.join(ROOT, "tools", "data", "ep_presets.json"), encoding="utf-8"))["presets"]
+# The repo has no EP preset for a mage. Its Fire and Arcane builds wear their Raid gear, which sits at the 17% spell
+# hit cap, so the stat weights give Spell Hit Rating 0.0 there. Measured with the same build and rotation in its
+# Preraid gear, which is under the cap (wowsims/forever v1.0.61, 2026-12-15: Fire 1.0247 / 0.6894 = 1.4864, Arcane
+# 0.8382 / 0.5399 = 1.5525, Hit Rating per Spell Damage), applied to the run's own Spell Damage weight (the steadier
+# anchor: the raiders' Crit weight carries a 10% interval, Spell Damage 0.3%).
+# (run, measure, stat to fill, anchor stat in the run, fill / anchor ratio)
+MEASURED_FILLS = [
+    ("mage_fire", "damage", "Spell Hit Rating", "Spell Damage", 1.4864),
+    ("mage_arcane", "damage", "Spell Hit Rating", "Spell Damage", 1.5525),
+]
 
 
 def fill_from_presets(metric, run_name, kind):
-    """Adds the weights EP_FILLS names to the metric where the run has none (or a negative one)."""
+    """Adds the weights EP_FILLS and MEASURED_FILLS name where the run has none, a negative or non-significant one,
+    or only a tiny past-cap value against the expected one."""
     for run, measure, stat, anchor, presets, p_stat, p_anchor in EP_FILLS:
         if run != run_name or measure != kind:
             continue
         value, ci = metric.get(stat, [0, 0])
-        if value > 0 and value >= ci:
-            continue
         base = metric.get(anchor, [0, 0])[0]
         ratios = [EP_PRESETS[p][p_stat] / EP_PRESETS[p][p_anchor] for p in presets]
         if base <= 0 or not ratios:
             continue
         ratio = sum(ratios) / len(ratios)
-        metric[stat] = [base * ratio, 0]
-        print(f"  {run_name} {kind}: {stat} had {value:+.4f}, filled as {ratio:.2f} x {anchor} from {', '.join(presets)}")
+        expected = base * ratio
+        if value > 0 and value >= ci and value >= CAPPED_SHARE * expected:
+            continue
+        metric[stat] = [expected, 0]
+        print(f"  {run_name} {kind}: {stat} had {value:+.4f}, filled as {ratio:.2f} x {anchor} = {expected:.4f} "
+              f"from {', '.join(presets)}")
+    for run, measure, stat, anchor, ratio in MEASURED_FILLS:
+        if run != run_name or measure != kind:
+            continue
+        value, ci = metric.get(stat, [0, 0])
+        base = metric.get(anchor, [0, 0])[0]
+        if base <= 0:
+            continue
+        expected = base * ratio
+        if value > 0 and value >= ci and value >= CAPPED_SHARE * expected:
+            continue
+        metric[stat] = [expected, 0]
+        print(f"  {run_name} {kind}: {stat} had {value:+.4f}, filled as {ratio:.4f} x {anchor} = {expected:.4f} "
+              f"from the Preraid-gear run of the same build")
 
 
 # The caps of a spec. The numbers are the game's own: the Forever character sheet's hit tooltip lists them
@@ -189,8 +225,9 @@ def fill_from_presets(metric, run_name, kind):
 # Spells, 27.00% Dual Wielding"; the expertise tooltip: a raid boss dodges 6.50%), and they are the sim repo's
 # (ui/specs/<class>/<spec>/spec.ts: statCaps, softCapBreakpoints). A step is (percentage, what a point is worth
 # from there on, as a share of what it is worth below the first step); the last step of a dual wielder or of
-# Arms is 0. The shares come from the sim's postCapEPs against the same preset's hit EP: Fury 0.57 of 1.69,
-# Arms 0.57 of 4.70, Enhancement 1.9 and 1.73 of 5.20 (tools/data/ep_presets.json). A rogue's 3.06 between 8 and
+# Arms is 0. The shares were taken from the sim's postCapEPs against the same preset's hit EP: Fury 0.34,
+# Arms 0.12, Enhancement 0.37 and 0.33 (the sim's spec.ts softCapBreakpoints at the time; not re-tuned with the
+# weights). A rogue's 3.06 between 8 and
 # 27 is more than its 2.42 below 8, so a rogue's hit counts in full up to 27. StatsInfo reads the character's
 # current hit and expertise with the formulas of the game's character sheet and counts the stat by these steps.
 HARD_8 = [(8, 0)]
@@ -272,10 +309,10 @@ def measure(run, run_name, kind, reference):
         else:
             for key in KEYS[stat]:
                 weights[key] = weights.get(key, 0) + value
-    if run_name in FERAL_RUNS and kind in ("damage", "threat"):
+    if run_name in FERAL_RUNS and kind in ("damage", "threat") and "Main Hand DPS" not in metric:
         fap = significant(metric, "Feral Attack Power", reference) / ref
         weapons["mainHand"] = round(FERAL_AP_PER_DPS * fap, 3)
-    return measure_lua(reference, weights, weapons, False, caps_lua(run_name))
+    return measure_lua(reference, weights, weapons, bool(run.get("approximate")), caps_lua(run_name))
 
 
 def heuristic_measure(data):
@@ -306,7 +343,8 @@ def build(run):
     """What a run was measured on, for the comment above its spec."""
     s = run["setup"]
     what = s.get("note") or ", ".join(s.get("presets") or []) or "the sim's defaults"
-    return f"{run['page'].split('/forever/')[1].rstrip('/')}: {what}; talents {s['talents']}"
+    talents = s.get("talents")
+    return f"{run['page'].split('/forever/')[1].rstrip('/')}: {what}" + (f"; talents {talents}" if talents else "")
 
 
 def main():
@@ -326,14 +364,16 @@ def main():
         f"-- Run {src['run']}.",
         "-- A weight is per point of the item's stat, in points of the measure's reference stat. Forever pays an",
         "-- item's hit and crit into both the melee and the spell pool, so those keys carry both weights.",
-        "-- Hit and haste that ForeverSim left out (gear at the cap) or measured negative for a few specs are filled",
-        "-- from the sim repo's EP presets as a ratio to crit (EP_FILLS in tools/make_weights.py).",
+        "-- Hit and haste that ForeverSim left out, measured negative or left tiny behind capped gear for a few specs",
+        "-- are filled from the sim repo's EP presets as a ratio to crit (EP_FILLS in tools/make_weights.py); the",
+        "-- two mages at the spell hit cap use a Preraid-gear run of the same build (MEASURED_FILLS there).",
         "-- A weight smaller than its own 90% confidence interval is left out as the sim's noise, and a negative",
         "-- one counts as 0: a stat on an item never hurts (the sim's negative weights are its mana and rage",
         "-- limits, and made an item with strictly more stats read as worse).",
         "-- mainHand, offHand, ranged: the worth of a point of a weapon's damage per second in that place (0 where",
         "-- the spec does not fight with it: a caster's weapon, an Arms warrior's off hand). Cat and Bear Form",
-        "-- fight with the weapon's DPS (FERAL_RUNS below): their mainHand is game-measured, not simulated.",
+        "-- fight with the weapon's DPS (FERAL_RUNS below): mainHand is the sim's Main Hand DPS weight, or 14 x",
+        "-- Feral Attack Power for older runs without that row.",
         "--",
         "-- The healers (druid Restoration, priest Holy, paladin Holy, shaman Restoration) are rated by",
         f"-- UsefulPlatesAndTooltips's own starter heuristic (an approximation, marked '(approx.)' in the tooltip;",
@@ -343,7 +383,7 @@ def main():
         "local _, BIT = ...",
         "local M = BIT.Module(\"StatsInfo\")",
         "",
-        "M.WEIGHTS_SOURCE = \"ForeverSim stat weights, 2026-09-27, level 60 builds of each spec; "
+        f"M.WEIGHTS_SOURCE = \"ForeverSim stat weights, {src['date']}, level 60 builds of each spec; "
         f"the healers (druid Restoration, priest Holy, paladin Holy, shaman Restoration): {healer['source']}\"",
         "",
         "M.SPECS = {",

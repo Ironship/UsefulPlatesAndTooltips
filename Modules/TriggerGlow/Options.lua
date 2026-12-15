@@ -268,7 +268,9 @@ local function buildLethal(parent)
     y = noteRow(parent, y, "Spells the client's own text lets the estimate price although the list above does not "
       .. "have them. They glow too, and have a switch here the same way.")
     for _, key in ipairs(other) do
-      local label = key:sub(2)
+      -- keys are "~<spell id>" (older saves: "~<client spell name>")
+      local id = tonumber(key:sub(2))
+      local label = (id and ns.SpellName and ns.SpellName(id)) or key:sub(2)
       y = place(lethalRow(parent, key, label, function()
         return label, BIT.L("Found on your action bars at run time; its damage is priced from the client's text.")
       end), y)

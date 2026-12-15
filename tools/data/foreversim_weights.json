@@ -1,23 +1,17 @@
 {
  "source": {
-  "site": "https://www.lozstokes.co.uk/foreversim/forever/ (each spec's own sim page, its Stat Weights window)",
-  "sim": "ForeverSim (github.com/laurencestokes/foreversim), built on the WoWSims simulators (github.com/wowsims/forever) and Elliot Wood's Forever sim (github.com/ElliotWood/Forever); MIT",
-  "run": "2026-09-27, 5000 iterations per run; each run on the build named in its setup (the sim's gear, talent, rotation or build presets; the rest the spec's defaults: consumables, buffs, encounter)",
-  "values": "per metric, stat -> [weight, +- at 90% confidence]: DPS, TPS or DTPS per point of the stat (DTPS: negative is less damage taken), read unrounded from the page; Main Hand DPS, Off Hand DPS and Ranged DPS are per point of the weapon's damage per second. Ratings per point, at 60: 10 hit or haste rating = 1%, 14 crit rating = 1%"
+  "site": "https://www.wowsims.com/forever/ (each spec's own sim page, its Stat Weights window, Show as: Weights)",
+  "sim": "ForeverSim / wowsims/forever release v1.0.61 (2026-12-15), native local server; built on the WoWSims simulators (github.com/wowsims/forever), MIT",
+  "run": "2026-12-15, game build 1.60.1.71427; wowsims/forever release v1.0.61 run as a local native server; each stat at the sample size the Stat Weights window chooses for it; each run on the build named in its setup (the sim's own build presets, the rest the spec's defaults); stat weights and their 90% confidence intervals read unrounded from the Stat Weights window (Show as: Weights); priest_smite is the current SmiteEpWeights preset (approximate; the Smite sim page is no longer served)",
+  "values": "per metric, stat -> [weight, +- at 90% confidence]: DPS, TPS, DTPS or TMI per point of the stat (ratings per rating point), read unrounded from the stat weights result; Main Hand DPS, Off Hand DPS and Ranged DPS are per point of the weapon's damage per second.",
+  "date": "2026-12-15"
  },
  "runs": {
   "warrior_protection": {
-   "page": "/foreversim/forever/warrior/protection/",
+   "page": "/forever/warrior/protection/",
    "setup": {
-    "presets": [
-     "Launch",
-     "Protection (talents)",
-     "Protection (rotation)"
-    ],
-    "talents": "31--552531233330012531",
-    "hit": "147 (14.70%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -40,234 +34,269 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.13075,
-      0.00028483
+      0.42000314105656894,
+      0.004332603585189786
      ],
      "Agility": [
-      0.16137,
-      0.01422
+      0.16726445205892188,
+      0.03635763390833813
      ],
      "Stamina": [
-      -0.031555,
-      0.009269
+      0.00238642021847121,
+      0.02503838309276972
      ],
      "Attack Power": [
-      0.055918,
-      0.00012919
+      0.1845050729226338,
+      0.0005595521435067405
+     ],
+     "Melee Hit Rating": [
+      -0.0014489617214259968,
+      0.02876908504028186
      ],
      "Melee Crit Rating": [
-      0.19192,
-      0.006591
+      0.30491738807329594,
+      0.028481141721484065
      ],
      "Melee Haste Rating": [
-      0.15142,
-      0.01839
+      0.25194018112324346,
+      0.03538128123461316
      ],
      "Armor Penetration": [
-      0.048173,
-      8.0451e-05
+      0.08565403826955624,
+      0.0002542772845061199
      ],
      "Expertise Rating": [
-      0.64334,
-      0.020149
+      1.3761940096766723,
+      0.03651512539922043
      ],
      "Defense Rating": [
-      0.065014,
-      0.01846
+      -0.1594509093288349,
+      0.03552297757817498
      ],
      "Block Rating": [
-      0.15834,
-      0.01616
+      -0.004471043868238098,
+      0.028020281921567934
      ],
      "Block Value": [
-      0.14058,
-      0.00044011
+      0.3211638198075038,
+      0.02152156472008902
      ],
      "Dodge": [
-      0.023223,
-      0.015104
+      -0.12197227232808999,
+      0.03550114357708676
      ],
      "Parry": [
-      0.051273,
-      0.01253
+      -0.06394066193677464,
+      0.031427267642024886
+     ],
+     "Armor": [
+      0.002191578114103312,
+      0.00308864412602027
+     ],
+     "Bonus Armor": [
+      0.002191578114103312,
+      0.00308864412602027
      ],
      "Main Hand DPS": [
-      0.78285,
-      0.0018087
+      1.4600781195644874,
+      0.006324543475960607
      ]
     },
     "TPS": {
      "Strength": [
-      0.19547,
-      0.00042582
+      1.3362644076957362,
+      0.020521835691912713
      ],
      "Agility": [
-      0.40575,
-      0.027934
+      0.37834544539674586,
+      0.13271806326900007
      ],
      "Stamina": [
-      -0.09779,
-      0.01366
+      0.04988040624938314,
+      0.09567833819584189
      ],
      "Attack Power": [
-      0.083597,
-      0.00019314
+      0.5987145436820652,
+      0.0018680996347841992
+     ],
+     "Melee Hit Rating": [
+      -0.0493476011817088,
+      0.10968547031794235
      ],
      "Melee Crit Rating": [
-      0.31048,
-      0.010559
+      0.8333686096628873,
+      0.10085882269124927
      ],
      "Melee Haste Rating": [
-      0.26003,
-      0.034904
+      0.7453532426680322,
+      0.13161160666962707
      ],
      "Armor Penetration": [
-      0.084672,
-      0.00013876
+      0.2401233813031509,
+      0.0007077285011574743
      ],
      "Expertise Rating": [
-      1.4158,
-      0.037541
+      4.31470958213658,
+      0.13271043421559456
      ],
      "Defense Rating": [
-      0.3806,
-      0.039767
+      -0.6097343488337335,
+      0.13333910220048345
      ],
      "Block Rating": [
-      0.75539,
-      0.035733
+      -0.024181210268937322,
+      0.11780543380082605
      ],
      "Block Value": [
-      0.21017,
-      0.00065797
+      0.7463432758687877,
+      0.08122028921129146
      ],
      "Dodge": [
-      0.23868,
-      0.030765
+      -0.4424755775701068,
+      0.1302457481841718
      ],
      "Parry": [
-      0.25021,
-      0.025646
+      -0.2957620036024392,
+      0.11853980137939667
+     ],
+     "Armor": [
+      0.005864675879881587,
+      0.012136536217884804
+     ],
+     "Bonus Armor": [
+      0.005864675879881587,
+      0.012136536217884804
      ],
      "Main Hand DPS": [
-      1.1704,
-      0.0027039
+      3.1537687382592954,
+      0.013661013908073592
      ]
     },
     "DTPS": {
      "Strength": [
-      -0.0024255,
-      2.3553e-05
+      -0.007780414857891334,
+      0.006327712534192142
      ],
      "Agility": [
-      -1.1234,
-      0.060348
+      -0.4232560494854774,
+      0.0367939601163194
      ],
      "Stamina": [
-      0.0019783,
-      0.0053283
+      0.021238708842069156,
+      0.02228161296162348
+     ],
+     "Melee Hit Rating": [
+      0.006492982440150639,
+      0.028512748786867437
+     ],
+     "Melee Crit Rating": [
+      -0.0008235683246842927,
+      0.02043155721611056
      ],
      "Melee Haste Rating": [
-      0.15008,
-      0.049286
+      0.04031246180305836,
+      0.029769450190354107
      ],
      "Expertise Rating": [
-      -0.38188,
-      0.044823
+      -0.37357497578230175,
+      0.030377838398731993
      ],
      "Defense Rating": [
-      -2.0844,
-      0.091334
+      -0.7515525180866668,
+      0.03848895796878223
      ],
      "Block Rating": [
-      0.084548,
-      0.086722
+      -0.014309751921647634,
+      0.02881795249509672
      ],
      "Block Value": [
-      -0.0441,
-      0.00042824
+      -0.17905240470758862,
+      0.01872338308623843
      ],
      "Dodge": [
-      -1.0927,
-      0.072008
+      -0.5191724260506939,
+      0.03974843256196747
      ],
      "Parry": [
-      -0.80566,
-      0.063133
+      -0.40740210557307316,
+      0.0374177954937106
      ],
      "Armor": [
-      -0.17838,
-      0.00033552
+      -0.03328252144982514,
+      0.0025363176027450762
      ],
      "Bonus Armor": [
-      -0.16215,
-      0.0003042
+      -0.03328252144982514,
+      0.0025363176027450762
      ]
     },
     "TMI": {
      "Strength": [
-      -0.00017457,
-      5.6386e-06
+      -0.0008175538696498817,
+      0.00037284083363814407
      ],
      "Agility": [
-      -0.094613,
-      0.022981
+      -0.006421968389103298,
+      0.005604546560247971
      ],
      "Stamina": [
-      -0.32176,
-      0.0025995
+      -0.03655151111796171,
+      0.0031872290181485996
+     ],
+     "Melee Hit Rating": [
+      -0.0007012428457013343,
+      0.003095180038600486
+     ],
+     "Melee Crit Rating": [
+      -0.0023048102080478134,
+      0.003975276070586672
      ],
      "Melee Haste Rating": [
-      0.010963,
-      0.019698
+      0.0015487366869082356,
+      0.006289131595759173
      ],
      "Expertise Rating": [
-      -0.044762,
-      0.017314
+      -0.03328355423252002,
+      0.006052201816620088
      ],
      "Defense Rating": [
-      -0.18345,
-      0.034805
+      -0.008320254813531673,
+      0.006166349420002777
      ],
      "Block Rating": [
-      0.0041344,
-      0.039016
+      0.0003017447519469337,
+      0.009578838514269421
      ],
      "Block Value": [
-      -0.003174,
-      0.00010252
+      -0.014337400632923944,
+      0.002894408579473232
      ],
      "Dodge": [
-      -0.031249,
-      0.027799
+      -0.0022993504647274314,
+      0.006193321977541986
      ],
      "Parry": [
-      -0.033092,
-      0.023796
+      -0.0039502198884996806,
+      0.006086555223417571
      ],
      "Armor": [
-      -0.028555,
-      8.1316e-05
+      -0.002457285703251424,
+      0.0004224385281108583
      ],
      "Bonus Armor": [
-      -0.025958,
-      7.3828e-05
+      -0.002457285703251424,
+      0.0004224385281108583
      ]
     }
    }
   },
   "warrior_fury": {
-   "page": "/foreversim/forever/warrior/dps/",
+   "page": "/forever/warrior/dps/",
    "setup": {
     "presets": [
-     "Launch",
-     "DPS",
-     "DPS (No Reck)"
-    ],
-    "talents": "30305013-050520035150310051",
-    "hit": "137 (16.70%)"
+     "Pre-BiS (Fury build)"
+    ]
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -283,60 +312,55 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.48256,
-      0.00065976
+      0.7335364822449653,
+      0.0017385976304923863
      ],
      "Agility": [
-      0.33015,
-      0.025116
+      0.5619943013933586,
+      0.07209257575419531
      ],
      "Attack Power": [
-      0.21935,
-      0.00029989
+      0.33342567374771126,
+      0.0007902716502233633
      ],
      "Melee Hit Rating": [
-      0.39867,
-      0.049841
+      0.6617591512641748,
+      0.07334187320296745
      ],
      "Melee Crit Rating": [
-      0.42377,
-      0.028675
+      0.7501197961029773,
+      0.07145625066373272
      ],
      "Melee Haste Rating": [
-      0.45376,
-      0.051715
+      0.6482914279731055,
+      0.07271373555524929
      ],
      "Armor Penetration": [
-      0.09019,
-      0.00014286
+      0.13865395940868824,
+      0.00040465369231437525
      ],
      "Expertise Rating": [
-      0.63835,
-      0.052467
+      0.8810882655956583,
+      0.07289728312580666
      ],
      "Main Hand DPS": [
-      1.447,
-      0.00285
+      3.5196761713002123,
+      0.01179638108844068
      ],
      "Off Hand DPS": [
-      0.92462,
-      0.0017872
+      1.1782925031186802,
+      0.004162560008699627
      ]
     }
    }
   },
   "warrior_arms": {
-   "page": "/foreversim/forever/warrior/dps/",
+   "page": "/forever/warrior/dps/",
    "setup": {
     "presets": [
-     "Launch (Arms)",
-     "Arms 39/12/0",
-     "DPS (No Reck)"
-    ],
-    "talents": "32305213132515201-5502",
-    "hit": "127 (12.70%)"
+     "Pre-BiS (Arms build)"
+    ]
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -352,57 +376,54 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.27647,
-      0.00052598
+      0.603494627982846,
+      0.0018047725648747952
      ],
      "Agility": [
-      0.18618,
-      0.0078685
+      0.5105907523476035,
+      0.055658466591156655
      ],
      "Attack Power": [
-      0.12567,
-      0.00023908
+      0.2743157399922019,
+      0.0008203511658518757
+     ],
+     "Melee Hit Rating": [
+      0.0370888248943804,
+      0.007959193688982624
      ],
      "Melee Crit Rating": [
-      0.24311,
-      0.0090622
+      0.6889371845220459,
+      0.05465850339897009
      ],
      "Melee Haste Rating": [
-      0.28716,
-      0.028079
+      0.38050481494975397,
+      0.060226747414239196
      ],
      "Armor Penetration": [
-      0.059247,
-      0.0001152
+      0.13019534886297543,
+      0.0004575345337002617
      ],
      "Expertise Rating": [
-      0.48593,
-      0.030954
+      0.45423589335398223,
+      0.0602668817723961
      ],
      "Main Hand DPS": [
-      1.8114,
-      0.0034418
+      4.584498553189874,
+      0.014580915516318507
      ]
     }
    }
   },
   "druid_bear": {
-   "page": "/foreversim/forever/druid/feralbear/",
+   "page": "/forever/druid/feralbear/",
    "setup": {
-    "presets": [
-     "Launch",
-     "Bear Tank 0/31/20"
-    ],
-    "hit": "80 (9.00%)",
-    "talents": "-5003232120132010501-0550325"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Stamina",
     "Attack Power",
-    "Feral Attack Power",
     "Melee Hit Rating",
     "Melee Crit Rating",
     "Melee Haste Rating",
@@ -412,329 +433,352 @@
     "Dodge",
     "Armor",
     "Bonus Armor",
-    "Bonus Weapon Damage"
+    "Bonus Weapon Damage",
+    "Main Hand DPS"
    ],
    "metrics": {
     "DPS": {
      "Strength": [
-      0.2527,
-      0.00047526
+      0.4846156836070502,
+      0.0013861991181989407
      ],
      "Agility": [
-      0.17212,
-      0.019736
+      0.24705341162775835,
+      0.03175817320252655
      ],
      "Stamina": [
-      -0.046455,
-      0.03259
+      0.0030491747000035104,
+      0.007525234777669762
      ],
      "Attack Power": [
-      0.12635,
-      0.00023763
+      0.22027985618502163,
+      0.0006300905082722426
      ],
-     "Feral Attack Power": [
-      0.12635,
-      0.00023763
+     "Melee Hit Rating": [
+      0.7593746781422211,
+      0.04768578781708547
      ],
      "Melee Crit Rating": [
-      0.23582,
-      0.021132
+      0.3696124305288951,
+      0.0161962461136951
      ],
      "Melee Haste Rating": [
-      0.16791,
-      0.035968
+      0.21499515950261355,
+      0.04752999910011876
      ],
      "Armor Penetration": [
-      0.04259,
-      8.2711e-05
+      0.07729013375997909,
+      0.0002311190855201403
      ],
      "Expertise Rating": [
-      0.65744,
-      0.038174
+      1.408103175586019,
+      0.048325116920694175
      ],
      "Defense Rating": [
-      -0.041293,
-      0.017499
+      -0.03900412722519874,
+      0.035652399490877076
      ],
      "Dodge": [
-      -0.01381,
-      0.0116
+      -0.04307783297837514,
+      0.03135650930884544
+     ],
+     "Armor": [
+      0.0002275903035616278,
+      0.0014269337168256403
+     ],
+     "Bonus Armor": [
+      0.0002275903035616278,
+      0.0014269337168256403
      ],
      "Bonus Weapon Damage": [
-      0.86346,
-      0.0015815
+      1.104580834158398,
+      0.003190979275321724
+     ],
+     "Main Hand DPS": [
+      3.0839179865903183,
+      0.00882126711581275
      ]
     },
     "TPS": {
      "Strength": [
-      0.54073,
-      0.0010253
+      1.4739191309007142,
+      0.004058403467285016
      ],
      "Agility": [
-      0.42187,
-      0.039107
+      0.7635065400606051,
+      0.09925042981041782
      ],
      "Stamina": [
-      -0.16671,
-      0.063067
+      0.05215902460969397,
+      0.02635700890855173
      ],
      "Attack Power": [
-      0.27037,
-      0.00051263
+      0.6699632413185023,
+      0.0018447288487658529
      ],
-     "Feral Attack Power": [
-      0.27037,
-      0.00051263
+     "Melee Hit Rating": [
+      2.2381400159093996,
+      0.143304928777674
      ],
      "Melee Crit Rating": [
-      0.59048,
-      0.042094
+      1.1800037158848253,
+      0.05035138639832294
      ],
      "Melee Haste Rating": [
-      0.30507,
-      0.070078
+      0.5008518694316912,
+      0.1425708817501712
      ],
      "Armor Penetration": [
-      0.090847,
-      0.00017723
+      0.2331430645450256,
+      0.000671482712574515
      ],
      "Expertise Rating": [
-      1.3974,
-      0.074537
+      3.9608432443930863,
+      0.14476197521917758
      ],
      "Defense Rating": [
-      -0.11706,
-      0.033859
+      -0.18505637848816014,
+      0.11170057551566774
      ],
      "Dodge": [
-      -0.022824,
-      0.022083
+      -0.1799341960862906,
+      0.09893728402594747
+     ],
+     "Armor": [
+      -0.004356060487718912,
+      0.004744149882055752
+     ],
+     "Bonus Armor": [
+      -0.004356060487718912,
+      0.004744149882055752
      ],
      "Bonus Weapon Damage": [
-      2.189,
-      0.00439
+      3.344886073255923,
+      0.009200644861503552
+     ],
+     "Main Hand DPS": [
+      9.379485378459078,
+      0.02582620388272878
      ]
     },
     "DTPS": {
      "Agility": [
-      -1.2012,
-      0.076564
+      -0.343220126130976,
+      0.05898382920086408
      ],
      "Stamina": [
-      -0.030569,
-      0.044339
+      0.01201471105951162,
+      0.008347187270078982
+     ],
+     "Melee Hit Rating": [
+      -0.017607901813607066,
+      0.030925305418815652
      ],
      "Melee Crit Rating": [
-      -0.014311,
-      0.027973
+      0.0012179480409101383,
+      0.005736624438437124
      ],
      "Melee Haste Rating": [
-      0.045551,
-      0.048532
+      0.013181907413548829,
+      0.030093387173593427
      ],
      "Expertise Rating": [
-      -0.58294,
-      0.056283
+      -0.33612855724501634,
+      0.029956633469307895
      ],
      "Defense Rating": [
-      -3.5098,
-      0.09335
+      -0.8016122207450015,
+      0.07109725154189159
      ],
      "Dodge": [
-      -1.4818,
-      0.095696
+      -0.4765799683454528,
+      0.06873231981587928
      ],
      "Armor": [
-      -0.68157,
-      0.0017118
+      -0.03973533409544425,
+      0.001078726624251125
      ],
      "Bonus Armor": [
-      -0.71886,
-      0.0018216
+      -0.03973533409544425,
+      0.001078726624251125
      ]
     },
     "TMI": {
      "Agility": [
-      -0.069256,
-      0.022094
+      -2.4176467731658323e-05,
+      0.0031876128135248905
      ],
      "Stamina": [
-      -0.22491,
-      0.022139
+      -0.013474940583667027,
+      0.0005085787717583752
+     ],
+     "Melee Hit Rating": [
+      0.00043250602537437966,
+      0.0026090012445507908
      ],
      "Melee Crit Rating": [
-      -0.01704,
-      0.014754
+      0.00019060208147086887,
+      0.00028021340311116323
      ],
      "Melee Haste Rating": [
-      -0.0053566,
-      0.026048
+      0.003593871084569778,
+      0.0026536660539663985
      ],
      "Expertise Rating": [
-      -0.14218,
-      0.028216
+      -0.010831741814689502,
+      0.0025785314273618636
      ],
      "Defense Rating": [
-      -0.35037,
-      0.024326
+      -0.018089000310936326,
+      0.003922314266699846
      ],
      "Dodge": [
-      -0.029558,
-      0.024139
+      0.0005493504298095076,
+      0.0037503834535790497
      ],
      "Armor": [
-      -0.093628,
-      0.00035677
+      -0.001484926650282589,
+      7.52913806607393e-05
      ],
      "Bonus Armor": [
-      -0.098328,
-      0.00033653
+      -0.001484926650282589,
+      7.52913806607393e-05
      ]
     }
    }
   },
   "druid_cat": {
-   "page": "/foreversim/forever/druid/feralcat/",
+   "page": "/forever/druid/feralcat/",
    "setup": {
-    "presets": [
-     "Feral"
-    ],
-    "talents": "-5521002023132213051-05503"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Attack Power",
-    "Feral Attack Power",
     "Melee Hit Rating",
     "Melee Crit Rating",
     "Melee Haste Rating",
     "Armor Penetration",
     "Expertise Rating",
-    "Bonus Weapon Damage"
+    "Bonus Weapon Damage",
+    "Main Hand DPS"
    ],
    "metrics": {
     "DPS": {
      "Strength": [
-      0.26886,
-      0.00028069
+      0.6712447715021993,
+      0.001094905560158435
      ],
      "Agility": [
-      0.27709,
-      0.0068784
+      0.7292226057085525,
+      0.03600389509362965
      ],
      "Attack Power": [
-      0.12249,
-      0.00012765
-     ],
-     "Feral Attack Power": [
-      0.11941,
-      0.00013135
+      0.27765225428314066,
+      0.00043996900065596846
      ],
      "Melee Hit Rating": [
-      0.21736,
-      0.015702
+      0.6121881261208106,
+      0.06613975608364095
      ],
      "Melee Crit Rating": [
-      0.23278,
-      0.0083983
+      0.5761362775760658,
+      0.03427740754790004
      ],
      "Melee Haste Rating": [
-      0.1074,
-      0.023728
+      0.32010509954838695,
+      0.06487264811601665
      ],
      "Armor Penetration": [
-      0.038627,
-      5.471e-05
+      0.0982718011579251,
+      0.000255772060518839
      ],
      "Expertise Rating": [
-      0.21736,
-      0.015702
+      0.583383993655498,
+      0.06666168205105417
      ],
      "Bonus Weapon Damage": [
-      1.4739,
-      0.0015786
+      1.9618777842254922,
+      0.004322127655494049
+     ],
+     "Main Hand DPS": [
+      2.439782225003678,
+      0.005155075871753402
      ]
     }
    }
   },
   "druid_balance": {
-   "page": "/foreversim/forever/druid/balance/",
+   "page": "/forever/druid/balance/",
    "setup": {
-    "presets": [
-     "Balance"
-    ],
-    "talents": "5532220115001351--505302",
-    "spellHit": "10 (6.00%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
     "Arcane Spell Damage",
     "Nature Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spirit",
     "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.061722,
-      0.012596
+      0.08487299818676902,
+      0.04498581598433453
      ],
      "Spell Damage": [
-      0.47314,
-      0.00070645
+      0.7685591499271104,
+      0.0018052454690485587
      ],
      "Arcane Spell Damage": [
-      0.30419,
-      0.00061719
+      0.4940390645963752,
+      0.0015646365332585986
      ],
      "Nature Spell Damage": [
-      0.16895,
-      0.00027261
-     ],
-     "Spell Hit Rating": [
-      0.28369,
-      0.021244
-     ],
-     "Spell Crit Rating": [
-      0.21116,
-      0.011236
-     ],
-     "Spell Haste Rating": [
-      0.21753,
-      0.030297
+      0.27452008533073546,
+      0.0006798031526750196
      ],
      "Spirit": [
-      0.0028692,
-      0.0053484
+      -0.03497894096569282,
+      0.034848078819475554
+     ],
+     "Spell Hit Rating": [
+      0.9434143275165612,
+      0.07608499765929226
+     ],
+     "Spell Crit Rating": [
+      0.4744918069874467,
+      0.04118154928648113
+     ],
+     "Spell Haste Rating": [
+      0.6632441225911873,
+      0.07610917604655736
      ],
      "MP5": [
-      0.015778,
-      0.012662
+      0.01380943726377011,
+      0.06147695925883212
      ]
     }
    }
   },
   "hunter_mm": {
-   "page": "/foreversim/forever/hunter/dps/",
+   "page": "/forever/hunter/dps/",
    "setup": {
     "presets": [
-     "Marksmanship 0/39/12"
+     "MM"
     ],
-    "hit": "60 (7.00%)",
-    "talents": "-3050552301503151-50024001"
+    "note": "build preset MM"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Intellect",
+    "Spirit",
     "Attack Power",
     "Ranged Attack Power",
     "Melee Hit Rating",
@@ -744,67 +788,76 @@
     "Expertise Rating",
     "MP5",
     "Bonus Weapon Damage",
+    "Main Hand DPS",
+    "Off Hand DPS",
     "Ranged DPS"
    ],
    "metrics": {
     "DPS": {
      "Agility": [
-      0.39531,
-      0.0050431
+      0.7091349391718968,
+      0.014759815500062574
      ],
      "Intellect": [
-      0.49718,
-      0.011909
+      0.3604317153563482,
+      0.008039760604669745
+     ],
+     "Spirit": [
+      0.051191391970516135,
+      0.008745611208670756
      ],
      "Ranged Attack Power": [
-      0.15373,
-      0.00019326
+      0.23784059888381046,
+      0.00043202023397368523
      ],
      "Melee Hit Rating": [
-      0.3935,
-      0.023892
+      0.018769293549202735,
+      0.004026653613643015
      ],
      "Melee Crit Rating": [
-      0.30794,
-      0.0093412
+      0.658232130286395,
+      0.02324617183183363
      ],
      "Melee Haste Rating": [
-      -0.060117,
-      0.034412
+      0.48885087129864646,
+      0.07042352790904574
      ],
      "Armor Penetration": [
-      0.061954,
-      8.5119e-05
+      0.08450090796787021,
+      0.0002130803302469175
+     ],
+     "Expertise Rating": [
+      0.09181208343861694,
+      0.06866761473795065
      ],
      "MP5": [
-      0.45572,
-      0.01273
+      0.16217580905165402,
+      0.010642829604486422
      ],
      "Bonus Weapon Damage": [
-      0.65278,
-      0.00084594
+      0.7097402968650308,
+      0.0016983075325232068
      ],
      "Ranged DPS": [
-      2.1542,
-      0.0027916
+      2.342142979654599,
+      0.005604414857328064
      ]
     }
    }
   },
   "hunter_bm": {
-   "page": "/foreversim/forever/hunter/dps/",
+   "page": "/forever/hunter/dps/",
    "setup": {
     "presets": [
-     "Beast Mastery 35/16/0"
+     "BM"
     ],
-    "talents": "5520001505121251-0050551",
-    "hit": "60 (6.00%)"
+    "note": "build preset BM"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Intellect",
+    "Spirit",
     "Attack Power",
     "Ranged Attack Power",
     "Melee Hit Rating",
@@ -814,67 +867,80 @@
     "Expertise Rating",
     "MP5",
     "Bonus Weapon Damage",
+    "Main Hand DPS",
+    "Off Hand DPS",
     "Ranged DPS"
    ],
    "metrics": {
     "DPS": {
      "Agility": [
-      0.3496,
-      0.0036751
+      0.6273240952929098,
+      0.017809336916449977
      ],
      "Intellect": [
-      0.14217,
-      0.0003575
+      0.25941228882541756,
+      0.003789948235009075
+     ],
+     "Spirit": [
+      0.013072225307880981,
+      0.0030111641877035807
      ],
      "Ranged Attack Power": [
-      0.14283,
-      0.00017547
+      0.21254606573055462,
+      0.00041103056968156744
      ],
      "Melee Hit Rating": [
-      0.34215,
-      0.018238
+      0.0210116273395528,
+      0.003722592818000039
      ],
      "Melee Crit Rating": [
-      0.22534,
-      0.006773
+      0.6066390186080503,
+      0.027224864609199196
      ],
      "Melee Haste Rating": [
-      0.2488,
-      0.030391
+      0.42560300619080355,
+      0.06100955717978422
      ],
      "Armor Penetration": [
-      0.052979,
-      7.266e-05
+      0.07149867656757726,
+      0.00018904880594633426
+     ],
+     "Expertise Rating": [
+      0.29726174193427285,
+      0.06114130708356806
      ],
      "MP5": [
-      -0.0018418,
-      0.00061766
+      0.03737160909914076,
+      0.0051730910083092555
      ],
      "Bonus Weapon Damage": [
-      0.58828,
-      0.00076471
+      0.594750814271676,
+      0.001584011019925335
+     ],
+     "Main Hand DPS": [
+      0.2565964814725976,
+      0.0006973585888249944
      ],
      "Ranged DPS": [
-      1.9413,
-      0.0025235
+      1.96267768709653,
+      0.005227236365755372
      ]
     }
    }
   },
   "hunter_sv": {
-   "page": "/foreversim/forever/hunter/dps/",
+   "page": "/forever/hunter/dps/",
    "setup": {
     "presets": [
-     "Survival 0/15/36"
+     "SV"
     ],
-    "talents": "-005055-550230031051220151",
-    "hit": "60 (9.00%)"
+    "note": "build preset SV"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Intellect",
+    "Spirit",
     "Attack Power",
     "Ranged Attack Power",
     "Melee Hit Rating",
@@ -884,264 +950,260 @@
     "Expertise Rating",
     "MP5",
     "Bonus Weapon Damage",
+    "Main Hand DPS",
+    "Off Hand DPS",
     "Ranged DPS"
    ],
    "metrics": {
     "DPS": {
      "Agility": [
-      0.38071,
-      0.0037586
+      0.6977599069703542,
+      0.014165733825454292
      ],
      "Intellect": [
-      0.12424,
-      0.0014462
+      0.33312578915589086,
+      0.008741586103071427
+     ],
+     "Spirit": [
+      0.055984657379150406,
+      0.007404627362772082
      ],
      "Ranged Attack Power": [
-      0.13592,
-      0.00012805
+      0.22387444985613464,
+      0.00039450716436250846
+     ],
+     "Melee Hit Rating": [
+      0.02199899212440646,
+      0.004689115631813196
      ],
      "Melee Crit Rating": [
-      0.22653,
-      0.006902
+      0.512328766806506,
+      0.02154078027164086
      ],
      "Melee Haste Rating": [
-      0.27635,
-      0.023606
+      0.47459627918815955,
+      0.05098625193161241
      ],
      "Armor Penetration": [
-      0.052945,
-      5.7557e-05
+      0.08146777703988209,
+      0.0002042362353127704
+     ],
+     "MP5": [
+      0.15043815027011928,
+      0.009073568675773639
      ],
      "Bonus Weapon Damage": [
-      0.55971,
-      0.00056297
+      0.6853390993006717,
+      0.0016068064996223777
      ],
      "Ranged DPS": [
-      1.847,
-      0.0018578
+      2.2616190276922157,
+      0.005302461448755078
      ]
     }
    }
   },
   "mage_frost": {
-   "page": "/foreversim/forever/mage/dps/",
+   "page": "/forever/mage/dps/",
    "setup": {
     "presets": [
-     "Frost DPS",
-     "Auto"
+     "Frost Med"
     ],
-    "talents": "0502050030003--055500033100030024",
-    "spellHit": "20 (2.00%)"
+    "note": "build preset Frost Med"
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
     "Arcane Spell Damage",
     "Fire Spell Damage",
     "Frost Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
-    "Spirit",
     "Mana",
-    "MP5",
-    "Spell Hit Arcane",
-    "Spell Hit Fire",
-    "Spell Hit Frost"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.070113,
-      0.0057592
+      0.1843705551004389,
+      0.03011107229577923
      ],
      "Spell Damage": [
-      0.40268,
-      0.00068473
+      0.7032245167715728,
+      0.0018426480585846813
      ],
      "Frost Spell Damage": [
-      0.40268,
-      0.00068473
+      0.7032245167715728,
+      0.0018426480585846813
+     ],
+     "Spirit": [
+      0.10341503420673713,
+      0.03418685736691888
      ],
      "Spell Hit Rating": [
-      0.66675,
-      0.026607
+      1.146862462435756,
+      0.06930773887883852
      ],
      "Spell Crit Rating": [
-      0.29806,
-      0.011669
+      0.5148544253377999,
+      0.030905173137571795
      ],
      "Spell Haste Rating": [
-      0.53034,
-      0.016331
+      0.6831523540128753,
+      0.06777161086554731
+     ],
+     "Mana": [
+      0.0017651988501080497,
+      0.005419904332701079
+     ],
+     "MP5": [
+      0.13073680690838319,
+      0.039187218686244335
      ]
     }
    }
   },
   "mage_fire": {
-   "page": "/foreversim/forever/mage/dps/",
+   "page": "/forever/mage/dps/",
    "setup": {
     "presets": [
-     "Fire DPS",
-     "Auto"
+     "Fire"
     ],
-    "talents": "0502252000003-23550000130133051-",
-    "spellHit": "20 (2.00%)"
+    "note": "build preset Fire"
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
     "Arcane Spell Damage",
     "Fire Spell Damage",
     "Frost Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
-    "Spirit",
     "Mana",
-    "MP5",
-    "Spell Hit Arcane",
-    "Spell Hit Fire",
-    "Spell Hit Frost"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.21589,
-      0.032871
+      0.5087224762169897,
+      0.06962587053119872
      ],
      "Spell Damage": [
-      0.43388,
-      0.00098109
+      0.7058085109701628,
+      0.0017111900179152676
+     ],
+     "Arcane Spell Damage": [
+      0.08634756696432148,
+      0.0009377905632321352
      ],
      "Fire Spell Damage": [
-      0.43388,
-      0.00098109
-     ],
-     "Spell Hit Rating": [
-      0.50009,
-      0.038923
-     ],
-     "Spell Crit Rating": [
-      0.31188,
-      0.027414
-     ],
-     "Spell Haste Rating": [
-      0.26597,
-      0.056969
+      0.6194609440058414,
+      0.0017600220787418292
      ],
      "Spirit": [
-      0.10203,
-      0.029436
+      0.3013960700713173,
+      0.06673814543693188
+     ],
+     "Spell Crit Rating": [
+      0.7073800591191015,
+      0.06967082342537385
+     ],
+     "Spell Haste Rating": [
+      0.5908484043840372,
+      0.07049662705648481
      ],
      "Mana": [
-      0.005152,
-      0.011098
+      0.0204033866331832,
+      0.016030896120541593
      ],
      "MP5": [
-      0.13898,
-      0.034619
+      0.48448687508607935,
+      0.06684077259593414
      ]
     }
    }
   },
   "mage_arcane": {
-   "page": "/foreversim/forever/mage/dps/",
+   "page": "/forever/mage/dps/",
    "setup": {
     "presets": [
-     "Arcane DPS",
-     "Auto"
+     "Arcane"
     ],
-    "talents": "050215003100311531-2305003202003-",
-    "spellHit": "20 (2.00%)"
+    "note": "build preset Arcane"
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
     "Arcane Spell Damage",
     "Fire Spell Damage",
     "Frost Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
-    "Spirit",
     "Mana",
-    "MP5",
-    "Spell Hit Arcane",
-    "Spell Hit Fire",
-    "Spell Hit Frost"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.079489,
-      0.0059316
+      0.5018332499535181,
+      0.05519572137906038
      ],
      "Spell Damage": [
-      0.41096,
-      0.00068691
+      0.5592292765806194,
+      0.0012831158710465082
      ],
      "Arcane Spell Damage": [
-      0.37964,
-      0.00096652
+      0.4969600016422133,
+      0.0012527575138006686
      ],
-     "Frost Spell Damage": [
-      0.031315,
-      0.00045887
-     ],
-     "Spell Hit Rating": [
-      0.4839,
-      0.020844
-     ],
-     "Spell Crit Rating": [
-      0.24459,
-      0.0077301
-     ],
-     "Spell Haste Rating": [
-      0.29797,
-      0.0085923
+     "Fire Spell Damage": [
+      0.06226927493840623,
+      0.00023552584733572938
      ],
      "Spirit": [
-      0.016237,
-      0.0045964
+      0.10739757835192076,
+      0.05334954782975951
+     ],
+     "Spell Crit Rating": [
+      0.38936021835055845,
+      0.036130366054719906
+     ],
+     "Spell Haste Rating": [
+      0.4086736593317339,
+      0.05574923173772508
      ],
      "Mana": [
-      0.0003266,
-      0.00075493
+      0.008919255470815016,
+      0.012490529975491271
      ],
      "MP5": [
-      0.022892,
-      0.005828
+      0.08812727602873625,
+      0.0521463358513929
      ]
     }
    }
   },
   "paladin_protection": {
-   "page": "/foreversim/forever/paladin/protection/",
+   "page": "/forever/paladin/protection/",
    "setup": {
-    "presets": [],
-    "talents": "55003-5530513321301501",
-    "hit": "127 (15.70%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Stamina",
-    "Intellect",
     "Spell Damage",
+    "Holy Spell Damage",
+    "Attack Power",
     "Spell Hit Rating",
     "Spell Crit Rating",
-    "Attack Power",
-    "Melee Hit Rating",
-    "Melee Crit Rating",
-    "Melee Haste Rating",
+    "Spell Haste Rating",
     "Armor Penetration",
     "Expertise Rating",
     "Defense Rating",
@@ -1156,482 +1218,481 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.15311,
-      0.00034457
+      0.21041865542842855,
+      0.0006426064025427124
      ],
      "Agility": [
-      0.14063,
-      0.017884
-     ],
-     "Stamina": [
-      -0.00077329,
-      0.0015014
-     ],
-     "Intellect": [
-      0.0016592,
-      0.0010565
+      0.1394597685768683,
+      0.011596391074167725
      ],
      "Spell Damage": [
-      0.25764,
-      0.0004256
+      0.2520716657599986,
+      0.00046129021215834796
      ],
-     "Spell Hit Rating": [
-      0.014625,
-      0.0012846
-     ],
-     "Spell Crit Rating": [
-      0.0037054,
-      0.00052692
+     "Holy Spell Damage": [
+      0.2520716657599986,
+      0.00046129021215834796
      ],
      "Attack Power": [
-      0.069596,
-      0.00015662
+      0.09564484337655849,
+      0.0002920938193376744
      ],
-     "Melee Crit Rating": [
-      0.20801,
-      0.0056938
+     "Spell Hit Rating": [
+      0.1802207604004456,
+      0.011577497318074847
      ],
-     "Melee Haste Rating": [
-      0.20925,
-      0.022018
+     "Spell Crit Rating": [
+      0.2438807792594623,
+      0.009631147376155258
+     ],
+     "Spell Haste Rating": [
+      0.26967960827413334,
+      0.011403314965150563
      ],
      "Armor Penetration": [
-      0.01945,
-      4.861e-05
+      0.01660500685434812,
+      6.230187424286641e-05
      ],
      "Expertise Rating": [
-      0.44447,
-      0.022948
+      0.6736356008729314,
+      0.01178327695274386
      ],
      "Defense Rating": [
-      0.018032,
-      0.023438
+      -0.04912773991705759,
+      0.011473915352892789
      ],
      "Block Rating": [
-      0.31896,
-      0.022176
-     ],
-     "Block Value": [
-      -0.00015178,
-      0.00038463
+      0.1807828911019298,
+      0.011487034250216799
      ],
      "Dodge": [
-      -0.010118,
-      0.020441
+      -0.03735381016902743,
+      0.011511495186055702
      ],
      "Parry": [
-      0.011165,
-      0.018092
-     ],
-     "Armor": [
-      -7.9686e-05,
-      0.00016122
-     ],
-     "Bonus Armor": [
-      -7.9686e-05,
-      0.00016122
+      -0.010201480484640183,
+      0.011343807173287623
      ],
      "Main Hand DPS": [
-      0.97434,
-      0.0021927
+      1.2779407015825748,
+      0.003998936697126667
      ]
     },
     "TPS": {
      "Strength": [
-      0.16308,
-      0.00035644
+      0.4798957864156281,
+      0.0014295618166335425
      ],
      "Agility": [
-      0.17734,
-      0.025106
+      0.39639635935069023,
+      0.047961020204799615
      ],
      "Stamina": [
-      0.15034,
-      0.0020897
-     ],
-     "Intellect": [
-      0.075843,
-      0.0053654
+      -8.535058275729171e-05,
+      0.00014184431803910055
      ],
      "Spell Damage": [
-      0.40281,
-      0.00058972
+      0.9187267999871617,
+      0.001754885883583389
      ],
-     "Spell Hit Rating": [
-      0.025952,
-      0.0023009
-     ],
-     "Spell Crit Rating": [
-      0.04023,
-      0.0088471
+     "Holy Spell Damage": [
+      0.9187267999871617,
+      0.001754885883583389
      ],
      "Attack Power": [
-      0.074129,
-      0.00016202
+      0.21834256997887194,
+      0.0006503955455319637
      ],
-     "Melee Crit Rating": [
-      0.26968,
-      0.0076177
+     "Spell Hit Rating": [
+      0.6514184435610304,
+      0.04654082701188965
      ],
-     "Melee Haste Rating": [
-      0.25169,
-      0.029682
+     "Spell Crit Rating": [
+      0.7572105339615034,
+      0.03622341729731457
+     ],
+     "Spell Haste Rating": [
+      0.8759029872892711,
+      0.04777438742695165
      ],
      "Armor Penetration": [
-      0.01945,
-      4.861e-05
+      0.029889012337826634,
+      0.00011214337363715953
      ],
      "Expertise Rating": [
-      0.53655,
-      0.030614
+      2.109161606996035,
+      0.047881858481057124
      ],
      "Defense Rating": [
-      0.050116,
-      0.033684
+      -0.20679324139692157,
+      0.047702746488452914
      ],
      "Block Rating": [
-      0.61273,
-      0.030634
+      0.6452392193045017,
+      0.04789202754395513
      ],
      "Block Value": [
-      -0.00012982,
-      0.00040641
+      -0.012348868941364752,
+      0.0009441612827041714
      ],
      "Dodge": [
-      -0.020127,
-      0.028887
+      -0.1493871743393699,
+      0.0477925945319631
      ],
      "Parry": [
-      0.0064953,
-      0.025657
+      -0.06585967969491946,
+      0.047444749333557454
      ],
      "Armor": [
-      -0.000157,
-      0.00021377
+      -0.0018832811870013804,
+      0.00013055034461759835
      ],
      "Bonus Armor": [
-      -0.00016223,
-      0.00021368
+      -0.0018832811870013804,
+      0.00013055034461759835
      ],
      "Main Hand DPS": [
-      1.0378,
-      0.0022682
+      2.785202707809844,
+      0.008231652624777444
      ]
     },
     "DTPS": {
      "Strength": [
-      -0.012181,
-      5.9358e-05
+      -0.007552028775240541,
+      0.0004018737983852964
      ],
      "Agility": [
-      -1.4045,
-      0.098354
+      -0.385326521037638,
+      0.01941684261623351
      ],
      "Stamina": [
-      0.005327,
-      0.0077831
+      -0.0013995600892902078,
+      0.0005708774080832301
      ],
-     "Intellect": [
-      -0.002492,
-      0.0037142
+     "Spell Damage": [
+      -0.021988787421279632,
+      0.00012874348482013072
      ],
-     "Melee Haste Rating": [
-      -0.091853,
-      0.092376
+     "Holy Spell Damage": [
+      -0.021988787421279632,
+      0.00012874348482013072
+     ],
+     "Spell Hit Rating": [
+      -0.0003854464602209191,
+      0.008777090573647383
+     ],
+     "Spell Crit Rating": [
+      -0.014891195659091394,
+      0.005288949485361583
+     ],
+     "Spell Haste Rating": [
+      -0.06367001158705878,
+      0.014934520901626749
      ],
      "Expertise Rating": [
-      -0.32861,
-      0.099371
+      -0.28396771848685726,
+      0.015545077697922214
      ],
      "Defense Rating": [
-      -2.9854,
-      0.14268
+      -0.8705628904600938,
+      0.021196095824746193
      ],
      "Block Rating": [
-      -0.046926,
-      0.13029
+      -0.03400992687516225,
+      0.020215020693507137
      ],
      "Block Value": [
-      -0.22159,
-      0.0010916
+      -0.19635274815625406,
+      0.001559665751870736
      ],
      "Dodge": [
-      -1.4964,
-      0.11852
+      -0.461833376010565,
+      0.020402226529235703
      ],
      "Parry": [
-      -1.1714,
-      0.10636
+      -0.356491879632549,
+      0.020694509178231346
      ],
      "Armor": [
-      -0.28666,
-      0.001
+      -0.031376525456372505,
+      0.00017100421696534236
      ],
      "Bonus Armor": [
-      -0.26053,
-      0.00097821
+      -0.031376525456372505,
+      0.00017100421696534236
      ]
     },
     "TMI": {
      "Strength": [
-      -0.0011358,
-      1.9547e-05
+      -0.0003111667839748694,
+      2.276442054962566e-05
      ],
      "Agility": [
-      -0.088546,
-      0.048357
+      -0.010677506134535173,
+      0.0059503962819608324
      ],
      "Stamina": [
-      -0.58159,
-      0.0042378
+      -0.06027786313748467,
+      0.0011804170856327123
      ],
-     "Intellect": [
-      -4.7595e-05,
-      0.00016914
+     "Spell Damage": [
+      -0.0016462424359135856,
+      3.544127375303341e-05
      ],
-     "Melee Haste Rating": [
-      0.020399,
-      0.050208
+     "Holy Spell Damage": [
+      -0.0016462424359135856,
+      3.544127375303341e-05
+     ],
+     "Spell Hit Rating": [
+      -0.00020425699501725556,
+      0.00438482969002899
+     ],
+     "Spell Crit Rating": [
+      -0.0006712489535803261,
+      0.0016409363620380442
+     ],
+     "Spell Haste Rating": [
+      -0.01041488048083044,
+      0.00455574987683278
      ],
      "Expertise Rating": [
-      -0.084258,
-      0.052706
+      -0.035383362302290736,
+      0.004892772905308443
      ],
      "Defense Rating": [
-      -0.31434,
-      0.069827
+      -0.05205037786377714,
+      0.006484429727785269
      ],
      "Block Rating": [
-      -0.015531,
-      0.074432
+      -0.0019131363140918285,
+      0.0070329867795034745
      ],
      "Block Value": [
-      -0.02067,
-      0.00035893
+      -0.008066119320635284,
+      0.0002899344151186019
      ],
      "Dodge": [
-      -0.071907,
-      0.058742
+      -0.006201691348419412,
+      0.0062578376377843
      ],
      "Parry": [
-      -0.032141,
-      0.05207
+      -0.008160968660715912,
+      0.006415805402951176
      ],
      "Armor": [
-      -0.051831,
-      0.00045581
+      -0.003300973071244176,
+      6.675602146763063e-05
      ],
      "Bonus Armor": [
-      -0.047156,
-      0.00045168
+      -0.003300973071244176,
+      6.675602146763063e-05
      ]
     }
    }
   },
   "paladin_retribution": {
-   "page": "/foreversim/forever/paladin/retribution/",
+   "page": "/forever/paladin/retribution/",
    "setup": {
-    "presets": [],
-    "talents": "550030022001--05225231001330321",
-    "hit": "137 (13.70%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Intellect",
     "Spell Damage",
+    "Holy Spell Damage",
     "Attack Power",
     "Melee Hit Rating",
     "Melee Crit Rating",
     "Melee Haste Rating",
     "Armor Penetration",
     "Expertise Rating",
-    "Mana",
-    "Main Hand DPS",
-    "Off Hand DPS"
+    "MP5",
+    "Main Hand DPS"
    ],
    "metrics": {
     "DPS": {
      "Strength": [
-      0.26422,
-      0.00043828
+      0.481842952120021,
+      0.0019325081353305806
      ],
      "Agility": [
-      0.26159,
-      0.0074323
+      0.3747974151677908,
+      0.019193212475455107
      ],
      "Intellect": [
-      0.67214,
-      0.019205
+      0.29694981233236983,
+      0.002124546771800889
      ],
      "Spell Damage": [
-      0.38874,
-      0.00051246
+      0.3901259392265756,
+      0.0010619092133024237
+     ],
+     "Holy Spell Damage": [
+      0.3174732046624697,
+      0.0007423068610767198
      ],
      "Attack Power": [
-      0.11009,
-      0.00018262
+      0.20076789671667558,
+      0.0008052117230545657
+     ],
+     "Melee Hit Rating": [
+      0.1910311934861245,
+      0.019662771205416433
      ],
      "Melee Crit Rating": [
-      0.33881,
-      0.0084185
+      0.5453762157631464,
+      0.019036760764499457
      ],
      "Melee Haste Rating": [
-      0.33948,
-      0.041178
+      0.4994000212934421,
+      0.020039712290761215
      ],
      "Armor Penetration": [
-      0.030475,
-      5.6256e-05
+      0.044780706973709825,
+      0.00022263194884509095
      ],
      "Expertise Rating": [
-      0.42459,
-      0.021878
+      1.0975988760619986,
+      0.020034784401063294
      ],
-     "Mana": [
-      0.016555,
-      0.0046248
+     "MP5": [
+      0.0003760869182360125,
+      0.005542709362067863
      ],
      "Main Hand DPS": [
-      1.4281,
-      0.0024334
+      2.838475055959241,
+      0.011298561784617389
      ]
     }
    }
   },
   "priest_shadow": {
-   "page": "/foreversim/forever/priest/dps/",
+   "page": "/forever/priest/dps/",
    "setup": {
     "presets": [
-     "Shadow (talents)"
+     "Shadow"
     ],
-    "talents": "005300231303--505120501201300051",
-    "spellHit": "10 (1.00%)"
+    "note": "build preset Shadow"
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
     "Holy Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spirit",
     "Mana",
-    "MP5",
-    "Spell Hit Shadow"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.086319,
-      0.0046717
+      0.1463748102230689,
+      0.01252312065511409
      ],
      "Spell Damage": [
-      0.3688,
-      0.00034628
+      0.552644891035034,
+      0.0008541288547809537
      ],
      "Shadow Spell Damage": [
-      0.3688,
-      0.00034628
+      0.552644891035034,
+      0.0008541288547809537
+     ],
+     "Spirit": [
+      0.01552687663389754,
+      0.013535923279847834
      ],
      "Spell Hit Rating": [
-      0.41039,
-      0.017675
+      0.6253754013391066,
+      0.0542280160341163
      ],
      "Spell Crit Rating": [
-      0.32982,
-      0.0088145
+      0.5544451652765778,
+      0.02157124093620898
      ],
      "Spell Haste Rating": [
-      0.19391,
-      0.011331
+      -0.023312377541160372,
+      0.03991930088882757
+     ],
+     "MP5": [
+      0.010236079423049388,
+      0.018931225893885763
      ]
     }
    }
   },
   "priest_smite": {
-   "page": "/foreversim/forever/priest/smite/",
+   "page": "/forever/priest/dps/",
    "setup": {
     "presets": [
-     "Smite (talents)"
+     "Smite EP preset"
     ],
-    "talents": "515330031305001001-30505113002",
-    "spellHit": "70 (7.00%)"
+    "note": "wowsims/forever master 2026-12-15 ui/specs/priest/dps/presets.ts SmiteEpWeights (the Smite sim page is gone from the current site), approximate"
    },
-   "iterations": 5000,
+   "approximate": true,
    "included": [
     "Intellect",
     "Spell Damage",
     "Holy Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spirit",
-    "Mana",
-    "MP5",
-    "Spell Hit Shadow"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.62448,
-      0.012005
+      0.58,
+      0.0
      ],
      "Spell Damage": [
-      0.37075,
-      0.00051284
+      1.0,
+      0.0
      ],
      "Holy Spell Damage": [
-      0.32852,
-      0.00044343
+      0.81,
+      0.0
      ],
      "Shadow Spell Damage": [
-      0.04223,
-      0.00011087
-     ],
-     "Spell Hit Rating": [
-      0.064819,
-      0.0087218
-     ],
-     "Spell Crit Rating": [
-      0.12439,
-      0.0040244
-     ],
-     "Spell Haste Rating": [
-      -0.28844,
-      0.015182
+      0.19,
+      0.0
      ],
      "Spirit": [
-      0.26422,
-      0.010303
+      0.57,
+      0.0
      ],
-     "Mana": [
-      -0.018965,
-      0.0081099
+     "Spell Hit Rating": [
+      0.37,
+      0.0
+     ],
+     "Spell Crit Rating": [
+      0.32,
+      0.0
+     ],
+     "Spell Haste Rating": [
+      0.43,
+      0.0
      ],
      "MP5": [
-      0.6885,
-      0.012816
+      1.46,
+      0.0
      ]
     }
    }
   },
   "rogue_backstab": {
-   "page": "/foreversim/forever/rogue/dps/",
+   "page": "/forever/rogue/dps/",
    "setup": {
     "presets": [
-     "Backstab Pre-BiS",
-     "Backstab (talents)"
+     "Combat BS"
     ],
-    "talents": "005302005-30230320201515231-102",
-    "hit": "53 (8.30%)",
-    "note": "gear Backstab Pre-BiS, talents Backstab, rotation Auto"
+    "note": "build preset Combat BS"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -1649,64 +1710,60 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.21688,
-      0.00024315
+      0.36180930266487643,
+      0.0006117814146835231
      ],
      "Agility": [
-      0.37958,
-      0.005665
+      0.587466659887778,
+      0.012654063516448742
      ],
      "Attack Power": [
-      0.19716,
-      0.00022105
+      0.32891754787715966,
+      0.000556164922439364
      ],
      "Melee Hit Rating": [
-      0.35661,
-      0.023792
+      0.6009699620354806,
+      0.032690521773433553
      ],
      "Melee Crit Rating": [
-      0.30648,
-      0.0077014
+      0.4804770897225541,
+      0.014884610517454188
      ],
      "Melee Haste Rating": [
-      0.31647,
-      0.028686
+      0.4945825214074311,
+      0.0326931856540519
      ],
      "Armor Penetration": [
-      0.078927,
-      0.00010376
+      0.127419165110071,
+      0.000265372190588226
      ],
      "Expertise Rating": [
-      0.36277,
-      0.024229
+      0.7353638651351512,
+      0.03277478521563853
      ],
      "Bonus Weapon Damage": [
-      2.286,
-      0.0025553
+      3.703477687683021,
+      0.006899752014716788
      ],
      "Main Hand DPS": [
-      1.9784,
-      0.0027431
+      2.70169444145158,
+      0.00623262285629335
      ],
      "Off Hand DPS": [
-      0.70598,
-      0.0012462
+      1.2928215484502856,
+      0.003531763047789259
      ]
     }
    }
   },
   "rogue_ss": {
-   "page": "/foreversim/forever/rogue/dps/",
+   "page": "/forever/rogue/dps/",
    "setup": {
     "presets": [
-     "Sinister Strike Pre-BiS",
-     "Sinister Strike (talents)"
+     "Combat SS"
     ],
-    "talents": "00530310501-32003311201515231",
-    "hit": "43 (7.30%)",
-    "note": "gear Sinister Strike Pre-BiS, talents Sinister Strike, rotation Auto"
+    "note": "build preset Combat SS"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -1724,64 +1781,60 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.2302,
-      0.00031957
+      0.41359035930584526,
+      0.0008175680077783521
      ],
      "Agility": [
-      0.40583,
-      0.0058041
+      0.703392834875568,
+      0.015626642484808745
      ],
      "Attack Power": [
-      0.20927,
-      0.00029052
+      0.37599123573258636,
+      0.0007432436434351103
      ],
      "Melee Hit Rating": [
-      0.48445,
-      0.035657
+      0.6522220464243377,
+      0.03753556780174583
      ],
      "Melee Crit Rating": [
-      0.33077,
-      0.0078532
+      0.5869218772074405,
+      0.01885988497003549
      ],
      "Melee Haste Rating": [
-      0.27248,
-      0.041795
+      0.5162928704455083,
+      0.03748810386894749
      ],
      "Armor Penetration": [
-      0.078906,
-      0.00011652
+      0.1396190034028361,
+      0.0003160539204138108
      ],
      "Expertise Rating": [
-      0.48445,
-      0.035657
+      0.8180046292397825,
+      0.03756782642806651
      ],
      "Bonus Weapon Damage": [
-      1.6202,
-      0.002149
+      3.1118319860450616,
+      0.005958062499817432
      ],
      "Main Hand DPS": [
-      2.3064,
-      0.0038265
+      3.604910539756356,
+      0.009658568998060125
      ],
      "Off Hand DPS": [
-      0.66713,
-      0.001418
+      1.2811910569232945,
+      0.0035970601077458344
      ]
     }
    }
   },
   "rogue_mutilate": {
-   "page": "/foreversim/forever/rogue/dps/",
+   "page": "/forever/rogue/dps/",
    "setup": {
     "presets": [
-     "Backstab Pre-BiS",
-     "Mutilate (talents)"
+     "Asn Muti"
     ],
-    "talents": "00530310551021051-302303202004",
-    "hit": "53 (8.30%)",
-    "note": "gear Backstab Pre-BiS, talents Mutilate, rotation Auto"
+    "note": "build preset Asn Muti"
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
@@ -1799,426 +1852,423 @@
    "metrics": {
     "DPS": {
      "Strength": [
-      0.18476,
-      0.00022571
+      0.3446318920417037,
+      0.0007199381822503021
      ],
      "Agility": [
-      0.35182,
-      0.0097848
+      0.6194566712131898,
+      0.028603144549877908
      ],
      "Attack Power": [
-      0.16796,
-      0.00020519
+      0.3133017200379096,
+      0.0006544892565912634
      ],
      "Melee Hit Rating": [
-      0.50394,
-      0.032092
+      0.5796288752043861,
+      0.03129649879159954
      ],
      "Melee Crit Rating": [
-      0.3212,
-      0.01364
+      0.5910972240305342,
+      0.031129660366010375
      ],
      "Melee Haste Rating": [
-      0.28311,
-      0.038685
+      0.42603590024250493,
+      0.03122434458567876
      ],
      "Armor Penetration": [
-      0.07066,
-      0.00010314
+      0.12904673448757606,
+      0.000367678178393433
      ],
      "Expertise Rating": [
-      0.57034,
-      0.033779
+      0.8174940515405393,
+      0.031321009724537385
      ],
      "Bonus Weapon Damage": [
-      2.0614,
-      0.0024251
+      3.027584018108646,
+      0.006263956810606176
      ],
      "Main Hand DPS": [
-      1.3516,
-      0.0023669
+      2.300258404039432,
+      0.006564759508743531
      ],
      "Off Hand DPS": [
-      0.7538,
-      0.0012093
+      0.8779838645386554,
+      0.002096300968247685
      ]
     }
    }
   },
   "shaman_elemental": {
-   "page": "/foreversim/forever/shaman/elemental/",
+   "page": "/forever/shaman/elemental/",
    "setup": {
-    "presets": [],
-    "talents": "5505301300103051--503352001",
-    "spellHit": "110 (11.00%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Intellect",
     "Spell Damage",
+    "Fire Spell Damage",
     "Nature Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "MP5",
-    "Spell Hit Nature"
+    "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.24707,
-      0.010121
+      0.16896182629103107,
+      0.04480356527818502
      ],
      "Spell Damage": [
-      0.46989,
-      0.00062624
+      0.6995366961362375,
+      0.0013403764001935746
+     ],
+     "Fire Spell Damage": [
+      0.07461997950499863,
+      0.00016801793167834647
      ],
      "Nature Spell Damage": [
-      0.32659,
-      0.00054972
+      0.6249167166312386,
+      0.001338075691958353
+     ],
+     "Spirit": [
+      0.0411221940483086,
+      0.03661248220232032
      ],
      "Spell Hit Rating": [
-      0.53728,
-      0.032707
+      0.6183452063428484,
+      0.06957021732830838
      ],
      "Spell Crit Rating": [
-      0.28362,
-      0.0089722
+      0.47632864546980397,
+      0.0302314704189755
      ],
      "Spell Haste Rating": [
-      0.32511,
-      0.040047
+      0.6724314828748713,
+      0.0690752342479485
      ],
      "MP5": [
-      0.39937,
-      0.016434
+      0.11773184757977938,
+      0.05109825771313745
      ]
     }
    }
   },
   "shaman_enhancement": {
-   "page": "/foreversim/forever/shaman/enhancement/",
+   "page": "/forever/shaman/enhancement/",
    "setup": {
-    "presets": [],
-    "talents": "5505301-053030031005112251",
-    "hit": "97 (9.70%)"
+    "presets": []
    },
-   "iterations": 5000,
    "included": [
     "Strength",
     "Agility",
     "Intellect",
     "Spell Damage",
+    "Fire Spell Damage",
     "Nature Spell Damage",
-    "Spell Hit Rating",
-    "Spell Crit Rating",
+    "Spirit",
     "Attack Power",
     "Melee Hit Rating",
     "Melee Crit Rating",
     "Melee Haste Rating",
     "Armor Penetration",
     "Expertise Rating",
-    "Main Hand DPS",
-    "Off Hand DPS"
+    "Main Hand DPS"
    ],
    "metrics": {
     "DPS": {
      "Strength": [
-      0.42151,
-      0.00088858
+      0.45032391465438126,
+      0.002016714432286893
      ],
      "Agility": [
-      0.23601,
-      0.012318
+      0.3120607592880652,
+      0.020236540875665263
      ],
      "Intellect": [
-      0.32334,
-      0.0047956
+      0.44957962863073125,
+      0.020060162912927074
      ],
      "Spell Damage": [
-      0.19812,
-      0.00043557
+      0.39788675123355993,
+      0.0011795597411876787
+     ],
+     "Fire Spell Damage": [
+      0.151588948901457,
+      0.0006030723903175067
      ],
      "Nature Spell Damage": [
-      0.15308,
-      0.00030003
+      0.20532556973260102,
+      0.0008485375475778187
      ],
-     "Spell Hit Rating": [
-      0.15365,
-      0.0084298
-     ],
-     "Spell Crit Rating": [
-      0.049861,
-      0.002044
+     "Spirit": [
+      0.003119486519978932,
+      0.01924799749507267
      ],
      "Attack Power": [
-      0.21075,
-      0.00044429
-     ],
-     "Melee Hit Rating": [
-      0.44561,
-      0.03556
+      0.2046926884792646,
+      0.0009166883783122564
      ],
      "Melee Crit Rating": [
-      0.33191,
-      0.014846
+      0.6328662795187022,
+      0.020379195252911996
      ],
      "Melee Haste Rating": [
-      0.37178,
-      0.039504
+      0.7299565590833135,
+      0.02046330884973705
      ],
      "Armor Penetration": [
-      0.07227,
-      0.00016405
+      0.07332252601243085,
+      0.0003531309200102339
      ],
      "Expertise Rating": [
-      0.68075,
-      0.03836
+      0.99089207605878,
+      0.02044500719704316
      ],
      "Main Hand DPS": [
-      2.1545,
-      0.0056107
-     ],
-     "Off Hand DPS": [
-      0.74423,
-      0.0024923
+      2.865926165525712,
+      0.012829997545809466
      ]
     }
    }
   },
   "warlock_dsruin": {
-   "page": "/foreversim/forever/warlock/dps/",
+   "page": "/forever/warlock/dps/",
    "setup": {
-    "presets": [],
-    "talents": "233500201332-0340003001-0550105",
-    "spellHit": "10 (4.00%)",
-    "note": "default: talents DS/Ruin 24/11/16, rotation Auto, default gear"
+    "presets": [
+     "SM/Ruin"
+    ],
+    "note": "build preset SM/Ruin"
    },
-   "iterations": 5000,
    "included": [
     "Stamina",
     "Intellect",
     "Spell Damage",
     "Fire Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
     "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.22453,
-      0.034268
+      0.26553777407589485,
+      0.07014397177349826
      ],
      "Spell Damage": [
-      0.53371,
-      0.00091832
+      0.715756482670806,
+      0.002166328890084823
      ],
      "Fire Spell Damage": [
-      0.061149,
-      0.00012168
+      0.06627353603059812,
+      0.00021855354807143147
      ],
      "Shadow Spell Damage": [
-      0.47256,
-      0.00090273
+      0.6494829466402073,
+      0.0021628030594022245
+     ],
+     "Spirit": [
+      0.08761008959113527,
+      0.07074486341665696
      ],
      "Spell Hit Rating": [
-      0.51142,
-      0.038303
+      0.6777717631988609,
+      0.07155344766020162
      ],
      "Spell Crit Rating": [
-      0.4037,
-      0.014576
+      0.6250742242376995,
+      0.05629480343159298
      ],
      "Spell Haste Rating": [
-      0.33221,
-      0.053132
+      0.5221055887566335,
+      0.07147882173332418
      ],
      "MP5": [
-      0.15954,
-      0.03336
+      0.19413288441145174,
+      0.07029020002546463
      ]
     }
    }
   },
   "warlock_demonology": {
-   "page": "/foreversim/forever/warlock/dps/",
+   "page": "/forever/warlock/dps/",
    "setup": {
     "presets": [
-     "Demonic Pact 2/31/18 (build)"
+     "Demo (Shadow Brand)"
     ],
-    "talents": "113-0005003221220311351-0550005",
-    "spellHit": "10 (2.00%)",
-    "note": "build Demonic Pact 2/31/18 (talents, rotation, pet options), default gear"
+    "note": "build preset Demo (Shadow Brand)"
    },
-   "iterations": 5000,
    "included": [
     "Stamina",
     "Intellect",
     "Spell Damage",
     "Fire Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
     "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.18236,
-      0.034774
+      0.3054416052427498,
+      0.07856469030768001
      ],
      "Spell Damage": [
-      0.46809,
-      0.00085343
+      0.8003651613186918,
+      0.00236746074811753
      ],
      "Fire Spell Damage": [
-      0.060162,
-      0.00012915
+      0.07241922931870193,
+      0.00036612321511040913
      ],
      "Shadow Spell Damage": [
-      0.40793,
-      0.00083122
+      0.7279459319999902,
+      0.0023934315107263077
+     ],
+     "Spirit": [
+      0.14409102583242098,
+      0.07823379620358589
      ],
      "Spell Hit Rating": [
-      0.44492,
-      0.035935
+      1.0620666860097931,
+      0.07982432991589777
      ],
      "Spell Crit Rating": [
-      0.31945,
-      0.013891
+      0.5590901169893798,
+      0.049969211325296345
      ],
      "Spell Haste Rating": [
-      0.32633,
-      0.058304
+      0.6960621737639726,
+      0.07962592781588444
      ],
      "MP5": [
-      0.12693,
-      0.033247
+      0.2789994791973873,
+      0.07805822205555253
      ]
     }
    }
   },
   "warlock_affliction": {
-   "page": "/foreversim/forever/warlock/dps/",
+   "page": "/forever/warlock/dps/",
    "setup": {
     "presets": [
-     "Deep Affliction 35/0/16 (build)"
+     "Aff (Wrack)"
     ],
-    "talents": "2535002013521105--05000551",
-    "note": "build Deep Affliction 35/0/16 (talents, rotation, pet options), default gear"
+    "note": "build preset Aff (Wrack)"
    },
-   "iterations": 5000,
    "included": [
     "Stamina",
     "Intellect",
     "Spell Damage",
     "Fire Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
     "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.14116,
-      0.029144
+      0.23902170894680752,
+      0.06203002510026062
      ],
      "Spell Damage": [
-      0.46202,
-      0.00077364
-     ],
-     "Fire Spell Damage": [
-      0.064343,
-      0.00014198
+      0.8076353627345789,
+      0.0015146917859288666
      ],
      "Shadow Spell Damage": [
-      0.39768,
-      0.00075039
+      0.8076353627345789,
+      0.0015146917859288666
+     ],
+     "Spirit": [
+      0.02110019583107778,
+      0.021588811316858237
      ],
      "Spell Hit Rating": [
-      0.3825,
-      0.033048
+      0.47970292325942054,
+      0.0805242009464996
      ],
      "Spell Crit Rating": [
-      0.32618,
-      0.011775
+      0.5979988383277217,
+      0.020234660266885012
      ],
      "Spell Haste Rating": [
-      0.37034,
-      0.050189
+      0.34233220898915767,
+      0.07602547788441065
      ],
      "MP5": [
-      0.083744,
-      0.027471
+      0.25564467837784804,
+      0.06614500412021375
      ]
     }
    }
   },
   "warlock_destruction": {
-   "page": "/foreversim/forever/warlock/dps/",
+   "page": "/forever/warlock/dps/",
    "setup": {
     "presets": [
-     "Shadow and Flame 13/11/27 (build)"
+     "Destro"
     ],
-    "talents": "25501-0025003001-055035510010002",
-    "spellHit": "10 (6.00%)",
-    "note": "build Shadow and Flame 13/11/27 (talents, rotation, pet options), default gear"
+    "note": "build preset Destro"
    },
-   "iterations": 5000,
    "included": [
     "Stamina",
     "Intellect",
     "Spell Damage",
     "Fire Spell Damage",
     "Shadow Spell Damage",
+    "Spirit",
     "Spell Hit Rating",
     "Spell Crit Rating",
     "Spell Haste Rating",
-    "Spell Piercing",
     "MP5"
    ],
    "metrics": {
     "DPS": {
      "Intellect": [
-      0.19818,
-      0.030747
+      0.21655263228395452,
+      0.07491316101665298
      ],
      "Spell Damage": [
-      0.5006,
-      0.00080292
+      0.7573299157720251,
+      0.0017219927790845086
      ],
      "Fire Spell Damage": [
-      0.068786,
-      0.00013174
+      0.494027989840396,
+      0.0013497963566355634
      ],
      "Shadow Spell Damage": [
-      0.43182,
-      0.0007883
+      0.2633019259316287,
+      0.0010262520525279404
+     ],
+     "Spirit": [
+      0.08569085566171047,
+      0.07373713419857668
      ],
      "Spell Hit Rating": [
-      0.50411,
-      0.0361
+      0.8100762052486103,
+      0.07421227859372534
      ],
      "Spell Crit Rating": [
-      0.33904,
-      0.013427
+      0.5291373029725074,
+      0.026970851730407915
      ],
      "Spell Haste Rating": [
-      0.36089,
-      0.047513
+      0.6016945431306251,
+      0.07466335911647047
      ],
      "MP5": [
-      0.14549,
-      0.029531
+      0.19535913629910995,
+      0.07352058572069975
      ]
     }
    }

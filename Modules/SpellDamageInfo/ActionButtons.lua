@@ -598,10 +598,37 @@ local function dpsView(view)
   return v
 end
 
--- A number for a button: Format.Short, except that in "per second" mode a rate under 10 keeps one decimal (food heals
--- 3.2 a second, and "3" would hide that).
+-- The "per cost" number on the buttons (setting button = "percost"): the view with its amounts divided by the
+-- spell's resource cost, so the ordinary "total" arithmetic adds up damage, healing or absorb per point of mana,
+-- rage, focus or energy (higher is better). A figure without a cost stays what it is (an item on the bar).
+local function perCostView(view, cost)
+  if not view or not cost or cost <= 0 then return view end
+  local v = {}
+  for k, x in pairs(view) do v[k] = x end
+  v.perCost = cost
+  for _, key in ipairs({ "direct", "heal" }) do
+    local r = view[key]
+    if r then v[key] = { min = r.min / cost, max = r.max / cost, added = (r.added or 0) / cost } end
+  end
+  for _, key in ipairs({ "dot", "hot" }) do
+    local p = view[key]
+    if p then v[key] = { total = p.total / cost, duration = p.duration, added = (p.added or 0) / cost } end
+  end
+  if type(view.absorb) == "number" then v.absorb = view.absorb / cost end
+  if view.weapon then
+    local w = {}
+    for k, x in pairs(view.weapon) do w[k] = x end
+    if type(w.gain) == "number" then w.gain = w.gain / cost
+    elseif type(w.value) == "number" then w.value = w.value / cost end
+    v.weapon = w
+  end
+  return v
+end
+
+-- A number for a button: Format.Short, except that in "per second" and "per cost" modes a rate under 10 keeps one
+-- decimal (food heals 3.2 a second, and "3" would hide that; 4.2 damage per mana says more than 4).
 local function short(value)
-  if ns.db.button == "dps" then
+  if ns.db.button == "dps" or ns.db.button == "percost" then
     local r = math.floor(value * 10 + 0.5) / 10
     if r < 10 then return string.format("%.1f", r) end
   end
@@ -686,7 +713,8 @@ local function buttonTextOf(view, reduction)
     if value and value < 0.5 then value = nil end
   end
   if value and w then
-    mainText = (w.gain and "+" or "") .. Format.Short(value)
+    -- per cost a weapon ability is an efficiency (damage per point of rage or mana), not a gain to a hit
+    mainText = ns.db.button == "percost" and short(value) or ((w.gain and "+" or "") .. Format.Short(value))
     mainColor = Format.WEAPON_COLOR
     if reduction then
       local perHit = ns.ReductionPerHit(reduction)
@@ -726,9 +754,16 @@ local function buttonTextOf(view, reduction)
 end
 
 -- Filters the view by the "Show" checkboxes, then draws it; an average of past casts (History.lua) is marked with "~".
-local function buttonText(view, reduction)
+-- cost: the spell's resource cost for the "percost" mode; isSpell: a spell without a cost shows nothing in that
+-- mode (an item or consumable without a cost keeps its own amount, like in the "per second" mode).
+local function buttonText(view, reduction, cost, isSpell)
   view = filterView(view)
-  if ns.db.button == "dps" then view = dpsView(view) end
+  if ns.db.button == "dps" then
+    view = dpsView(view)
+  elseif ns.db.button == "percost" then
+    if cost and cost > 0 then view = perCostView(view, cost)
+    elseif isSpell then return nil end
+  end
   local mainText, mainColor, sideText, sideColor, layout = buttonTextOf(view, reduction)
   if mainText and view and view.history then
     mainText = "~" .. mainText
@@ -1247,7 +1282,8 @@ local function updateButton(button, pet)
         local view = ns.ComputeOrAverage(spellID, pet)
         local reduction = ns.db.reduction and ns.Reduction(spellID) or nil
         noteMiss(spellID)
-        mainText, mainColor, sideText, sideColor, layout = buttonText(view, reduction)
+        local cost = ns.db.button == "percost" and core.spellCost(spellID) or nil
+        mainText, mainColor, sideText, sideColor, layout = buttonText(view, reduction, cost, true)
         if memo then
           ns._btnMemoSpell[spellID] = mainText and { mainText, mainColor, sideText, sideColor, layout } or false
         end

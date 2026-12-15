@@ -43,22 +43,29 @@ local PER_ROW = 4
 local CAPTION_WIDTH = (PREVIEW_WIDTH + MOCK_SIZE * MOCK_SCALE) / (PER_ROW + 1) - 4
 local SAMPLES = {
   { name = "OPT_SAMPLE_1", icon = "Interface\\Icons\\Spell_Fire_Immolation", hotkey = "1", castTime = 2,
-    spellID = 25309,
+    spellID = 25309, cost = 100, isSpell = true,
     parsed = { school = "fire", direct = { min = 279, max = 279 }, dot = { total = 510, duration = 15 } } },
   { name = "OPT_SAMPLE_2", icon = "Interface\\Icons\\Ability_Hunter_Pet_Bat", hotkey = "2", castTime = 0,
+    cost = 20, costType = 1, isSpell = true,
     parsed = { direct = { min = 26, max = 46 } },
     reduction = { amount = 100, percent = false, stat = "attackpower" } },
   { name = "OPT_SAMPLE_3", icon = "Interface\\Icons\\Spell_Shadow_CurseOfMannoroth", hotkey = "3",
+    cost = 40, isSpell = true,
     reduction = { amount = 3, percent = false, stat = "damage" } },
   { name = "OPT_SAMPLE_4", icon = "Interface\\Icons\\Ability_Rogue_Ambush", hotkey = "4",
+    cost = 15, costType = 1, isSpell = true,
     weapon = { kind = "next", bonus = 157 } },
   { name = "OPT_SAMPLE_5", icon = "Interface\\Icons\\Spell_Nature_RockBiter", hotkey = "5",
+    cost = 20, isSpell = true,
     weapon = { kind = "ap", amount = 554 } },
   { name = "OPT_SAMPLE_6", icon = "Interface\\Icons\\Spell_Shadow_BurningSpirit", hotkey = "Mou...",
+    isSpell = true,
     view = { healthCost = 58, manaGain = 58 } },
   { name = "OPT_SAMPLE_7", icon = "Interface\\Icons\\Spell_Shadow_LifeDrain02", hotkey = "7",
+    cost = 100, isSpell = true,
     view = { transfer = true, direct = { min = 55, max = 55 }, heal = { min = 55, max = 55 } } },
   { name = "OPT_SAMPLE_8", icon = "Interface\\Icons\\Spell_Shadow_LifeDrain", hotkey = "8",
+    isSpell = true,
     view = { healthCost = 58, petHeal = true } },
   { name = "OPT_SAMPLE_9", icon = "Interface\\Icons\\INV_Misc_Food_72", hotkey = "9",
     view = { hot = { total = 552, duration = 24 } } },
@@ -68,6 +75,7 @@ local SAMPLES = {
     view = { manaOverTime = { total = 835, duration = 24 } } },
   -- a spell the parser cannot read: the average of its last casts (History.lua), marked with ~
   { name = "OPT_SAMPLE_12", icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt", hotkey = "=",
+    cost = 100, isSpell = true,
     view = { history = { casts = 40 }, direct = { min = 412, max = 412, added = 0 }, castTime = 0 } },
 }
 
@@ -131,7 +139,7 @@ local function sampleText(sample)
     view = Estimate.Apply(sample.parsed, sample.castTime, bonus, nil, coef)
     if view then view.castTime = sample.castTime or 0 end
   end
-  return ns.ButtonText(view, sample.reduction)
+  return ns.ButtonText(view, sample.reduction, sample.cost, sample.isSpell)
 end
 
 local function fitResetButton()
@@ -317,6 +325,7 @@ local function buildSettings(area)
     { id = "total", label = L.OPT_BUTTON_TOTAL },
     { id = "direct", label = L.OPT_BUTTON_DIRECT },
     { id = "dps", label = L.OPT_BUTTON_DPS },
+    { id = "percost", label = L.OPT_BUTTON_COST },
     { id = "off", label = L.OPT_BUTTON_OFF },
   }, { tooltip = L.OPT_BUTTON_TIP }))
   place("size", slider(area, "size", L.OPT_SIZE, ns.SIZE_MIN, ns.SIZE_MAX, SIZE_STEP,
@@ -346,6 +355,8 @@ local function buildSettings(area)
   y = y + 8
   place("headTooltip", heading(area, "OPT_H_TOOLTIP"))
   place("tooltip", checkbox(area, "tooltip", L.OPT_TOOLTIP, { tooltip = L.OPT_TOOLTIP_TIP }))
+  place("showEfficiency", checkbox(area, "showEfficiency", L.OPT_EFFICIENCY,
+    { tooltip = L.OPT_EFFICIENCY_TIP, enabledIf = function() return db().tooltip end }))
   y = y + 8
   -- which kinds of number the buttons show (the weapon and the red reduction numbers have their own boxes above)
   place("headKinds", heading(area, "OPT_H_KINDS"))

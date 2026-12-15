@@ -129,6 +129,14 @@ local function addTooltipLines(tooltip, spellID, pet)
   local view = ns.Compute(spellID, pet)
   local lines = Format.TooltipLines(view, L)
   local gray = Format.NOTE_COLOR
+  -- how much damage, healing or absorb a point of the spell's resource cost buys (higher is better)
+  if view and ns.db.showEfficiency ~= false and ns.SpellCost then
+    local cost, powerType = ns.SpellCost(spellID)
+    if cost and cost > 0 then
+      local line = Format.EfficiencyLine(view, cost, powerType, L)
+      if line then lines[#lines + 1] = line end
+    end
+  end
   -- what the recent casts of the spell really averaged (the damage meter's numbers, read after each fight): beside
   -- the description's own figures, and the only figures of a spell the description gives none for
   if not pet and ns.db.useHistory and ns.History then

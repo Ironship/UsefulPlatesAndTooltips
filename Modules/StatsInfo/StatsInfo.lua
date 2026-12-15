@@ -675,11 +675,12 @@ function M.WorthParts(key, n)
     if dodge and worthShowing(dodge * n) then addPart(parts, "dodge", dodge * n) end
   elseif key == "ITEM_MOD_STAMINA_SHORT" then
     -- SI-249: in combat the answers can be secret; then the line is left out.
-    -- A fallback 10*modifier would invent health (e.g. +20) the game hid.
+    -- A fallback would invent health (e.g. +20) the game hid.
+    -- Fallback only when the client has no UnitHPPerStamina: Forever's stamina rule since Dec 1 2026 is 15 health a point.
     local rawPer, rawMod = ask(UnitHPPerStamina, "player"), ask(GetUnitMaxHealthModifier, "player")
     if isSecret(rawPer) or isSecret(rawMod) then return parts end
     local per = num(rawPer)
-    if not per then per = 10 * (num(rawMod) or 1) end
+    if not per then per = 15 * (num(rawMod) or 1) end
     -- SI-250: round half away from zero, so -10.5 is -11, not -10.
     local v = per * n
     addPart(parts, "health", v >= 0 and math.floor(v + 0.5) or math.ceil(v - 0.5))
@@ -818,10 +819,10 @@ local RANGED_LOCS = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE
 -- (or would be) in the off hand. A weapon's damage per second has the sim's own weight for where it is:
 -- main hand, off hand or ranged slot (0 where the spec does not fight with it: a caster, the paw of Cat
 -- and Bear Form, an Arms warrior's off hand).
--- The health a point of Stamina gives this character (the game's own answer; 10 at level 60 when it gives none).
+-- The health a point of Stamina gives this character (the game's own answer; 15, Forever's rule since Dec 1 2026, when it gives none).
 local function computeHpPerStamina()
   local per = num(ask(UnitHPPerStamina, "player"))
-  return per and per > 0 and per or 10
+  return per and per > 0 and per or 15
 end
 
 -- The worth of a table of stats (key -> amount) to a measure. Flat health has no weight of its own (the sim

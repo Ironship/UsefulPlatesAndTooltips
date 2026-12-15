@@ -15,6 +15,7 @@ local L, Parser, Estimate, Format = ns.L, ns.Parser, ns.Estimate, ns.Format
 
 local DEFAULTS = {
   estimate = true, button = "total", tooltip = true,
+  showEfficiency = true, -- tooltip line: damage/healing/absorb per point of the spell's resource cost (higher is better)
   reduction = true,     -- show by how much a debuff lowers the enemy's damage, in red
   size = 100,           -- button number size in percent of the default (SIZE_MIN..SIZE_MAX)
   position = "bottom",  -- where the number sits on the button: bottom, center or top
@@ -34,10 +35,10 @@ local DEFAULTS = {
 }
 -- The kinds of number that can be switched off (filterView), and every on/off setting (validSetting, loadSettings).
 local SHOW_KEYS = { "showDamage", "showDot", "showHeal", "showHot", "showMana", "showAbsorb" }
-local BOOLEAN_KEYS = { estimate = true, tooltip = true, reduction = true, weapon = true, talents = true, useHistory = true,
-  skipUtilityBars = true, showDamage = true, showDot = true, showHeal = true, showHot = true, showMana = true,
-  showAbsorb = true }
-local BUTTON_MODES = { total = true, direct = true, dps = true, off = true }
+local BOOLEAN_KEYS = { estimate = true, tooltip = true, showEfficiency = true, reduction = true, weapon = true,
+  talents = true, useHistory = true, skipUtilityBars = true, showDamage = true, showDot = true, showHeal = true,
+  showHot = true, showMana = true, showAbsorb = true }
+local BUTTON_MODES = { total = true, direct = true, dps = true, percost = true, off = true }
 local POSITIONS = { bottom = true, center = true, top = true }
 local SIDE_POSITIONS = { opposite = true, bottom = true, top = true }
 local SIZE_MIN, SIZE_MAX = 50, 200
@@ -211,6 +212,38 @@ local function getCastTime(spellID)
   end
   return nil
 end
+
+-- The spell's own resource cost as the client states it for the player: the cost in the player's current
+-- resource (mana, rage, focus, energy) when the client lists one, else the first positive cost. Returns
+-- amount, powerType (Enum.PowerType number: 0 mana, 1 rage, 2 focus, 3 energy), or nil when the spell is
+-- free, the client cannot say, or the values are hidden. Used by the "per cost" button mode and the
+-- tooltip's efficiency line (damage, healing or absorb per point of cost; higher is better).
+local function spellCost(spellID)
+  if isSecret(spellID) or type(spellID) ~= "number" then return nil end
+  local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
+    or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
+  if type(get) ~= "function" then return nil end
+  local ok, costs = pcall(get, spellID)
+  if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
+  local want
+  if type(UnitPowerType) == "function" then
+    local okP, pType = pcall(UnitPowerType, "player")
+    if okP and not isSecret(pType) and type(pType) == "number" then want = pType end
+  end
+  local fallbackCost, fallbackType
+  for _, entry in ipairs(costs) do
+    if type(entry) == "table" and not isSecret(entry) then
+      local cost, pType = entry.cost, entry.type
+      if not isSecret(cost) and not isSecret(pType) and type(cost) == "number" and cost > 0 and cost < math.huge
+        and type(pType) == "number" then
+        if want == nil or pType == want then return cost, pType end
+        if not fallbackCost then fallbackCost, fallbackType = cost, pType end
+      end
+    end
+  end
+  return fallbackCost, fallbackType
+end
+ns.SpellCost = spellCost
 
 -- Retail's descriptions already hold the player's spell power and attack power in their
 -- numbers, so there the estimate and the weapon arithmetic would count them twice. Forever
@@ -1222,7 +1255,7 @@ ns._core = {
   getDescription = getDescription, getEntry = getEntry,
   itemUseSpell = itemUseSpell, itemUseText = itemUseText,
   parsedCache = parsedCache, percentHealView = percentHealView, poisonView = poisonView,
-  readBonus = readBonus, readWeapon = readWeapon,
+  readBonus = readBonus, readWeapon = readWeapon, spellCost = spellCost,
   requestItemLoad = requestItemLoad, requestLoad = requestLoad,
   spellName = spellName, textClock = textClock,
   getBonus = function() return bonus end,
@@ -1370,7 +1403,9 @@ local function slash(msg)
     local v = toggleArg(arg, db[showKey])
     if v == nil then say(L.BAD_ARG) return end
     db[showKey] = v
-  elseif cmd == "estimate" or cmd == "tooltip" or cmd == "reduction" or cmd == "weapon" then
+  elseif cmd == "estimate" or cmd == "tooltip" or cmd == "showEfficiency" or cmd == "efficiency"
+    or cmd == "reduction" or cmd == "weapon" then
+    if cmd == "efficiency" then cmd = "showEfficiency" end
     local v = toggleArg(arg, db[cmd])
     if v == nil then say(L.BAD_ARG) return end
     db[cmd] = v
@@ -1439,6 +1474,7 @@ local function loadSettings()
   if not BUTTON_MODES[db.button] then db.button = DEFAULTS.button end
   if type(db.estimate) ~= "boolean" then db.estimate = DEFAULTS.estimate end
   if type(db.tooltip) ~= "boolean" then db.tooltip = DEFAULTS.tooltip end
+  if type(db.showEfficiency) ~= "boolean" then db.showEfficiency = DEFAULTS.showEfficiency end
   if type(db.reduction) ~= "boolean" then db.reduction = DEFAULTS.reduction end
   if type(db.weapon) ~= "boolean" then db.weapon = DEFAULTS.weapon end
   if type(db.talents) ~= "boolean" then db.talents = DEFAULTS.talents end

@@ -91,12 +91,56 @@ end
 
 local function cfg() return settings or DEFAULTS end
 
+-- A spell the LETHAL table does not list is keyed by its spell id ("~19434"), the same on every client
+-- language: the switches used to be keyed by the client's spell name, so a player who changed the game
+-- language got a second list of "other spells" whose old switches did nothing. Old name keys are moved
+-- onto ids as soon as the client can resolve the name; the ones from another language are dropped from
+-- the discovered list (lethalOther) and only kept as switches when they cannot be resolved.
+local function migrateLethalKeys()
+  local get = type(C_Spell) == "table" and C_Spell.GetSpellIDForSpellIdentifier
+  if type(get) ~= "function" then return end
+  local off, other = settings.lethalOff, settings.lethalOther
+  if type(other) == "table" then
+    local moves = {}
+    for k, v in pairs(other) do
+      if type(k) == "string" and k:sub(1, 1) == "~" and not k:match("^~%d+$") then
+        local ok, id = pcall(get, k:sub(2))
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then
+          moves[#moves + 1] = { old = k, new = "~" .. tostring(id), v = v }
+        else
+          moves[#moves + 1] = { old = k, drop = true }
+        end
+      end
+    end
+    for _, m in ipairs(moves) do
+      if not m.drop and other[m.new] == nil then other[m.new] = m.v end
+      other[m.old] = nil
+    end
+  end
+  if type(off) == "table" then
+    local moves = {}
+    for k, v in pairs(off) do
+      if type(k) == "string" and k:sub(1, 1) == "~" and not k:match("^~%d+$") then
+        local ok, id = pcall(get, k:sub(2))
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then
+          moves[#moves + 1] = { old = k, new = "~" .. tostring(id), v = v }
+        end
+      end
+    end
+    for _, m in ipairs(moves) do
+      if off[m.new] == nil then off[m.new] = m.v end
+      off[m.old] = nil
+    end
+  end
+end
+
 -- BIT.Settings hands a table default over as it is; these two belong to the saved settings alone.
 local function prepareSettings()
   settings = BIT.Settings("TriggerGlow", DEFAULTS)
   for _, key in ipairs({ "spells", "log", "lethalOff", "lethalOther" }) do
     if settings[key] == DEFAULTS[key] then settings[key] = {} end
   end
+  migrateLethalKeys()
   ns.settings = settings
 end
 
@@ -771,8 +815,6 @@ local function buildLethalNames()
   end
 end
 
-local otherKeys = {} -- client name -> "~name", made once
-
 local function lethalKey(spellID)
   if ns.LethalSkipId[spellID] then return nil end
   local rec = ns.LethalById[spellID]
@@ -783,8 +825,21 @@ local function lethalKey(spellID)
   local hit = lethalNames[name]
   if hit == "skip" then return nil end
   if hit then return hit.name end
-  local key = otherKeys[name]
-  if not key then key = "~" .. name; otherKeys[name] = key end
+  local key = "~" .. tostring(spellID)
+  -- a switch saved under the old name key ("~Aimed Shot") follows the spell when it is seen on a bar
+  if settings then
+    local legacy = "~" .. name
+    local off = settings.lethalOff
+    if type(off) == "table" and off[legacy] ~= nil then
+      if off[key] == nil then off[key] = off[legacy] end
+      off[legacy] = nil
+    end
+    local other = settings.lethalOther
+    if type(other) == "table" and other[legacy] ~= nil then
+      if other[key] == nil then other[key] = other[legacy] end
+      other[legacy] = nil
+    end
+  end
   return key
 end
 ns.LethalKey = lethalKey
@@ -1315,7 +1370,13 @@ scheduleRescan = function() dirtyScan, collectDue = true, true end
 local EVENTS = {
   "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
   "UPDATE_SHAPESHIFT_FORM", "UPDATE_OVERRIDE_ACTIONBAR", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE",
-  "ACTIVE_TALENT_GROUP_CHANGED", "UPDATE_BINDINGS",
+  "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "UPDATE_BINDINGS",
+}
+-- Gear, talents and new spells can change CastPrediction's damage prices: the cached prices are dropped
+-- so the next scan asks for fresh ones instead of keeping the old ones for up to PRICE_TTL seconds.
+local PRICE_EVENTS = {
+  SPELLS_CHANGED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_TALENT_GROUP_CHANGED = true,
+  PLAYER_EQUIPMENT_CHANGED = true, PLAYER_LEVEL_UP = true,
 }
 local UPDATE_EVENTS = {
   "PLAYER_TARGET_CHANGED", "ACTIONBAR_UPDATE_USABLE", "SPELL_UPDATE_USABLE", "PLAYER_REGEN_ENABLED",
@@ -1372,6 +1433,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
   if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
     targetStamp = targetStamp + 1
   end
+  if PRICE_EVENTS[event] and ns._pricesExpire then ns._pricesExpire() end
   for _, e in ipairs(EVENTS) do
     if event == e then dirtyScan, collectDue = true, true return end
   end

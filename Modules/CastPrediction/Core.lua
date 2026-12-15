@@ -97,7 +97,7 @@ local DEFAULTS = {
     killIconOffsetY = 0,
     -- The label
     showLabel = true,
-    labelMode = "amount",  -- amount | range | percent
+    labelMode = "amount",  -- amount | range | percent | percost
     labelPosition = "center",
     labelSize = 10,
     labelColor = "white",
@@ -1708,8 +1708,28 @@ local function applyAppearance(state)
     label:SetShown(settings.showLabel)
 end
 
--- The label of a cast: "Frostbolt 430", "Frostbolt 410-450" or "Frostbolt 24%" of the target's
--- maximum health. maxHealth may be secret in combat; then the percent mode falls back to damage.
+-- The label of a cast: "Frostbolt 430", "Frostbolt 410-450", "Frostbolt 24%" of the target's
+-- maximum health, or "Frostbolt 4.3/mana" (damage per point of the spell's resource cost, higher is
+-- better). maxHealth may be secret in combat; then the percent mode falls back to damage.
+function ns.SpellCost(spellID)
+    local sdi = BIT.modules and BIT.modules.SpellDamageInfo
+    if sdi and type(sdi.SpellCost) == "function" then
+        local ok, cost, powerType = pcall(sdi.SpellCost, spellID)
+        if ok and type(cost) == "number" and cost > 0 and not isSecret(cost) then return cost, powerType end
+    end
+    local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
+        or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
+    if type(get) ~= "function" then return nil end
+    local ok, costs = pcall(get, spellID)
+    if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
+    for _, entry in ipairs(costs) do
+        if type(entry) == "table" and not isSecret(entry) and not isSecret(entry.cost) and not isSecret(entry.type)
+            and type(entry.cost) == "number" and entry.cost > 0 and entry.cost < math.huge then
+            return entry.cost, entry.type
+        end
+    end
+end
+
 local function labelText(state, maxHealth)
     local name = state.name or "Cast"
     local value = math.floor((state.value or 0) + 0.5)
@@ -1720,6 +1740,17 @@ local function labelText(state, maxHealth)
         local readable = number(maxHealth)
         if readable and readable > 0 then
             return string.format("%s %.0f%%", name, math.min(999, (state.value or 0) / readable * 100))
+        end
+    end
+    if settings.labelMode == "percost" then
+        local cost, powerType = number(state.cost), state.costType
+        if not cost then cost, powerType = ns.SpellCost(state.spellID) end
+        if cost and cost > 0 then
+            local word = powerType == 1 and "rage" or powerType == 2 and "focus"
+                or powerType == 3 and "energy" or "mana"
+            local rate = (state.value or 0) / cost
+            local text = rate >= 10 and string.format("%.0f", rate) or string.format("%.1f", rate)
+            return string.format("%s %s/%s", name, text, word)
         end
     end
     return string.format("%s %d", name, value)

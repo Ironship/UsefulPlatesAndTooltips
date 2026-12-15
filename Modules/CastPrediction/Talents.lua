@@ -116,6 +116,11 @@ Talents.LIST = {
     -- Power in Light 2% a point on Smite and Penance against your own Holy Fire.
     { key = "PRIEST_POWER_IN_LIGHT", class = "PRIEST", en = "Power in Light", ids = { 1309969 }, perRank = 0.02,
         maxRank = 5, auraOnly = true },
+    -- Maelstrom Weapon: 3/6/9/12/15% more Lightning Bolt damage per stack of buff 408505 (up to five stacks,
+    -- build 71427 talent 408498 curves); its passive also raises spell hit by 1/3/5/7/9% (Auras.lua probe only).
+    { key = "SHAMAN_MAELSTROM_WEAPON", class = "SHAMAN", en = "Maelstrom Weapon", ids = { 408498 },
+        byRank = { 0.03, 0.06, 0.09, 0.12, 0.15 }, spellHitByRank = { 0.01, 0.03, 0.05, 0.07, 0.09 },
+        maxRank = 5, auraOnly = true },
 }
 
 local function percentFor(entry, rank)

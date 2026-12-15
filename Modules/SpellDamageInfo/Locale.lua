@@ -35,8 +35,9 @@ Locales.en = {
     "/sdi - open the settings window (also in Options > AddOns)",
     "/sdi help - this list",
     "/sdi estimate [on|off] - add an estimate for your spell power",
-    "/sdi button total|direct|dps|off - number on the action buttons",
+    "/sdi button total|direct|dps|percost|off - number on the action buttons",
     "/sdi tooltip [on|off] - lines in the spell tooltip",
+    "/sdi efficiency [on|off] - tooltip line: damage, healing or absorb per point of the spell's cost (higher is better)",
     "/sdi reduction [on|off] - show by how much a debuff lowers the enemy's damage (red)",
     "/sdi size 50-200 - size of the button numbers in percent (100 = default)",
     "/sdi position bottom|center|top - where the number sits on the button",
@@ -99,6 +100,13 @@ Locales.en = {
   FROM_SEAL = "From %s",
   JUDGEMENT_LINE = "Judgement: %s damage",
   NO_SEAL = "No seal active: Judgement's damage comes from the seal.",
+  EFFICIENCY_DAMAGE = "Efficiency: %s damage per %s (cost %s, higher is better)",
+  EFFICIENCY_HEAL = "Efficiency: %s healing per %s (cost %s, higher is better)",
+  EFFICIENCY_ABSORB = "Efficiency: %s absorb per %s (cost %s, higher is better)",
+  POWER_MANA = "mana",
+  POWER_RAGE = "rage",
+  POWER_FOCUS = "focus",
+  POWER_ENERGY = "energy",
   DUMP_ITEMS_DONE = "%d items written to the saved variables (%d not loaded yet: the same command again in a moment). They are saved at logout or /reload.",
   DUMP_DONE = "%d spells written to the saved variables (%d not loaded yet: the same command again in a moment). They are saved at logout or /reload.",
   DUMP_WORKING = "Reading every class's spells; the client loads them over a few seconds...",
@@ -141,10 +149,11 @@ Locales.en = {
   OPT_SKIP_BARS = "Skip stance bar and pet bar",
   OPT_SKIP_BARS_TIP = "No numbers on the stance bar or the pet bar. The main bars keep theirs.",
   OPT_BUTTON = "Number on buttons",
-  OPT_BUTTON_TIP = "What the number on your action buttons shows: all the damage or healing (direct and over time), the direct part only, the amount per second (a direct hit over its cast time, at least the global cooldown, plus an effect over time over its duration), or nothing.",
+  OPT_BUTTON_TIP = "What the number on your action buttons shows: all the damage or healing (direct and over time), the direct part only, the amount per second (a direct hit over its cast time, at least the global cooldown, plus an effect over time over its duration), the amount per point of the spell's cost (mana, rage, focus or energy; higher is better), or nothing.",
   OPT_BUTTON_TOTAL = "Total",
   OPT_BUTTON_DIRECT = "Direct only",
   OPT_BUTTON_DPS = "Per second",
+  OPT_BUTTON_COST = "Per cost (higher is better)",
   OPT_BUTTON_OFF = "Off",
   OPT_SIZE = "Number scale",
   OPT_SIZE_TIP = "Size of the button numbers in percent of the default. A number too wide for its button is made smaller until it fits.",
@@ -159,6 +168,8 @@ Locales.en = {
   OPT_TALENTS_TIP = "Adds the percent your talents give a spell (Moonfury, Shadow Mastery, Improved Renew and so on, read from the talent tree with the values of the client's data). WoW: Forever's descriptions leave talents out; Retail's already hold them, so there this does nothing.",
   OPT_TOOLTIP = "Lines in the spell tooltip",
   OPT_TOOLTIP_TIP = "Adds the damage and healing to the spell's tooltip.",
+  OPT_EFFICIENCY = "Efficiency line (per cost)",
+  OPT_EFFICIENCY_TIP = "Adds a tooltip line with the spell's damage, healing or absorb per point of its cost (mana, rage, focus or energy), for comparing spells: higher is better.",
   OPT_REDUCTION = "Enemy damage reductions in red",
   OPT_REDUCTION_TIP = "Shows in red, on the button and in the tooltip, by how much a debuff such as Curse of Weakness lowers the enemy's damage or attack power.",
   OPT_WEAPON = "Weapon abilities and attack power",
@@ -212,8 +223,9 @@ Locales.de = {
     "/sdi - Einstellungsfenster \195\182ffnen (auch unter Optionen > AddOns)",
     "/sdi help - diese Liste",
     "/sdi estimate [on|off] - Sch\195\164tzung f\195\188r Eure Zaubermacht dazurechnen",
-    "/sdi button total|direct|dps|off - Zahl auf den Aktionstasten",
+    "/sdi button total|direct|dps|percost|off - Zahl auf den Aktionstasten",
     "/sdi tooltip [on|off] - Zeilen im Zauber-Tooltip",
+    "/sdi efficiency [on|off] - Tooltip-Zeile: Schaden, Heilung oder Absorption pro Kosteneinheit (h\195\182her ist besser)",
     "/sdi reduction [on|off] - zeigen, um wie viel ein Schw\195\164chungszauber den Schaden des Gegners senkt (rot)",
     "/sdi size 50-200 - Gr\195\182\195\159e der Zahlen auf den Tasten in Prozent (100 = Standard)",
     "/sdi position bottom|center|top - wo die Zahl auf der Taste steht",
@@ -276,6 +288,13 @@ Locales.de = {
   FROM_SEAL = "Aus %s",
   JUDGEMENT_LINE = "Richturteil: %s Schaden",
   NO_SEAL = "Kein Siegel aktiv: der Schaden des Richturteils kommt vom Siegel.",
+  EFFICIENCY_DAMAGE = "Effizienz: %s Schaden pro %s (Kosten %s, h\195\182her ist besser)",
+  EFFICIENCY_HEAL = "Effizienz: %s Heilung pro %s (Kosten %s, h\195\182her ist besser)",
+  EFFICIENCY_ABSORB = "Effizienz: %s Absorption pro %s (Kosten %s, h\195\182her ist besser)",
+  POWER_MANA = "Mana",
+  POWER_RAGE = "Wut",
+  POWER_FOCUS = "Fokus",
+  POWER_ENERGY = "Energie",
   DUMP_ITEMS_DONE = "%d Gegenstände in die gespeicherten Variablen geschrieben (%d noch nicht geladen: gleich noch einmal derselbe Befehl). Gespeichert wird beim Ausloggen oder mit /reload.",
   DUMP_DONE = "%d Zauber in die gespeicherten Variablen geschrieben (%d noch nicht geladen: gleich noch einmal derselbe Befehl). Gespeichert wird beim Ausloggen oder mit /reload.",
   DUMP_WORKING = "Lese die Zauber aller Klassen; der Client l\195\164dt sie im Lauf einiger Sekunden ...",
@@ -318,10 +337,11 @@ Locales.de = {
   OPT_SAMPLE_4 = "Heldenhafter Sto\195\159",
   OPT_SAMPLE_5 = "Waffe des Felsbei\195\159ers",
   OPT_BUTTON = "Zahl auf den Tasten",
-  OPT_BUTTON_TIP = "Was die Zahl auf den Aktionstasten zeigt: den ganzen Schaden oder die ganze Heilung (direkt und \195\188ber Zeit), nur den direkten Teil, den Wert pro Sekunde (ein Direkttreffer 9588ber die Zauberzeit, mindestens die globale Abklingzeit, plus ein Effekt 9588ber Zeit 9588ber seine Dauer) oder nichts.",
+  OPT_BUTTON_TIP = "Was die Zahl auf den Aktionstasten zeigt: den ganzen Schaden oder die ganze Heilung (direkt und \195\188ber Zeit), nur den direkten Teil, den Wert pro Sekunde (ein Direkttreffer \195\188ber die Zauberzeit, mindestens die globale Abklingzeit, plus ein Effekt \195\188ber Zeit \195\188ber seine Dauer), den Wert pro Kosteneinheit (Mana, Wut, Fokus oder Energie; h\195\182her ist besser) oder nichts.",
   OPT_BUTTON_TOTAL = "Gesamt",
   OPT_BUTTON_DIRECT = "Nur direkt",
   OPT_BUTTON_DPS = "Pro Sekunde",
+  OPT_BUTTON_COST = "Pro Kosten (höher ist besser)",
   OPT_BUTTON_OFF = "Aus",
   OPT_SIZE = "Zahlenskala",
   OPT_SIZE_TIP = "Gr\195\182\195\159e der Zahlen in Prozent der Standardgr\195\182\195\159e. Eine Zahl, die zu breit f\195\188r ihre Taste ist, wird verkleinert, bis sie passt.",
@@ -336,6 +356,8 @@ Locales.de = {
   OPT_TALENTS_TIP = "Rechnet den Prozentsatz dazu, den Eure Talente einem Zauber geben (Mondfuror, Schattenbeherrschung, Verbessertes Erneuern usw., aus dem Talentbaum gelesen, mit den Werten der Clientdaten). Die Beschreibungen von WoW: Forever lassen Talente weg, die von Retail enthalten sie bereits; dort tut diese Option nichts.",
   OPT_TOOLTIP = "Zeilen im Zauber-Tooltip",
   OPT_TOOLTIP_TIP = "F\195\188gt dem Zauber-Tooltip Schaden und Heilung hinzu.",
+  OPT_EFFICIENCY = "Effizienz-Zeile (pro Kosten)",
+  OPT_EFFICIENCY_TIP = "Fügt eine Tooltip-Zeile mit Schaden, Heilung oder Absorption pro Kosteneinheit (Mana, Wut, Fokus oder Energie) hinzu, um Zauber zu vergleichen: höher ist besser.",
   OPT_REDUCTION = "Schw\195\164chung des Gegners in Rot",
   OPT_REDUCTION_TIP = "Zeigt in Rot, auf der Taste und im Tooltip, um wie viel ein Schw\195\164chungszauber wie Fluch der Schw\195\164che den Schaden oder die Angriffskraft des Gegners senkt.",
   OPT_WEAPON = "Waffenf\195\164higkeiten und Angriffskraft",
@@ -574,6 +596,56 @@ end
 -- A seal's Judgement, for the seal's own tooltip: { text, r, g, b }.
 function Format.JudgementLine(j, L)
   return { string.format(L.JUDGEMENT_LINE, rangeText(j.direct, L)), DAMAGE_COLOR[1], DAMAGE_COLOR[2], DAMAGE_COLOR[3] }
+end
+
+-- The client's power type number -> the resource word of the efficiency line.
+local function powerWord(powerType, L)
+  if powerType == 1 then return L.POWER_RAGE or "rage" end
+  if powerType == 2 then return L.POWER_FOCUS or "focus" end
+  if powerType == 3 then return L.POWER_ENERGY or "energy" end
+  return L.POWER_MANA or "mana"
+end
+
+-- The efficiency line for a view and the spell's resource cost: damage, healing or absorb per point of
+-- cost, the higher the better ("Efficiency: 4.2 damage per mana (cost 34, higher is better)"), or nil
+-- when the view has no amount or no cost. { text, r, g, b }.
+function Format.EfficiencyLine(view, cost, powerType, L)
+  if not view or type(cost) ~= "number" or cost <= 0 then return nil end
+  local value, kind
+  if view.weapon then
+    value, kind = view.weapon.gain or view.weapon.value, "damage"
+  else
+    local Estimate = ns.Estimate
+    if Estimate and Estimate.ButtonValue then
+      value, kind = Estimate.ButtonValue(view, "total")
+    elseif view.direct or view.dot then
+      value = (view.direct and (view.direct.min + view.direct.max) / 2 or 0)
+        + (view.dot and view.dot.total or 0)
+      kind = "damage"
+    elseif view.heal or view.hot then
+      value = (view.heal and (view.heal.min + view.heal.max) / 2 or 0)
+        + (view.hot and view.hot.total or 0)
+      kind = "heal"
+    end
+    if (not value or value < 0.5) and type(view.absorb) == "number" then value, kind = view.absorb, "absorb" end
+  end
+  if type(value) ~= "number" or value ~= value or value < 0.5 then return nil end
+  local rate = value / cost
+  local rateText
+  if rate >= 100 then
+    rateText = Format.Thousands(rate, L)
+  elseif rate < 10 then
+    rateText = string.format("%.1f", floor(rate * 10 + 0.5) / 10)
+    if L.decimal then rateText = (rateText:gsub("%.", L.decimal)) end
+  else
+    rateText = string.format("%.0f", rate)
+  end
+  local template, c
+  if kind == "heal" then template, c = L.EFFICIENCY_HEAL, HEAL_COLOR
+  elseif kind == "absorb" then template, c = L.EFFICIENCY_ABSORB, ABSORB_COLOR
+  else template, c = L.EFFICIENCY_DAMAGE, DAMAGE_COLOR end
+  if not template then return nil end
+  return { string.format(template, rateText, powerWord(powerType, L), Format.Thousands(cost, L)), c[1], c[2], c[3] }
 end
 
 -- A chance effect's note: the number is what one trigger does.
