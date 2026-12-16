@@ -1237,6 +1237,12 @@ local function onPlayerCast(spellID, castGUID)
         if ns.Retail then
             comboPoints = sent and sent.comboPoints or nil
             comboSource = comboPoints and "read" or "unknown"
+            -- The count read at SENT is the selected target's; a finisher cast at focus or
+            -- mouseover spends that unit's points, which Lua cannot read, so the dot is
+            -- dropped (as with an unknown count) instead of sized by the wrong row.
+            if comboPoints and key and ns.Retail.UnitKey("target") ~= key and ns.Retail.UnitKey("softenemy") ~= key then
+                comboPoints, comboSource = nil, "unknown"
+            end
         end
     end
     if not ns.Retail and ns.Amps then

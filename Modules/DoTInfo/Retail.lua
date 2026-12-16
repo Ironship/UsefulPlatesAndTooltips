@@ -41,6 +41,7 @@ R.applies = {
     [49184] = 55095, [49020] = 55095, [49143] = 55095, -- Howling Blast, Obliterate, Frost Strike -> Frost Fever
     [49998] = 55078, [206930] = 55078, [48721] = 55078, -- Death Strike, Heart Strike, Blood Boil -> Blood Plague
     [77504] = 191587, -- Outbreak -> Virulent Plague
+    [375982] = 188389, -- Primordial Wave -> Flame Shock
 }
 
 local secret = BIT.IsSecret
