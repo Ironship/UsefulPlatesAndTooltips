@@ -761,7 +761,7 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
         end
         total = cached.value
     else total = spec.size and spec.size(spec) end
-    if type(total) ~= "number" or total ~= total or total <= 0 or total >= math.huge then return nil end
+    if secret(total) or type(total) ~= "number" or total ~= total or total <= 0 or total >= math.huge then return nil end
     if spec.stacked then total = total * MAX_STACKS end -- the bar's full width; no number: the stacks are hidden
     -- Diagnostic switch (nativeShowAll): draw the native segment even where the plain DoT of the same name is shown.
     if forever and ns.db.nativeShowAll == true then return total end

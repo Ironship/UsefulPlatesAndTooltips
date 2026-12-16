@@ -28,7 +28,7 @@ function ns.lethalDamage(entries, withSwing)
         local sdi = BIT.modules.SpellDamageInfo
         if type(sdi) == "table" and type(sdi.SwingAverage) == "function" then
             local ok, value = pcall(sdi.SwingAverage)
-            if ok and type(value) == "number" then swing = value end
+            if ok and type(value) == "number" and not (BIT.IsSecret and BIT.IsSecret(value)) then swing = value end
         end
     end
     return (sum + swing) * margin

@@ -92,7 +92,7 @@ end
 function ns.CheckSpellbook(trace)
     local ids = spellbookIDs()
     if #ids == 0 then print("DoTInfo check: the spellbook could not be read.") return end
-    local read, unread, waiting, parsed, errors = {}, {}, 0, {}, 0
+    local read, unread, waiting, parsed, errors, candidates = {}, {}, 0, {}, 0, {}
     for _, id in ipairs(ids) do
         local okN, name, desc = pcall(function()
             local n = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id) or (GetSpellInfo and GetSpellInfo(id))
@@ -101,7 +101,15 @@ function ns.CheckSpellbook(trace)
         end)
         name, desc = okN and plain(name) or nil, okN and plain(desc) or nil
         if ns.Retail and not ns.Retail.SpellID(id) then
-            -- Retail reads only its own list of spells
+            -- Retail tracks only its own list, but report spellbook spells the legacy reader
+            -- can read as a DoT anyway, so a missing entry is discoverable from this output
+            -- instead of silently invisible (candidates are not tracked).
+            if type(name) == "string" and type(desc) == "string" and desc ~= "" and desc:find("%d") and mentionsSeconds(desc) then
+                local okP, total, _, duration = pcall(ns.Internals.parseDot, desc, 1)
+                if okP and total and duration then
+                    candidates[#candidates + 1] = string.format("%s (%d over %ss, id %d)", name, total, tostring(duration), id)
+                end
+            end
         elseif type(name) == "string" and type(desc) == "string" and desc ~= "" then
             local ok, total, school, duration = pcall(ns.ReadSpellText, id, desc)
             if not ok then
@@ -124,6 +132,10 @@ function ns.CheckSpellbook(trace)
     print(string.format("DoTInfo check (%s): %d spells, %d read as a DoT, %d unread (including %d parser errors)%s.", locale,
         #ids, #read, #unread, errors, waiting > 0 and (", " .. waiting .. " texts not loaded yet, run it again") or ""))
     if #read > 0 then print("Read: " .. table.concat(read, ", ")) end
+    if #candidates > 0 then
+        print("Candidates not tracked on Retail: " .. table.concat(candidates, ", "))
+        for _, candidate in ipairs(candidates) do trace("CHECK CANDIDATE " .. candidate) end
+    end
     trace(string.format("CHECK %s: %d spells, %d read, %d unread", locale, #ids, #read, #unread))
     for i, entry in ipairs(unread) do
         trace(string.format("CHECK NOT READ %s (id %d): %s", entry.name, entry.id, entry.desc))
