@@ -268,7 +268,7 @@ local function validRegion(r)
 end
 
 -- Anchors each band's clip cleanly after the previous band so own direct heals, other healers' share,
--- and your heals over time never bleed into one another, and crops overheal at the bar's right end.
+-- and your heals over time never bleed into one another, and crops overheal at the bar's far end.
 local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local scaleRatio = 1
     if o.isPlate then
@@ -291,8 +291,12 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local fraction = (tonumber(db().heightPercent) or 100) / 100
     local fullHeight = fraction >= 1
     local segmentHeight = math.max(2, math.floor(visibleHeight * fraction + 0.5))
+    -- Bars that fill right to left (e.g. EllesmereUI's inverted drain) mirror the bands: they grow
+    -- left from the green's left end, the same layDirection DoesItLive uses for its heal bar.
+    local reversed = ask(healthBar.GetReverseFill, healthBar) == true
     local signature = width .. ":" .. height .. ":" .. topInset .. ":" .. bottomInset .. ":" .. segmentHeight
         .. ":" .. tostring(fullHeight) .. ":" .. tostring(hasDirectHeal and true or false) .. ":" .. tostring(hasOthers and true or false)
+        .. ":" .. tostring(reversed)
     local fill = ask(healthBar.GetStatusBarTexture, healthBar)
     if isSecret(fill) then fill = nil end
     local ownFill = ask(o.bar.GetStatusBarTexture, o.bar)
@@ -307,22 +311,35 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local function anchorClip(clip, after)
         clip:ClearAllPoints()
         if after then
-            clip:SetPoint("TOPLEFT", after, "TOPRIGHT")
-            clip:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+            if reversed then
+                clip:SetPoint("TOPRIGHT", after, "TOPLEFT")
+                clip:SetPoint("BOTTOMLEFT", healthBar, "BOTTOMLEFT")
+            else
+                clip:SetPoint("TOPLEFT", after, "TOPRIGHT")
+                clip:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+            end
         else
             clip:SetAllPoints(healthBar)
         end
     end
-    -- Full height (100%) pins both TOPLEFT and BOTTOMLEFT to the visible interior (pixel-exact);
-    -- partial height (< 100%) pins only TOPLEFT so SetHeight takes effect cleanly.
+    -- Full height (100%) pins both ends to the visible interior (pixel-exact);
+    -- partial height (< 100%) pins only the top end so SetHeight takes effect cleanly.
     local function sizeBar(layer, barAnchor, anchorPoint, yOffset)
         local anchor = barAnchor or layer.clip
-        local point = anchorPoint or "TOPLEFT"
         layer.bar:ClearAllPoints()
-        layer.bar:SetPoint("TOPLEFT", anchor, point, 0, yOffset ~= nil and yOffset or -topInset)
+        layer.bar:SetReverseFill(reversed)
+        if reversed then
+            layer.bar:SetPoint("TOPRIGHT", anchor, anchorPoint or "TOPRIGHT", 0, yOffset ~= nil and yOffset or -topInset)
+        else
+            layer.bar:SetPoint("TOPLEFT", anchor, anchorPoint or "TOPLEFT", 0, yOffset ~= nil and yOffset or -topInset)
+        end
         layer.bar:SetWidth(width)
         if fullHeight then
-            layer.bar:SetPoint("BOTTOMLEFT", anchor, point == "TOPRIGHT" and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, bottomInset)
+            if reversed then
+                layer.bar:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, bottomInset)
+            else
+                layer.bar:SetPoint("BOTTOMLEFT", anchor, anchorPoint == "TOPRIGHT" and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, bottomInset)
+            end
         else
             layer.bar:SetHeight(segmentHeight)
         end
@@ -335,7 +352,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         -- its own clip begins at ownFill's right edge (zero overlap with own).
         if hasOwnFill then
             anchorClip(o.others.clip, ownFill)
-            sizeBar(o.others, o.clip, "TOPLEFT")
+            sizeBar(o.others, o.clip, reversed and "TOPRIGHT" or "TOPLEFT")
         else
             anchorClip(o.others.clip, hasFill and fill or nil)
             sizeBar(o.others)
@@ -349,6 +366,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         sizeBar(o.hot, nil, nil, (hasOthersFill or hasOwnFill) and 0 or -topInset)
     end
     o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
+    o.reversed = reversed
 end
 
 local function paintLayer(layer, color, opacity, textureId)
@@ -411,7 +429,11 @@ local function setLabel(o, incoming, hot, everyone)
         local anchorBar = (hot and hot > 0 and o.hot.bar)
             or (everyone and o.others and o.others.bar)
             or o.bar
-        o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
+        if o.reversed then
+            o.label:SetPoint("RIGHT", anchorBar:GetStatusBarTexture(), "LEFT", -2, 0)
+        else
+            o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
+        end
         o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
     end
 end
