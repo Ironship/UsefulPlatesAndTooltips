@@ -38,10 +38,9 @@ R.poisonSpells = { [2818] = { descriptionID = 2823 } }
 -- Abilities that apply a listed disease to their target instead of casting it (the disease's
 -- own description is the one read). Primary recipient only, like Sunfire's neighbours.
 R.applies = {
-    [49184] = 55095, [49020] = 55095, [49143] = 55095, -- Howling Blast, Obliterate, Frost Strike -> Frost Fever
-    [49998] = 55078, [206930] = 55078, [48721] = 55078, -- Death Strike, Heart Strike, Blood Boil -> Blood Plague
-    [77504] = 191587, -- Outbreak -> Virulent Plague
-    [375982] = 188389, -- Primordial Wave -> Flame Shock
+    [49184] = 55095, -- Howling Blast -> Frost Fever
+    [50842] = 55078, -- Blood Boil -> Blood Plague
+    [77575] = 191587, -- Outbreak -> Virulent Plague
 }
 
 local secret = BIT.IsSecret
@@ -96,10 +95,16 @@ function R.ComboPoints()
     if integer(maximum, 1) and integer(points, 0) and points <= maximum then return points end
 end
 
-local plates, serial, targetKey = {}, 0, nil
+local plates, plateFrames, serial, targetKey = {}, {}, 0, nil
 local function freshKey()
     serial = serial + 1
     return "retail-unit:" .. serial
+end
+
+local function plateFrameFor(unit)
+    if not (C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function") then return nil end
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    if ok and not secret(plate) and type(plate) == "table" then return plate end
 end
 
 local function plainGUID(unit)
@@ -124,7 +129,10 @@ end
 function R.AddPlate(unit)
     if secret(unit) or type(unit) ~= "string" or not unit:match("^nameplate%d+$") then return end
     local old = plates[unit]
-    local key = targetKey and sameUnit(unit, "target") and targetKey or plainGUID(unit)
+    local frame = plateFrameFor(unit)
+    plateFrames[unit] = frame
+    local isTarget = targetKey and (sameUnit(unit, "target") or (frame ~= nil and plateFrameFor("target") == frame))
+    local key = (targetKey and isTarget and targetKey) or plainGUID(unit)
     plates[unit] = key or freshKey()
     if ephemeral(old) then return old end
 end
@@ -133,6 +141,7 @@ function R.RemovePlate(unit)
     if secret(unit) or type(unit) ~= "string" then return end
     local key = plates[unit]
     plates[unit] = nil
+    plateFrames[unit] = nil
     if ephemeral(key) then
         if key == targetKey then targetKey = nil end
         return key
@@ -147,14 +156,16 @@ function R.SeedPlates()
 end
 
 function R.Reset()
-    plates, targetKey = {}, nil
+    plates, plateFrames, targetKey = {}, {}, nil
 end
 
 function R.UnitKey(unit)
     if secret(unit) or type(unit) ~= "string" then return end
     if unit:match("^nameplate%d+$") then return plates[unit] end
+    local unitPlate = plateFrameFor(unit)
     for plateUnit, key in pairs(plates) do
-        if sameUnit(plateUnit, unit) then
+        if (unitPlate and plateFrames[plateUnit] and plateFrames[plateUnit] == unitPlate)
+            or sameUnit(plateUnit, unit) then
             if unit == "target" then targetKey = key end
             return key
         end
@@ -181,7 +192,7 @@ function R.Recipient(sentName, spellID)
     if secret(sentName) or type(sentName) ~= "string" or sentName == "" then
         -- Living Flame is the one damage/heal twin in the list: a hidden-name heal cast on a
         -- friendly must not default onto the selected enemy, so it needs a readable recipient.
-        if spellID == 361469 then return end
+        if R.SpellID(spellID) == 361469 then return end
         -- A hidden SENT name cannot distinguish a selected-target cast from a focus/mouseover macro.
         -- targetOverMouseover: only a mouseover with the selected enemy's own name (a pack) is passed
         -- over; one with another or a hidden name still makes the cast unknown, as without the option.
@@ -306,6 +317,8 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         local entry = integer(comboPoints, 1) and byPoints[comboPoints]
         if not entry then return end
         total, school, duration = entry.total, 1, entry.duration
+    elseif config.finisher and not integer(comboPoints, 1) then
+        return
     elseif not total and type(parseLegacy) == "function" then
         total, school, duration, interval = parseLegacy(original, comboPoints)
     end

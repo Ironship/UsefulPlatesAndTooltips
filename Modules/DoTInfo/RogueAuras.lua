@@ -298,9 +298,15 @@ local function allowedID(id)
     local verified = ns.NativeAuraIDs
     if verified ~= nil then return verified[id] == true end
     -- Retail has no generated allow-list: the tracked cast-DoT list is the allow-list (its
-    -- spells put their aura on the target themselves, by the scan that built it).
-    return ns.Retail ~= nil and ns.Retail.spells[id] ~= nil
+    -- spells put their aura on the target themselves, including talent/hero overrides).
+    return ns.Retail ~= nil and ns.Retail.SpellID(id) ~= nil
 end
+
+local GENERIC_SCHOOLS = {
+    physical = 1, holy = 2, fire = 4, nature = 8, frost = 16, shadow = 32, arcane = 64,
+    frostfire = 20, spellfire = 68, spellfrost = 80, shadowfrost = 48, shadowflame = 36,
+    chimeral = 84, chaos = 127, astral = 72, radiant = 6, plague = 40, cosmic = 106, elemental = 28,
+}
 
 -- Experimental (setting nativeAllDots, Forever): a segment for every DoT in your spellbook that SpellDamageInfo can
 -- size, wherever Lua has no DoT of its own on that mob (the plain segment of the same name always wins).
@@ -312,8 +318,19 @@ local clock = debugprofilestop or function() return GetTime() * 1000 end
 local function spellbookIDs()
     local ids, seen = {}, {}
     local function add(id)
-        if not secret(id) and type(id) == "number" and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+        if not secret(id) and type(id) == "number" and not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = id
+            if ns.Retail and type(ns.Retail.AppliedDisease) == "function" then
+                local dis = ns.Retail.AppliedDisease(id)
+                if not secret(dis) and type(dis) == "number" and not seen[dis] then
+                    seen[dis] = true
+                    ids[#ids + 1] = dis
+                end
+            end
+        end
     end
+    local future = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
     if C_SpellBook and type(C_SpellBook.GetNumSpellBookSkillLines) == "function" then
         local bank = (type(Enum) == "table" and type(Enum.SpellBookSpellBank) == "table" and Enum.SpellBookSpellBank.Player) or 0
         local lines = ask(C_SpellBook.GetNumSpellBookSkillLines)
@@ -322,7 +339,11 @@ local function spellbookIDs()
             if type(info) == "table" and type(info.itemIndexOffset) == "number" and type(info.numSpellBookItems) == "number" then
                 for index = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
                     local item = ask(C_SpellBook.GetSpellBookItemInfo, index, bank)
-                    if type(item) == "table" then add(item.spellID) end
+                    if type(item) == "table" and not secret(item.itemType)
+                        and item.itemType ~= "FUTURESPELL" and (not future or item.itemType ~= future)
+                        and (secret(item.isOffSpec) or item.isOffSpec ~= true) then
+                        add(item.spellID)
+                    end
                 end
             end
         end
@@ -334,7 +355,7 @@ local function spellbookIDs()
             if ok and type(offset) == "number" and type(count) == "number" then
                 for index = offset + 1, offset + count do
                     local okItem, kind, id = pcall(GetSpellBookItemInfo, index, "spell")
-                    if okItem and kind == "SPELL" then add(id) end
+                    if okItem and not secret(kind) and kind == "SPELL" then add(id) end
                 end
             end
         end
@@ -380,7 +401,7 @@ local function finishGenericBuild()
         table.sort(group.castIDs)
         specs[#specs + 1] = { key = "g" .. group.castIDs[1], slot = "g" .. group.castIDs[1], label = group.name:upper(),
             ids = group.ids, school = group.school, luaName = group.name, nameID = group.castIDs[1],
-            fallback = group.name, generic = true, size = function(spec) return dotTotal(group.castIDs, nil, spec) end }
+            fallback = group.name, generic = true, size = function(spec) return dotTotal(group.castIDs, group.castIDs[1], spec) end }
     end
     generic, combined = specs, nil
     lastBookSig = building.sig
@@ -432,7 +453,11 @@ local function advanceGeneric()
             if dot and dot > 0 then
                 local group = b.groups[name]
                 if not group then
-                    group = { name = name, ids = {}, castIDs = {}, school = type(view.school) == "number" and view.school or 1 }
+                    local schoolMask = type(view.school) == "number" and view.school
+                        or (type(view.school) == "string" and (GENERIC_SCHOOLS[view.school:lower()]
+                            or (ns.Internals and ns.Internals.schoolByName and ns.Internals.schoolByName[view.school:lower()])))
+                        or 1
+                    group = { name = name, ids = {}, castIDs = {}, school = schoolMask }
                     b.groups[name] = group
                     b.list[#b.list + 1] = group
                 end
@@ -562,7 +587,7 @@ local function createNativeDamage(entry, spec, config, signature)
         if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " duration formatting unavailable") end
         return
     end
-    local scale, base, container, formatter, initialized, initializerError, lane
+    local scale, base, container, formatter, initialized, initializerError, lane, insetTop, insetBottom
     local ok, err = pcall(function()
         -- This plain HP scale stays outside restricted aura buttons. Its fill supplies native geometry.
         for _, key in ipairs({ spec.key .. "Scale", spec.key .. "Base" }) do
@@ -579,7 +604,7 @@ local function createNativeDamage(entry, spec, config, signature)
         scale, base = entry[spec.key .. "Scale"], entry[spec.key .. "Base"]
         -- Diagnostic (nativeShowAll): the native segment gets its own thin row under the bar and starts at its left edge, so
         -- its length can be compared by eye with the plain segment of the same DoT on the bar.
-        local insetTop, insetBottom = 0, 0
+        insetTop, insetBottom = 0, 0
         lane = forever and ((spec.gated == true and not gateReplace()) or (not spec.gated and ns.db.nativeShowAll == true))
         local rowTop = -(LANE_GAP + (spec.gated and 1 or 0) * (LANE_HEIGHT + LANE_GAP))
         if forever then -- Retail's bars are only ever placed when they are made
@@ -755,7 +780,7 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
     end
     if spec.setting and ns.db[spec.setting] == false then return nil end
     local total
-    if forever then
+    if forever or spec.generic then
         -- Description and stats change slowly; the segment asks every refresh for every plate.
         local now = GetTime()
         local cached = spec.cached
@@ -865,8 +890,9 @@ local function create(parent, bar, onPlate)
         if type(strata) == "string" then container:SetFrameStrata(strata) end
         local level = ask(bar.GetFrameLevel, bar)
         container:SetFrameLevel(type(level) == "number" and level + 5 or 200)
-        -- Forever draws only the damage segments: the icons would crowd the unit frames and plates.
-        if not forever then
+        -- Forever draws only the damage segments; on Retail only Rogues get the poison icon group.
+        local okC, _, playerClass = pcall(UnitClass, "player")
+        if not forever and okC and not secret(playerClass) and playerClass == "ROGUE" then
             container:AddAuraGroup("rogue", "HARMFUL|PLAYER", {
                 candidateFilters = { includeSpellIDs = spellIDs },
                 initializeFrame = initialize,
@@ -950,14 +976,16 @@ local function display(entry, unit, enabled, refresh)
     if not enabled and entry.heavyEnabled == false and entry.heavyUnit == unit and refresh ~= true then return end
     local allDots = wantGeneric()
     local now = GetTime()
-    local heavy = not forever or refresh == true or not entry.heavyAt or now - entry.heavyAt >= HEAVY_INTERVAL
+    local throttle = forever or allDots
+    local heavy = not throttle or refresh == true or not entry.heavyAt or now - entry.heavyAt >= HEAVY_INTERVAL
         or entry.heavyEnabled ~= enabled or entry.heavyUnit ~= unit
+    local specs = currentSpecs(allDots)
     local entries
     if heavy then
         entry.heavyAt, entry.heavyEnabled, entry.heavyUnit = now, enabled, unit
-        if forever and enabled and ns.dotBreakdownForUnit then entries = ns.dotBreakdownForUnit(unit) end
+        if throttle and enabled and ns.dotBreakdownForUnit then entries = ns.dotBreakdownForUnit(unit) end
     end
-    for _, spec in ipairs(heavy and currentSpecs(allDots) or NO_SPECS) do
+    for _, spec in ipairs(heavy and specs or NO_SPECS) do
         local ok, err = pcall(updateNativeDamage, entry, unit, enabled, spec, entries)
         if not ok then
             local broken = entry.natives[spec.key]
@@ -979,7 +1007,7 @@ local function display(entry, unit, enabled, refresh)
     local laneGate = forever and ns.db and ns.db.nativeGate == true and not replace
     local gate = laneGate or (replace and entry.onPlate == true)
     if heavy and gate then
-        for _, spec in ipairs(currentSpecs(allDots)) do
+        for _, spec in ipairs(specs) do
             local twin = gatedTwin(spec)
             if twin and not pcall(updateNativeDamage, entry, unit, enabled, twin, entries) then
                 local broken = entry.natives[twin.key]
@@ -990,11 +1018,17 @@ local function display(entry, unit, enabled, refresh)
             end
         end
     end
+    local activeSpecKeys = {}
+    for _, spec in ipairs(specs) do
+        activeSpecKeys[spec.key] = true
+        if gate and spec.twin then activeSpecKeys[spec.twin.key] = true end
+    end
     displayContainer(entry, entry, unit, enabled, refresh)
-    for _, damage in pairs(entry.natives) do
-        -- Generic segments go dark with their setting, the gated row with its own; the container stays for when it is
-        -- switched on again.
-        displayContainer(entry, damage, unit, enabled and not damage.failed
+    for specKey, damage in pairs(entry.natives) do
+        -- Generic segments go dark with their setting, the gated row with its own; orphaned containers from a
+        -- previous spec/build are disabled so their last aura state cannot linger.
+        local activeSpec = activeSpecKeys[specKey] == true
+        displayContainer(entry, damage, unit, activeSpec and enabled and not damage.failed
             and (not damage.spec.generic or allDots) and (not damage.spec.gated or gate), refresh)
     end
 end
@@ -1152,9 +1186,13 @@ function R.StartRogueAuras()
         -- swapped by a spec/talent change must rebuild it (the bookSignature check in
         -- advanceGeneric skips the work when nothing actually changed).
         events:RegisterEvent("SPELLS_CHANGED")
-        events:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+        if not forever then pcall(events.RegisterEvent, events, "PLAYER_SPECIALIZATION_CHANGED") end
         events:SetScript("OnEvent", function(_, event, unit)
-            if event == "SPELLS_CHANGED" or event == "PLAYER_SPECIALIZATION_CHANGED" then rebuildGeneric = true; return end
+            if event == "SPELLS_CHANGED" then rebuildGeneric = true; return end
+            if event == "PLAYER_SPECIALIZATION_CHANGED" then
+                if not secret(unit) and unit == "player" then rebuildGeneric = true end
+                return
+            end
             if event == "ADDON_LOADED" and (secret(unit) or unit ~= "Blizzard_AuraContainer") then return end
             if not started then
                 if event ~= "PLAYER_ENTERING_WORLD" and event ~= "PLAYER_REGEN_ENABLED"
@@ -1210,7 +1248,7 @@ local function describe()
         local extra = spec.learned and (", learned " .. tostring(specAvailable(spec))) or ""
         if spec.lastCastID then extra = extra .. ", cast id " .. tostring(spec.lastCastID) end
         add(string.format("  %s%s: size %s%s", spec.label, spec.generic and " (every DoT)" or "",
-            good and type(size) == "number" and string.format("%.0f", size) or "none", extra))
+            good and not secret(size) and type(size) == "number" and string.format("%.0f", size) or "none", extra))
     end
     local plates, containers = 0, 0
     for _, entry in pairs(byPlate) do
@@ -1227,7 +1265,7 @@ local function describe()
     end
     -- Numbers for a look at the twins that draw nameplate segments in place of the plain ones (nativeGateReplace).
     local function number(value)
-        return type(value) == "number" and string.format("%.1f", value) or "none"
+        return not secret(value) and type(value) == "number" and string.format("%.1f", value) or "none"
     end
     local listed = 0
     for plate, entry in pairs(byPlate) do

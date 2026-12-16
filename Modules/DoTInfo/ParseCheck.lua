@@ -20,25 +20,37 @@ local function spellbookIDs()
     end
     if C_SpellBook and type(C_SpellBook.GetNumSpellBookSkillLines) == "function" then
         local bank = (type(Enum) == "table" and type(Enum.SpellBookSpellBank) == "table" and Enum.SpellBookSpellBank.Player) or 0
+        local future = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
         local okN, n = pcall(C_SpellBook.GetNumSpellBookSkillLines)
         n = okN and plain(n) or 0
         for line = 1, type(n) == "number" and n or 0 do
             local ok, info = pcall(C_SpellBook.GetSpellBookSkillLineInfo, line)
-            if ok and type(info) == "table" and type(info.itemIndexOffset) == "number" and type(info.numSpellBookItems) == "number" then
-                for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+            info = ok and plain(info) or nil
+            local offset = type(info) == "table" and plain(info.itemIndexOffset)
+            local count = type(info) == "table" and plain(info.numSpellBookItems)
+            if type(offset) == "number" and type(count) == "number" then
+                for i = offset + 1, offset + count do
                     local ok2, item = pcall(C_SpellBook.GetSpellBookItemInfo, i, bank)
-                    if ok2 and type(item) == "table" then add(item.spellID) end
+                    item = ok2 and plain(item) or nil
+                    if type(item) == "table" then
+                        local itype = plain(item.itemType)
+                        if itype ~= "FUTURESPELL" and (not future or itype ~= future) then
+                            add(item.spellID)
+                        end
+                    end
                 end
             end
         end
     elseif type(GetNumSpellTabs) == "function" and type(GetSpellTabInfo) == "function" and type(GetSpellBookItemInfo) == "function" then
         local okN, tabs = pcall(GetNumSpellTabs)
-        for tab = 1, (okN and type(tabs) == "number" and tabs or 0) do
+        tabs = okN and plain(tabs) or 0
+        for tab = 1, (type(tabs) == "number" and tabs or 0) do
             local ok, _, _, offset, count = pcall(GetSpellTabInfo, tab)
-            if ok and type(offset) == "number" and type(count) == "number" then
+            offset, count = ok and plain(offset), ok and plain(count)
+            if type(offset) == "number" and type(count) == "number" then
                 for i = offset + 1, offset + count do
                     local ok2, kind, id = pcall(GetSpellBookItemInfo, i, "spell")
-                    if ok2 and kind == "SPELL" then add(id) end
+                    if ok2 and plain(kind) == "SPELL" then add(id) end
                 end
             end
         end
@@ -100,7 +112,10 @@ function ns.CheckSpellbook(trace)
             return n, d
         end)
         name, desc = okN and plain(name) or nil, okN and plain(desc) or nil
-        if ns.Retail and not ns.Retail.SpellID(id) then
+        local internals = ns.Internals
+        local ignored = internals and internals.IGNORED_SPELLS
+        if ns.Retail and not ns.Retail.SpellID(id) and not ns.Retail.AppliedDisease(id)
+            and not (type(name) == "string" and ignored and ignored[name]) then
             -- Retail tracks only its own list, but report spellbook spells the legacy reader
             -- can read as a DoT anyway, so a missing entry is discoverable from this output
             -- instead of silently invisible (candidates are not tracked).

@@ -158,7 +158,9 @@ local function refreshControls()
 end
 
 local function inCombat()
-    return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local locked = InCombatLockdown and InCombatLockdown()
+    local cOk, combat = pcall(UnitAffectingCombat, "player")
+    return locked or (cOk and not (BIT.IsSecret and BIT.IsSecret(combat)) and combat == true)
 end
 
 -- The preview only takes over the display out of combat: in combat the real target comes first, even with the

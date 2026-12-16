@@ -364,7 +364,7 @@ function ns.shielded(unit, entries)
         local ok, aura, name, id
         if type(getAura) == "function" then
             ok, aura = pcall(getAura, unit, i, "HELPFUL")
-            if not ok or aura == nil then return false end
+            if not ok or (not isSecret(aura) and aura == nil) then return false end
             if not isSecret(aura) and type(aura) == "table" then
                 ok, name, id = pcall(function() return aura.name, aura.spellId end)
             end
@@ -372,7 +372,7 @@ function ns.shielded(unit, entries)
             local icon, count, debuffType, duration, expires, source, stealable, consolidate
             ok, name, icon, count, debuffType, duration, expires, source, stealable, consolidate, id =
                 pcall(UnitBuff, unit, i)
-            if not ok or name == nil then return false end
+            if not ok or (not isSecret(name) and name == nil) then return false end
         end
         -- Unreadable entries are skipped so a readable shield further down still counts.
         if ok and not isSecret(id) and type(id) == "number" and protectionSpells[id]
@@ -605,7 +605,7 @@ local pendingCast -- { key (possibly nil), castGUID, spellID, sentAt, stoppedAt 
 ns._retailPending = {} -- An off-GCD/queued SENT must not replace another cast's snapshot.
 
 local function sameCast(cast, castGUID, spellID)
-    if cast.castGUID and castGUID ~= nil and not isSecret(castGUID) then return castGUID == cast.castGUID end
+    if cast.castGUID and not isSecret(castGUID) and castGUID ~= nil then return castGUID == cast.castGUID end
     return not isSecret(spellID) and spellID == cast.spellID
 end
 
@@ -694,12 +694,13 @@ local function displayedComboPoints()
     end
 end
 
--- Returns the best plain reading (or nil) and a description of what each API returned, for the log.
+-- Returns the best plain reading (or nil), a description of what each API returned, and whether
+-- a live API answered (rather than the display fallback).
 local function readComboPoints()
     if ns.Retail then
         local points = ns.Retail.ComboPoints()
-        if points then return points, "UnitPower=" .. points end
-        return nil, "UnitPower=unknown"
+        if points ~= nil then return points, "UnitPower=" .. points, true end
+        return nil, "UnitPower=unknown", false
     end
     local best, parts = nil, {}
     local function consider(label, ok, points)
@@ -716,6 +717,7 @@ local function readComboPoints()
     if UnitPower and Enum and Enum.PowerType and Enum.PowerType.ComboPoints then
         consider("UnitPower", pcall(UnitPower, "player", Enum.PowerType.ComboPoints))
     end
+    local fromApi = best ~= nil
     -- The display is only a fallback for when both APIs are secret. It is read by
     -- appearance, so it must never raise a number the API already gave.
     if best == nil then
@@ -723,20 +725,23 @@ local function readComboPoints()
     else
         table.insert(parts, "display=not needed")
     end
-    return best, table.concat(parts, " ")
+    return best, table.concat(parts, " "), fromApi
 end
 
 local function rememberComboPoints()
-    local points = readComboPoints()
-    if points and points > 0 then lastComboPoints, lastComboAt = points, GetTime() end
+    local points, _, fromApi = readComboPoints()
+    if points and points > 0 then
+        lastComboPoints, lastComboAt = points, GetTime()
+    elseif fromApi and points == 0 then
+        lastComboPoints, lastComboAt = nil, 0
+    end
     return points
 end
 
 -- Current combo points for Execute.lua's finisher icon (DoesItDie PR #39 + #48): returns points and
 -- "read", "counted" or "unknown". A readable 0 from GetComboPoints/UnitPower is a real 0.
 function ns.currentComboPoints()
-    local points, readings = readComboPoints()
-    local fromApi = type(readings) == "string" and readings:find("display=not needed", 1, true) ~= nil
+    local points, _, fromApi = readComboPoints()
     if points and (points > 0 or fromApi) then return points, "read" end
     if lastComboPoints and GetTime() - lastComboAt <= CFG.COMBO_CACHE_SECONDS then return lastComboPoints, "read" end
     if countedPoints > 0 then return countedPoints, "counted" end
@@ -781,22 +786,23 @@ function ns._namedEnemyKey(sentName)
 end
 
 -- Retail can withhold the spell id on a cast event: the snapshot kept from SENT (by cast
--- GUID) or the player's cast bar names it instead, the same fallback CastPrediction's
--- castingSpellID and the mana-cost segment use.
-local function eventSpellID(spellID, castGUID)
+-- GUID) or, at UNIT_SPELLCAST_START only, the player's cast bar (verified against castGUID)
+-- names it instead. SENT never borrows from an already-running bar.
+local function eventSpellID(spellID, castGUID, mode)
     if not isSecret(spellID) and type(spellID) == "number" then return spellID end
     if not ns.Retail then return nil end
+    if mode == "sent" then return nil end
     if not isSecret(castGUID) and type(castGUID) == "string" then
         local sent = ns._retailPending[castGUID]
         if sent and not isSecret(sent.spellID) and type(sent.spellID) == "number" then return sent.spellID end
     end
-    if type(UnitChannelInfo) == "function" then
-        local ok, _, _, _, _, _, _, _, id = pcall(UnitChannelInfo, "player")
-        if ok and not isSecret(id) and type(id) == "number" then return id end
-    end
-    if type(UnitCastingInfo) == "function" then
-        local ok, _, _, _, _, _, _, _, _, id = pcall(UnitCastingInfo, "player")
-        if ok and not isSecret(id) and type(id) == "number" then return id end
+    if mode == "start" and type(UnitCastingInfo) == "function" then
+        local ok, _, _, _, _, _, _, castID, _, id = pcall(UnitCastingInfo, "player")
+        if ok and not isSecret(id) and type(id) == "number" then
+            local plainGUID = not isSecret(castGUID) and type(castGUID) == "string" and castGUID or nil
+            local plainCast = not isSecret(castID) and type(castID) == "string" and castID or nil
+            if not (plainGUID and plainCast) or plainGUID == plainCast then return id end
+        end
     end
 end
 
@@ -846,15 +852,7 @@ local function onCastSent(spellID, castGUID, targetName)
         trace("SENT id " .. tostring(spellID) .. " target=" .. tostring(shown) .. " dynamic=" .. tostring(dynamicTargeting)
             .. " key=" .. tostring(recipient or "none"))
     end
-    -- A finisher's combo points read at SENT belong to the selected target; a cast aimed at
-    -- focus/mouseover (recipient is some other unit) cannot be sized by them. Decided here,
-    -- while the selection still is what SENT saw; SUCCEEDED must not re-derive it (the target
-    -- may have changed or died in between).
-    local viaFocusMouse
-    if ns.Retail and recipient then
-        viaFocusMouse = recipient ~= ns.Retail.UnitKey("target") and recipient ~= ns.Retail.UnitKey("softenemy") or nil
-    end
-    pendingCast = { key = recipient, dynamic = dynamicTargeting, spellID = spellID, viaFocusMouse = viaFocusMouse,
+    pendingCast = { key = recipient, dynamic = dynamicTargeting, spellID = spellID,
         castGUID = not isSecret(castGUID) and castGUID or nil, sentAt = GetTime() }
     if ns.Retail and type(pendingCast.castGUID) == "string" then ns._retailPending[pendingCast.castGUID] = pendingCast end
     comboAtSend = nil
@@ -1183,9 +1181,9 @@ end
 
 -- For /dotinfo check (ParseCheck.lua): what the addon reads from one spell's description.
 function ns.ReadSpellText(spellID, desc)
-    local name = spellID and select(2, pcall(spellNameAndDescription, spellID))
-    if IGNORED_SPELLS[name] then return nil, true end
-    if ns.Retail then return ns.Retail.Parse(spellID, desc, nil, parseDot) end
+    local ok, name = pcall(spellNameAndDescription, spellID)
+    if ok and not isSecret(name) and type(name) == "string" and IGNORED_SPELLS[name] then return nil, true end
+    if ns.Retail then return ns.Retail.Parse(spellID, desc, 1, parseDot) end
     return parseDot(desc, 1)
 end
 
@@ -1246,7 +1244,7 @@ local function onPlayerCast(spellID, castGUID)
     if ns.Retail and not appliedDisease and sent and sent.name and sent.desc then ok, name, desc = true, sent.name, sent.desc end
     -- Amplify Curse: the factor this cast's DoT is raised by, or nil. Before the name check: its own cast is found by id.
     local amplified = ns._amplifyCast(spellID, ok and name or nil)
-    if not ok or not name or isSecret(name) then return end
+    if not ok or isSecret(name) or not name then return end
     if ns.ProcDots then ns.ProcDots.NoteCast(key, spellID, name, desc) end
     if not ns.Retail and ns.ProcDots and ns.ProcDots.ArmGrasp and ns.ProcDots.ArmGrasp(spellID, name, desc) then
         return
@@ -1265,11 +1263,6 @@ local function onPlayerCast(spellID, castGUID)
         if ns.Retail then
             comboPoints = sent and sent.comboPoints or nil
             comboSource = comboPoints and "read" or "unknown"
-            -- A cast SENT saw aimed at focus/mouseover spends that unit's points, which Lua
-            -- cannot read: the dot is dropped (as with an unknown count) instead of sized
-            -- by the selected target's row. Flagged at SENT, so a target change between SENT
-            -- and SUCCEEDED cannot turn a legitimate target cast into a dropped one.
-            if sent and sent.viaFocusMouse then comboPoints, comboSource = nil, "unknown" end
         end
     end
     if not ns.Retail and ns.Amps then
@@ -1475,7 +1468,7 @@ local function onCastStart(castGUID, spellID)
     if ns.Retail and sent and sent.name and sent.desc then
         ok, name, desc = true, sent.name, sent.desc
     end
-    if not ok or not name or isSecret(name) or IGNORED_SPELLS[name] or isFinisherDescription(desc)
+    if not ok or isSecret(name) or not name or isSecret(desc) or IGNORED_SPELLS[name] or isFinisherDescription(desc)
         or (ns.Retail and ns.Retail.IsFinisher(spellID)) then return end
     local total, school, duration, statedInterval
     if ns.Retail then total, school, duration, statedInterval = ns.Retail.Parse(spellID, desc, nil, parseDot)
@@ -2339,14 +2332,31 @@ end
 
 -- Own active DoTs per mob key, for Party.lua to share with party members (never includes remote DoTs).
 function ns.ownDots()
-    local out = {}
+    local out, now = {}, GetTime()
     for key, dots in pairs(dotsByTarget) do
         local list = {}
         for name, dot in pairs(dots) do
-            if not isWaiting(dot) then
-                list[#list + 1] = { name = name, spellID = dot.spellID, school = dot.school,
-                    damage = remainingDamage(dot), nextTickAt = dot.nextTickAt, expiresAt = dot.expiresAt,
-                    interval = dot.interval }
+            if not isWaiting(dot) and (type(dot.expiresAt) ~= "number" or now < dot.expiresAt) then
+                local nextTickAt = dot.nextTickAt
+                local damage = remainingDamage(dot)
+                if dot.predictionOnly and type(nextTickAt) == "number" and type(dot.interval) == "number"
+                    and dot.interval > 0 and type(dot.expiresAt) == "number" then
+                    if nextTickAt <= now then
+                        nextTickAt = nextTickAt + (math.floor((now - nextTickAt) / dot.interval) + 1) * dot.interval
+                    end
+                    local ticksLeft = nextTickAt <= dot.expiresAt + dot.interval / 2
+                        and (math.floor((dot.expiresAt - nextTickAt) / dot.interval + 0.5) + 1) or 0
+                    local totalTicks = type(dot.duration) == "number" and dot.duration > 0
+                        and math.max(1, math.floor(dot.duration / dot.interval + 0.5)) or ticksLeft
+                    if ticksLeft > 0 and type(dot.total) == "number" then
+                        damage = dot.total * (ticksLeft / math.max(1, totalTicks))
+                    end
+                end
+                if type(damage) == "number" and damage > 0 then
+                    list[#list + 1] = { name = name, spellID = dot.spellID, school = dot.school,
+                        damage = damage, nextTickAt = nextTickAt, expiresAt = dot.expiresAt,
+                        interval = dot.interval }
+                end
             end
         end
         if #list > 0 then out[key] = list end
@@ -3145,7 +3155,7 @@ end
 local function regionName(region)
     if not region then return "not found" end
     local ok, name = pcall(region.GetDebugName, region)
-    return ok and tostring(name) or "found (unnamed)"
+    return ok and not isSecret(name) and name ~= nil and tostring(name) or "found (unnamed)"
 end
 
 local function attach()
@@ -3369,7 +3379,10 @@ local function describeFrame(frame)
         return frame:GetFrameStrata(), frame:GetFrameLevel(), frame:IsVisible()
     end)
     if not ok then return "error" end
-    return string.format("%s %s/%d visible=%s", rectOf(frame), tostring(strata), level, tostring(visible))
+    local sStr = isSecret(strata) and "secret" or tostring(strata)
+    local lStr = isSecret(level) and "secret" or tostring(level)
+    local vStr = isSecret(visible) and "secret" or tostring(visible)
+    return string.format("%s %s/%s visible=%s", rectOf(frame), sStr, lStr, vStr)
 end
 
 local function traceSkullGeometry()
@@ -3403,10 +3416,14 @@ function ns.traceMarker()
     local function frameLine(frame)
         return describeFrame(frame) .. " | alpha " .. call(frame, "GetEffectiveAlpha") .. " scale " .. call(frame, "GetEffectiveScale")
     end
+    local function unitState(u)
+        local okU, existsU = pcall(UnitExists, u)
+        return not okU and "err" or (isSecret(existsU) and "secret" or tostring(existsU))
+    end
     local reversed = BIT.Plate and BIT.Plate.FillsReversed and healthBar and BIT.Plate.FillsReversed(healthBar)
     say("settings: markers " .. tostring(db.showMarkers) .. ", target " .. tostring(db.targetMarkers) .. ", colors "
         .. tostring(db.dotColors) .. ", direction " .. tostring(db.fillDirection) .. ", follows reverse fill "
-        .. tostring(reversed) .. ", target " .. tostring(UnitExists("target")))
+        .. tostring(reversed) .. ", target " .. unitState("target"))
     say("health bar: " .. (healthBar and (regionName(healthBar) .. " " .. frameLine(healthBar)) or "none"))
     say("marker: " .. frameLine(remainingBar) .. " | parent " .. call(remainingBar:GetParent(), "GetDebugName")
         .. " | range " .. call(remainingBar, "GetMinMaxValues") .. " value " .. call(remainingBar, "GetValue")
@@ -3429,7 +3446,7 @@ function ns.traceMarker()
     -- the focus frame's widgets (Focus.lua): where the bar is and where the marker and the kill icon were put
     local focusWidgets, focusBar = nil, nil
     if ns.focusState then focusWidgets, focusBar = ns.focusState() end
-    say("focus: exists " .. tostring(UnitExists("focus")) .. ", mode " .. tostring(db.focusMode) .. ", icon position "
+    say("focus: exists " .. unitState("focus") .. ", mode " .. tostring(db.focusMode) .. ", icon position "
         .. tostring(db.nameplateIconPosition) .. " offset " .. tostring(db.plateIconOffsetX) .. "/" .. tostring(db.plateIconOffsetY)
         .. ", custom path '" .. tostring(BIT.Frames and BIT.Frames.Get("focus") or "") .. "'")
     say("focus bar: " .. (focusBar and (regionName(focusBar) .. " " .. frameLine(focusBar)) or "none yet (needs a focus with a DoT on it)"))
@@ -3508,7 +3525,8 @@ local function refresh()
         return
     end
 
-    if not UnitExists("target") or targetIsDead() or (not targetHost and not healthBar) then return hideAll() end
+    local exOK, targetExists = pcall(UnitExists, "target")
+    if not exOK or isSecret(targetExists) or not targetExists or targetIsDead() or (not targetHost and not healthBar) then return hideAll() end
     if BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(targetHost or healthBar, lastStrata) then
         return hideAll()
@@ -3563,29 +3581,27 @@ end
 -- Lua errors by default, so a broken display would otherwise just not draw.
 local reportedErrors = {}
 local function safeRefresh()
+    local function reportError(prefix, label, err, logOnly)
+        local key = (not isSecret(err) and (type(err) == "string" or type(err) == "number")) and err or "restricted"
+        if not reportedErrors[key] then
+            reportedErrors[key] = true
+            local text = tostring(key)
+            trace(prefix .. ": " .. text)
+            if not logOnly then print(label .. ": " .. text) end
+        end
+    end
     -- Native aura containers render their own protected timers; keep an unavailable host
     -- or API from interrupting the separate cast-based damage estimate.
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdateRogueAuras then
         local ok, err = pcall((ns.Retail or ns.RogueNative).UpdateRogueAuras)
-        if not ok and not reportedErrors[err] then
-            reportedErrors[err] = true
-            trace("ERROR in rogue aura update: " .. tostring(err))
-            print("Aura display error (logged): " .. tostring(err))
-        end
+        if not ok then reportError("ERROR in rogue aura update", "Aura display error (logged)", err) end
     end
     local ok, err = pcall(refresh)
-    if not ok and not reportedErrors[err] then
-        reportedErrors[err] = true
-        trace("ERROR in display update: " .. tostring(err))
-        print("Display error (logged): " .. tostring(err))
-    end
+    if not ok then reportError("ERROR in display update", "Display error (logged)", err) end
     -- API.lua: tells other addons which units' numbers changed.
     if ns.afterRefresh then
         local apiOk, apiErr = pcall(ns.afterRefresh)
-        if not apiOk and not reportedErrors[apiErr] then
-            reportedErrors[apiErr] = true
-            trace("ERROR in API update: " .. tostring(apiErr))
-        end
+        if not apiOk then reportError("ERROR in API update", "", apiErr, true) end
     end
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
 end
@@ -4124,7 +4140,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if ns.DeathMark then ns.DeathMark.ClearKey("target") end
         if ns.Learn and ns.Learn.ClearKey then ns.Learn.ClearKey("target") end
         if pendingCast and pendingCast.key == "target" then pendingCast.key = nil end
-        resetComboCount() -- combo points belong to the target they were built on
+        if not ns.Retail then resetComboCount() end -- combo points belong to the target they were built on
         forgetPendingOutcomes()
         dropCastInProgress("target changed")
         lastTracedDamage = nil
@@ -4133,7 +4149,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, targetName, castGUID, spellID = ...
-        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID, "sent") end
         onCastSent(spellID, castGUID, targetName)
 
     elseif event == "UNIT_POWER_FREQUENT" then
@@ -4142,7 +4158,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_START" then
         local _, castGUID, spellID = ...
-        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID, "start") end
         if onCastStart(castGUID, spellID) then safeRefresh() end
 
     elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED"

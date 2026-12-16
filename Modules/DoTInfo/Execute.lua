@@ -20,13 +20,13 @@ local POWER_NAMES = { [RAGE] = "rage", [ENERGY] = "energy" }
 -- findAbility checks IDs, name and the spellbook and picks the strongest known rank). Ferocious Bite base cost
 -- is 25 energy on Forever (overridden live by C_Spell.GetSpellPowerCost when readable).
 local EXECUTES = {
-    WARRIOR = { name = "Execute", ids = { 20662, 20661, 20660, 20658, 5308 }, melee = true, mask = 1, power = RAGE, cost = 15 },
+    WARRIOR = { name = "Execute", ids = { 163201, 280735, 20662, 20661, 20660, 20658, 5308 }, melee = true, mask = 1, power = RAGE, cost = 15 },
     DRUID = { name = "Ferocious Bite", ids = { 31018, 22829, 22828, 22827, 22568 }, melee = true, mask = 1, finisher = true,
         rendAndTear = true, power = ENERGY, cost = 25 },
-    ROGUE = { name = "Eviscerate", ids = { 31016, 11300, 11299, 8624, 8623, 6762, 6761, 6760, 2098 }, melee = true,
+    ROGUE = { name = "Eviscerate", ids = { 196819, 31016, 11300, 11299, 8624, 8623, 6762, 6761, 6760, 2098 }, melee = true,
         mask = 1, finisher = true },
     PALADIN = { name = "Hammer of Wrath", ids = { 24239, 24274, 24275 }, school = 2, mask = 2 },
-    PRIEST = { name = "Shadow Word: Death", ids = {}, school = 6, mask = 32 },
+    PRIEST = { name = "Shadow Word: Death", ids = { 32379 }, school = 6, mask = 32 },
     WARLOCK = { name = "Shadowburn", ids = { 18871, 18870, 18869, 18868, 18867, 17877 }, school = 6, mask = 32 },
 }
 
@@ -60,15 +60,20 @@ local function spellbookIDs(names)
     local found = {}
     local SB = C_SpellBook
     local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "spell"
+    local future = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
     for index = 1, 1000 do
         local id, name
         if SB and SB.GetSpellBookItemInfo then
             local info = readable("table", SB.GetSpellBookItemInfo, index, bank)
             if not info then break end
-            id, name = info.spellID or info.actionID, info.name
+            if not isSecret(info.itemType) and info.itemType ~= "FUTURESPELL" and (not future or info.itemType ~= future)
+                and (isSecret(info.isOffSpec) or info.isOffSpec ~= true) then
+                id = not isSecret(info.spellID) and info.spellID or (not isSecret(info.actionID) and info.actionID or nil)
+                name = not isSecret(info.name) and type(info.name) == "string" and info.name or nil
+            end
         elseif GetSpellBookItemInfo then
             local ok, kind, spellID = pcall(GetSpellBookItemInfo, index, "spell")
-            if not ok or not kind then break end
+            if not ok or isSecret(kind) or not kind then break end
             if kind == "SPELL" then id = spellID end
         else
             break
@@ -101,7 +106,7 @@ local function findAbility()
     for name in pairs(names) do
         local spell = C_Spell and C_Spell.GetSpellInfo and readable("table", C_Spell.GetSpellInfo, name)
         local id = spell and spell.spellID
-        if type(id) == "number" and not isSecret(id) and (knows(id) or not info.ids[1]) then add(id) end
+        if type(id) == "number" and not isSecret(id) and knows(id) then add(id) end
     end
     local ok, fromBook = pcall(spellbookIDs, names)
     if ok then for _, id in ipairs(fromBook) do add(id) end end
@@ -154,17 +159,27 @@ function parseHit(desc, points)
     desc = plainNumbers(desc)
     local perPower = desc:match("each extra point of %a+ into (%d+%.?%d*)")
     local rows, highest = {}, 0
-    for n, rowLow, rowHigh in desc:gmatch("(%d+)[^%d\n]-:%s*(%d+)%s*%-%s*(%d+)") do
+    for line in desc:gmatch("[^\n]+") do
+        local n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s*%-%s*(%d+)")
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s+to%s+(%d+)") end
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s+bis%s+(%d+)") end
+        if not n then n, rowLow = line:match("(%d+)[^%d\n]-:%s*(%d+)"); rowHigh = rowLow end
         n = tonumber(n)
-        rows[n] = { tonumber(rowLow), tonumber(rowHigh) }
-        highest = math.max(highest, n)
+        if n and rowLow then
+            rows[n] = { tonumber(rowLow), tonumber(rowHigh) }
+            highest = math.max(highest, n)
+        end
     end
     if highest > 0 then
         local row = rows[math.max(1, math.min(points or 1, highest))] or rows[1] or rows[highest]
         return row[1], row[2], tonumber(perPower) or 0
     end
     local low, high = desc:match("(%d+) to (%d+)")
-    if not low then low = desc:match("(%d+) damage") end
+    if not low then low, high = desc:match("(%d+) bis (%d+)") end
+    if not low then
+        low = desc:match("(%d+)%s+%a+%s+damage") or desc:match("(%d+)%s+damage")
+            or desc:match("(%d+)%s+[%a\195\164\182\188\132\150\156]*[Ss]chaden")
+    end
     if not low then
         local plain = desc:gsub("%d+%s*%%", "")
         low, high = plain:match("(%d+)[^%d]-(%d+)")
@@ -178,8 +193,18 @@ function parseHit(desc, points)
     return low, tonumber(high) or low, tonumber(perPower) or 0
 end
 
+local function effectiveSpellID(spellID)
+    local ov = readable("number", C_Spell and C_Spell.GetOverrideSpell, spellID)
+    return (ov and ov > 0) and ov or spellID
+end
+
 local function hitOf(spellID, points)
-    return parseHit(readable("string", C_Spell and C_Spell.GetSpellDescription, spellID), points)
+    local eff = effectiveSpellID(spellID)
+    local desc = readable("string", C_Spell and C_Spell.GetSpellDescription, eff)
+    if not desc and eff ~= spellID then
+        desc = readable("string", C_Spell and C_Spell.GetSpellDescription, spellID)
+    end
+    return parseHit(desc, points)
 end
 
 local function extraPower(spellID, info)
@@ -244,11 +269,14 @@ local function estimate()
     end
     local low, _, perPower = hitOf(ability.spellID, points)
     if not low then
-        local desc = C_Spell and C_Spell.GetSpellDescription and select(2, pcall(C_Spell.GetSpellDescription, ability.spellID))
-        if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, ability.spellID) end
-        local shown = desc == nil and "nil" or isSecret(desc) and "secret" or string.format("%q", tostring(desc):sub(1, 160))
+        local eff = effectiveSpellID(ability.spellID)
+        local okD, raw = C_Spell and C_Spell.GetSpellDescription and pcall(C_Spell.GetSpellDescription, eff)
+        local desc = okD and raw or nil
+        if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, eff) end
+        local shown = desc == nil and "nil" or isSecret(desc) and "secret"
+            or (type(desc) == "string" and string.format("%q", desc:sub(1, 160)) or tostring(desc))
         return nil, string.format(BIT.L("%s: its tooltip has no damage number this addon can read."), ability.name)
-            .. string.format(" (%d: %s)", ability.spellID, shown)
+            .. string.format(" (%d: %s)", eff, shown)
     end
     local extra = perPower > 0 and extraPower(ability.spellID, info) or 0
     rescaleOldRatios()
@@ -268,23 +296,31 @@ end
 local tally = {}
 local atSend = {}
 
+local function isAbilitySpell(spellID)
+    if not ability or isSecret(spellID) or type(spellID) ~= "number" then return false end
+    if spellID == ability.spellID or spellID == effectiveSpellID(ability.spellID) then return true end
+    local base = readable("number", C_Spell and C_Spell.GetBaseSpell, spellID)
+    return base ~= nil and base == ability.spellID
+end
+
 local function onCastSent(castGUID, spellID)
-    if not ability or isSecret(spellID) or spellID ~= ability.spellID then return end
-    if not castGUID or isSecret(castGUID) then return end
+    if not isAbilitySpell(spellID) then return end
+    if isSecret(castGUID) or type(castGUID) ~= "string" then return end
     local sent = { extra = extraPower(spellID, ability.info) or false, bonus = (talentBonus(ability.info)) }
     if ability.info.finisher then sent.points, sent.pointsRead = comboPoints() end
     atSend[castGUID] = sent
 end
 
 local function onCastSucceeded(castGUID, spellID)
-    if not ability or isSecret(spellID) or spellID ~= ability.spellID then return end
-    local sent = castGUID and not isSecret(castGUID) and atSend[castGUID]
+    if not isAbilitySpell(spellID) then return end
+    local sent = not isSecret(castGUID) and type(castGUID) == "string" and atSend[castGUID]
     if sent then atSend[castGUID] = nil end
     local finisher = ability.info.finisher
     local low, high, perPower = hitOf(spellID, sent and sent.points)
     if not low then return end
-    local t = tally[spellID] or { casts = 0, expected = 0 }
-    tally[spellID] = t
+    local execID = ability.spellID
+    local t = tally[execID] or { casts = 0, expected = 0 }
+    tally[execID] = t
     t.casts = t.casts + 1
     local extra = sent and sent.extra
     if perPower > 0 and not extra then
@@ -303,7 +339,8 @@ local function critFactor(info)
     else
         chance = readable("number", GetSpellCritChance, info.school)
     end
-    local multiplier = info.melee and MELEE_CRIT_MULTIPLIER or SPELL_CRIT_MULTIPLIER
+    local spellMult = (BIT.IsRetail and BIT.IsRetail()) and 2 or SPELL_CRIT_MULTIPLIER
+    local multiplier = info.melee and MELEE_CRIT_MULTIPLIER or spellMult
     return 1 + math.max(0, math.min(100, chance or 0)) / 100 * (multiplier - 1), chance
 end
 
@@ -316,7 +353,8 @@ local function learn(totalsOrSpells, counted)
     if type(totalsOrSpells) == "table" then
         if #totalsOrSpells > 0 and type(totalsOrSpells[1]) == "table" then
             for _, sp in ipairs(totalsOrSpells) do
-                if not isSecret(sp.spellID) and not isSecret(sp.totalAmount) and type(sp.totalAmount) == "number" then
+                if not isSecret(sp) and type(sp) == "table" and not isSecret(sp.spellID) and type(sp.spellID) == "number"
+                    and not isSecret(sp.totalAmount) and type(sp.totalAmount) == "number" then
                     totals[sp.spellID] = sp.totalAmount
                 end
             end
@@ -448,7 +486,7 @@ local function update()
         bar:SetValue(1)
         return window:Show()
     end
-    if not UnitExists("target") or targetDead() or readable("boolean", UnitCanAttack, "player", "target") == false then
+    if readable("boolean", UnitExists, "target") ~= true or targetDead() or readable("boolean", UnitCanAttack, "player", "target") == false then
         return window:Hide()
     end
     if visibilityFrame and readable("boolean", visibilityFrame.IsVisible, visibilityFrame) == false then
@@ -552,7 +590,7 @@ end
 local function updatePlate(unit, plate, targetPlate, testing)
     if readable("boolean", UnitIsDead, unit) == true then return end
     if readable("boolean", UnitCanAttack, "player", unit) == false then return end
-    local isTarget = targetPlate ~= nil and plate == targetPlate
+    local isTarget = not isSecret(plate) and not isSecret(targetPlate) and targetPlate ~= nil and plate == targetPlate
     if ability.info.finisher and not isTarget then return end
     local healthBar = ns.plateHealthBar(plate)
     if not healthBar then return end
@@ -573,12 +611,13 @@ local function updatePlates()
         if C_NamePlate and C_NamePlate.GetNamePlateForUnit and db.nameplateMode ~= "off" then
             local testing = testUntil and GetTime() < testUntil
             local okTarget, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-            if not okTarget then targetPlate = nil end
+            if not okTarget or isSecret(targetPlate) or type(targetPlate) ~= "table" then targetPlate = nil end
             for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
-                if UnitExists(unit) then
+                if readable("boolean", UnitExists, unit) == true then
                     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-                    local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
-                    if ok and plate and not forbidden then updatePlate(unit, plate, targetPlate, testing) end
+                    if not ok or isSecret(plate) or type(plate) ~= "table" then plate = nil end
+                    local forbidden = plate and (readable("boolean", plate.IsForbidden, plate) == true)
+                    if plate and not forbidden then updatePlate(unit, plate, targetPlate, testing) end
                 end
             end
         end
@@ -671,9 +710,10 @@ driver:SetScript("OnUpdate", function(self, elapsed)
     if ok then ok, err = pcall(updatePlates) end
     if not ok then
         window:Hide()
-        if err ~= lastTraced then
-            lastTraced = err
-            trace("EXEC error: " .. tostring(err))
+        local safeErr = (not isSecret(err) and (type(err) == "string" or type(err) == "number")) and err or "restricted"
+        if safeErr ~= lastTraced then
+            lastTraced = safeErr
+            trace("EXEC error: " .. tostring(safeErr))
         end
     end
 end)

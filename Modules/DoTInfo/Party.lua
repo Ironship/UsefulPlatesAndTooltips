@@ -341,12 +341,18 @@ end
 local function outgoing(list, now)
     local dots, shape = {}, {}
     for _, d in ipairs(list or {}) do
-        if finite(d.nextTickAt) and finite(d.expiresAt) and finite(d.interval) and d.interval > 0
-            and finite(d.damage) and d.damage > 0 and d.nextTickAt <= d.expiresAt + d.interval / 2 then
-            local ticksLeft = math.floor((d.expiresAt - d.nextTickAt) / d.interval + 0.5) + 1
-            dots[#dots + 1] = { spellID = d.spellID, school = d.school, damage = d.damage,
-                nextTickIn = d.nextTickAt - now, ticksLeft = ticksLeft, interval = d.interval }
-            shape[d.spellID] = { expiresAt = d.expiresAt, perTick = d.damage / ticksLeft }
+        local nextTickAt = d.nextTickAt
+        if finite(nextTickAt) and finite(d.expiresAt) and finite(d.interval) and d.interval > 0
+            and finite(d.damage) and d.damage > 0 then
+            if nextTickAt <= now then
+                nextTickAt = nextTickAt + (math.floor((now - nextTickAt) / d.interval) + 1) * d.interval
+            end
+            if nextTickAt <= d.expiresAt + d.interval / 2 then
+                local ticksLeft = math.floor((d.expiresAt - nextTickAt) / d.interval + 0.5) + 1
+                dots[#dots + 1] = { spellID = d.spellID, school = d.school, damage = d.damage,
+                    nextTickIn = nextTickAt - now, ticksLeft = ticksLeft, interval = d.interval }
+                shape[d.spellID] = { expiresAt = d.expiresAt, perTick = d.damage / ticksLeft }
+            end
         end
     end
     return dots, shape
@@ -521,6 +527,7 @@ local function onRoster()
 end
 
 local function onUnitTarget(unit)
+    if isSecret(unit) or type(unit) ~= "string" then return end
     if not enabled() then return end
     local now = GetTime()
     if unit == "player" then
