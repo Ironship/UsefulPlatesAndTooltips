@@ -4296,7 +4296,7 @@ SlashCmdList.BITDOTINFO = function(msg)
         print(BIT.L("/dotinfo marker - report where the damage marker is (also logged); marker screen | marker bar choose what it hangs on"))
         print(BIT.L("/dotinfo debug - toggle echoing the trace log (casts, ticks, estimates) to chat"))
         if not ns.Retail then print(BIT.L("/dotinfo ticks - show the learned tick sizes")) end
-        print(BIT.L("/dotinfo check - read every spell in your spellbook and list the DoT descriptions it cannot read"))
+        print(BIT.L("/dotinfo check - read every spell in your spellbook; list unread DoT descriptions (and, on Retail, readable DoTs not tracked yet)"))
         print(BIT.L("/dotinfo reset - forget learned tick sizes"))
     end
 end
