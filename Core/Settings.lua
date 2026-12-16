@@ -280,10 +280,6 @@ local function resetModule(name)
     BIT.Say(string.format(BIT.L("Cannot reset %s: defaults are unavailable."), name))
     return
   end
-  if type(ReloadUI) ~= "function" then
-    BIT.Say(BIT.L("Cannot reset settings: reloading the interface is unavailable."))
-    return
-  end
   local storeName = BIT.PORTED_STORES and BIT.PORTED_STORES[name]
   local store
   if storeName then
@@ -857,7 +853,7 @@ local function slash(msg)
     if word == name:lower() or BIT.tabWords[word] == name then BIT.OpenSettings(name) return end
   end
   local probeClause = BIT.commands and BIT.commands["probe"]
-    and "; /upt probe records what StatsInfo can read" or ""
+    and BIT.L("; /upt probe records what StatsInfo can read") or ""
   BIT.Say(string.format(BIT.L("/upt opens the settings; /upt <part> opens a part's tab (%s)%s; /upt lang sets the language."),
     table.concat(BIT.order, ", "), probeClause))
 end

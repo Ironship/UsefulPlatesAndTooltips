@@ -75,6 +75,8 @@ BIT.RegisterLocale("ruRU", {
     "ConsolePort: крестовина: выбор · следуйте подсказкам кнопок курсора",
   ["/upt opens the settings; /upt <part> opens a part's tab (%s)%s; /upt lang sets the language."] =
     "/upt открывает настройки; /upt <part> открывает вкладку модуля (%s)%s; /upt lang меняет язык.",
+  ["; /upt probe records what StatsInfo can read"] =
+    "; /upt probe записывает, что может прочесть StatsInfo",
 
   -- команда смены языка
   ["%d texts shown so far have no translation in this language."] =

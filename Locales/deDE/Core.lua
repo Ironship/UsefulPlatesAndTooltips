@@ -75,6 +75,8 @@ BIT.RegisterLocale("deDE", {
     "ConsolePort: Steuerkreuz: wählen · die Tastenhinweise des Cursors nutzen",
   ["/upt opens the settings; /upt <part> opens a part's tab (%s)%s; /upt lang sets the language."] =
     "/upt öffnet die Einstellungen; /upt <Teil> öffnet den Reiter eines Teils (%s)%s; /upt lang stellt die Sprache ein.",
+  ["; /upt probe records what StatsInfo can read"] =
+    "; /upt probe zeichnet auf, was StatsInfo lesen kann",
 
   -- the language command
   ["%d texts shown so far have no translation in this language."] =

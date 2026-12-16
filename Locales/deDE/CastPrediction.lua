@@ -13,6 +13,8 @@ BIT.RegisterLocale("deDE", {
     "Dieselbe Markierung auf Beispielfenstern; der Beispielschaden dient nur der Veranschaulichung. Erhöht die Zielgesundheit, um das Kill-Symbol auszublenden. Im Kampf kehrt die Markierung zu Eurem Ziel zurück.",
   ["The marker shows what the description and your spell power give; hits seen in combat tune it. Crits, procs and resists stay unpredictable."] =
     "Die Markierung zeigt, was die Beschreibung und Eure Zaubermacht ergeben; im Kampf gesehene Treffer stimmen sie fein ab. Kritische Treffer, Procs und Widerstände bleiben unvorhersehbar.",
+  ["The marker shows what the description gives (it already includes your stats on Retail); hits seen in combat tune it. Crits, procs and resists stay unpredictable."] =
+    "Die Markierung zeigt, was die Beschreibung angibt (sie enthält auf Retail bereits Eure Werte); im Kampf gesehene Treffer stimmen sie fein ab. Kritische Treffer, Procs und Widerstände bleiben unvorhersehbar.",
   ["CastPrediction sample"] = "Zauberprognose-Beispiel",
   ["Frostbolt 410-450 (estimate)"] = "Frostbolt 410-450 (Schätzung)",
 

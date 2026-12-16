@@ -19,14 +19,14 @@ Plate.DOT_ROW_HEIGHT = 14
 Plate.SHARD_ROW_HEIGHT = 14
 Plate.SHIELD_EDGE = 4
 
-local isSecret = BIT.IsSecret
+local isSecret = BIT.IsSecret or function() return false end
 
 local function field(tbl, key)
   return tbl[key]
 end
 
 local function readField(tbl, key)
-  if type(tbl) ~= "table" then return nil end
+  if isSecret(tbl) or (type(tbl) ~= "table" and type(tbl) ~= "userdata") then return nil end
   local ok, value = pcall(field, tbl, key)
   if ok and not isSecret(value) then return value end
 end
@@ -35,6 +35,11 @@ local function read(fn, ...)
   if type(fn) ~= "function" then return end
   local ok, value = pcall(fn, ...)
   if ok and not isSecret(value) then return value end
+end
+
+local safeMethod = BIT.SafeMethod or function(obj, method, ...)
+  local fn = readField(obj, method)
+  if type(fn) == "function" then return read(fn, obj, ...) end
 end
 
 -- The frame family of each unit, for EUI's global ("EllesmereUIUnitFrames_Focus") and Blizzard's
@@ -408,10 +413,10 @@ function Plate.CollectActionButtons(add)
 end
 
 local function visibleHealthBar(bar)
-  if type(bar) ~= "table" then return false end
-  if read(bar.IsForbidden, bar) == true then return false end
-  if read(bar.IsVisible, bar) == false then return false end
-  local alpha = read(bar.GetEffectiveAlpha, bar)
+  if isSecret(bar) or (type(bar) ~= "table" and type(bar) ~= "userdata") then return false end
+  if safeMethod(bar, "IsForbidden") == true then return false end
+  if safeMethod(bar, "IsVisible") == false then return false end
+  local alpha = safeMethod(bar, "GetEffectiveAlpha")
   return type(alpha) ~= "number" or alpha > 0
 end
 
@@ -438,7 +443,7 @@ local function tableFields(container, plain)
     for key, value in pairs(container) do
       count = count + 1
       if plain and count > MAX_TABLE_ENTRIES then return end
-      if type(key) == "string" and type(value) == "table" then
+      if not isSecret(key) and not isSecret(value) and type(key) == "string" and type(value) == "table" then
         found[#found + 1] = { key, value }
       end
     end
@@ -555,9 +560,9 @@ local function ellesmereChildFrame(plate)
   if not children[1] then return nil end
   for i = 2, #children do
     local child = children[i]
-    if type(child) == "table" and read(child.IsForbidden, child) ~= true
+    if not isSecret(child) and type(child) == "table" and safeMethod(child, "IsForbidden") ~= true
       and readField(child, "nameplate") == plate and type(readField(child, "health")) == "table"
-      and read(child.IsVisible, child) == true then
+      and safeMethod(child, "IsVisible") == true then
       return child
     end
   end
@@ -755,15 +760,17 @@ function Plate.PlatynatorProbe(plate, unit)
     if read(display.IsForbidden, display) ~= true
         and ((unit and readField(display, "unit") == unit) or platyOnPlate(display, plate)) then
       local ok, point, relativeTo = pcall(display.GetPoint, display, 1)
-      local where = (ok and relativeTo == plate) and "plate"
-        or (ok and relativeTo == UIParent) and "UIParent"
-        or (ok and type(relativeTo) == "table" and (read(relativeTo.GetName, relativeTo) or "other"))
-        or tostring(ok and relativeTo or "err")
+      local plainPoint = (ok and not isSecret(point)) and point or "?"
+      local plainRel = (ok and not isSecret(relativeTo)) and relativeTo or nil
+      local where = (plainRel == plate) and "plate"
+        or (plainRel == UIParent) and "UIParent"
+        or (type(plainRel) == "table" and (read(plainRel.GetName, plainRel) or "other"))
+        or (ok and isSecret(relativeTo) and "secret" or tostring(ok and plainRel or "err"))
       local parent = read(display.GetParent, display)
       local parentTag = parent == plate and "plate" or (parent == UIParent and "UIParent" or "other")
       out[#out + 1] = string.format("{unit=%s shown=%s parent=%s anchor=%s:%s onPlate=%s bar=%s}",
         tostring(readField(display, "unit")), tostring(read(display.IsShown, display)), parentTag,
-        tostring(ok and point or "?"), where, tostring(platyOnPlate(display, plate)),
+        tostring(plainPoint), where, tostring(platyOnPlate(display, plate)),
         platynatorChildBar(display) and "yes" or "no")
     end
   end
@@ -771,20 +778,24 @@ function Plate.PlatynatorProbe(plate, unit)
 end
 
 local function blizzardPlateBar(plate)
-  local unitFrame = plate.UnitFrame
-  if type(unitFrame) ~= "table" then return end
-  local container = unitFrame.HealthBarsContainer
-  if type(container) == "table" then
-    if visibleHealthBar(container.healthBar) then return container.healthBar, "UnitFrame.HealthBarsContainer.healthBar" end
-    if visibleHealthBar(container.HealthBar) then return container.HealthBar, "UnitFrame.HealthBarsContainer.HealthBar" end
+  local unitFrame = readField(plate, "UnitFrame")
+  if isSecret(unitFrame) or (type(unitFrame) ~= "table" and type(unitFrame) ~= "userdata") then return end
+  local container = readField(unitFrame, "HealthBarsContainer")
+  if not isSecret(container) and (type(container) == "table" or type(container) == "userdata") then
+    local chb = readField(container, "healthBar")
+    if visibleHealthBar(chb) then return chb, "UnitFrame.HealthBarsContainer.healthBar" end
+    local cHb = readField(container, "HealthBar")
+    if visibleHealthBar(cHb) then return cHb, "UnitFrame.HealthBarsContainer.HealthBar" end
   end
-  if visibleHealthBar(unitFrame.healthBar) then return unitFrame.healthBar, "UnitFrame.healthBar" end
-  if visibleHealthBar(unitFrame.HealthBar) then return unitFrame.HealthBar, "UnitFrame.HealthBar" end
+  local uhb = readField(unitFrame, "healthBar")
+  if visibleHealthBar(uhb) then return uhb, "UnitFrame.healthBar" end
+  local uHb = readField(unitFrame, "HealthBar")
+  if visibleHealthBar(uHb) then return uHb, "UnitFrame.HealthBar" end
 end
 
 local function resolveHealthBar(plate, unit)
-  if type(plate) ~= "table" then return nil, "no nameplate" end
-  if read(plate.IsForbidden, plate) == true then return nil, "forbidden nameplate" end
+  if isSecret(plate) or (type(plate) ~= "table" and type(plate) ~= "userdata") then return nil, "no nameplate" end
+  if safeMethod(plate, "IsForbidden") == true then return nil, "forbidden nameplate" end
   unit = unit or plateUnit(plate)
   local Frames = BIT.Frames
   if Frames then
@@ -842,7 +853,7 @@ clearPlateCaches = function()
 end
 
 function Plate.HealthBar(plate, unit)
-  if type(plate) ~= "table" then return nil, "no nameplate" end
+  if isSecret(plate) or (type(plate) ~= "table" and type(plate) ~= "userdata") then return nil, "no nameplate" end
   local entry, now = lookupCache[plate], GetTime()
   if entry and now - entry.at < LOOKUP_TTL then return entry.bar, entry.path end
   local bar, path = resolveHealthBar(plate, unit)
@@ -885,7 +896,7 @@ do
     visibleUnits[unit] = (event == "NAME_PLATE_UNIT_ADDED") or nil
     if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-    if ok and type(plate) == "table" then
+    if ok and not isSecret(plate) and type(plate) == "table" then
       lookupCache[plate] = nil
       searchCache[plate] = nil
       rightEdgeCache[plate] = nil
@@ -989,9 +1000,9 @@ function Plate.RightEdgeOffset(plate, healthBar)
     local hb = read(healthBar.GetBottom, healthBar)
     local maxExtra = 0
     local function consider(obj)
-      if type(obj) ~= "table" or obj == healthBar or read(obj.IsShown, obj) ~= true
-          or read(obj.IsVisible, obj) == false then return end
-      local l, r, t, b = read(obj.GetLeft, obj), read(obj.GetRight, obj), read(obj.GetTop, obj), read(obj.GetBottom, obj)
+      if isSecret(obj) or type(obj) ~= "table" or obj == healthBar or safeMethod(obj, "IsForbidden") == true
+          or safeMethod(obj, "IsShown") ~= true or safeMethod(obj, "IsVisible") == false then return end
+      local l, r, t, b = safeMethod(obj, "GetLeft"), safeMethod(obj, "GetRight"), safeMethod(obj, "GetTop"), safeMethod(obj, "GetBottom")
       if type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(b) ~= "number" then return end
       if r > hr + 6 and l >= hr - 6 and (r - hr) < 60 and (r - l) <= 48 and (t - b) <= 36 then
         if type(ht) ~= "number" or type(hb) ~= "number" or (t > hb - 4 and b < ht + 4) then

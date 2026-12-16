@@ -13,6 +13,8 @@ BIT.RegisterLocale("ruRU", {
     "Тот же маркер на тестовых рамках; урон приведён для примера. Увеличьте здоровье цели, чтобы скрыть значок убийства. В бою маркер возвращается на вашу цель.",
   ["The marker shows what the description and your spell power give; hits seen in combat tune it. Crits, procs and resists stay unpredictable."] =
     "Маркер показывает урон по описанию заклинания и вашей силе заклинаний; попадания в бою уточняют оценку. Критические удары, срабатывания эффектов и сопротивление непредсказуемы.",
+  ["The marker shows what the description gives (it already includes your stats on Retail); hits seen in combat tune it. Crits, procs and resists stay unpredictable."] =
+    "Маркер показывает урон по описанию заклинания (на Retail оно уже учитывает ваши характеристики); попадания в бою уточняют оценку. Критические удары, срабатывания эффектов и сопротивление непредсказуемы.",
   ["CastPrediction sample"] = "Пример CastPrediction",
   ["Frostbolt 410-450 (estimate)"] = "Ледяная стрела 410–450 (оценка)",
 

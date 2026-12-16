@@ -5,8 +5,8 @@ local _, BIT = ...
 
 BIT.RegisterLocale("ruRU", {
   -- предпросмотр и блок «Попробуйте»
-  ["Simulate: out of range"] = "Сымитировать выход за пределы дальности",
-  ["Simulate: no nameplate"] = "Без таблички цели",
+  ["Try: out of range"] = "Сымитировать выход за пределы дальности",
+  ["Try: no nameplate"] = "Без таблички цели",
   ["Preview the target without a visible nameplate."] = "Показать цель без видимой таблички в предпросмотре.",
   ["No nameplate - marker hidden"] = "Нет таблички — отметка скрыта",
   ["The preview only: the red X while it is checked, the green checkmark while it is not."] =

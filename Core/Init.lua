@@ -109,9 +109,14 @@ local function safeCall(fn, ...)
   return nil
 end
 
+local function readKey(t, k)
+  return t[k]
+end
+
 local function safeMethod(obj, method, ...)
-  local fn = type(obj) == "table" and obj[method]
-  if type(fn) ~= "function" then return nil end
+  if isSecret(obj) or (type(obj) ~= "table" and type(obj) ~= "userdata") then return nil end
+  local okFn, fn = pcall(readKey, obj, method)
+  if not okFn or isSecret(fn) or type(fn) ~= "function" then return nil end
   local ok, value = pcall(fn, obj, ...)
   if ok and not isSecret(value) then return value end
   return nil

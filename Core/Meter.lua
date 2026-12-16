@@ -22,7 +22,7 @@ BIT.Meter = Meter
 
 Meter.RETRY, Meter.TRIES = 0.5, 20 -- the meter can need a few seconds after the fight to stop being secret
 
-local isSecret = BIT.IsSecret
+local isSecret = BIT.IsSecret or function() return false end
 
 local function finite(v)
   return type(v) == "number" and v == v and v > -math.huge and v < math.huge
@@ -59,7 +59,7 @@ function Meter.Totals(final)
   if type(DM) ~= "table" or type(DM.GetCombatSessionSourceFromType) ~= "function" then return nil, "no damage meter" end
   if type(DM.IsDamageMeterAvailable) == "function" then
     local ok, available = pcall(DM.IsDamageMeterAvailable)
-    if ok and available == false then return nil, "switched off" end
+    if ok and not isSecret(available) and available == false then return nil, "switched off" end
   end
   local kinds = type(Enum) == "table" and Enum.DamageMeterType or {}
   local sessions = type(Enum) == "table" and Enum.DamageMeterSessionType or {}

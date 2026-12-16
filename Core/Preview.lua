@@ -52,9 +52,14 @@ BIT.UI.BarMask = BarMask
 function BarMask.Find(healthBar)
   local ok, mask = pcall(function()
     local parent = healthBar:GetParent()
-    return parent and parent.HealthBarMask or nil
+    local m = parent and parent.HealthBarMask or nil
+    if m ~= nil and not (BIT.IsSecret and BIT.IsSecret(m))
+        and (type(m) == "table" or type(m) == "userdata")
+        and type(m.GetObjectType) == "function" then
+      return m
+    end
   end)
-  if ok and type(mask) == "table" and type(mask.GetObjectType) == "function" then return mask end
+  if ok and mask ~= nil then return mask end
   return nil
 end
 
