@@ -61,22 +61,46 @@ local function playerManaBar()
   if usableBar(_G.PlayerFrameManaBar) then return _G.PlayerFrameManaBar end
 end
 
+local function createOverlay(parent)
+  local clip = CreateFrame("Frame", nil, parent or UIParent)
+  clip:SetClipsChildren(true)
+  local bar = CreateFrame("StatusBar", nil, clip)
+  bar:SetStatusBarTexture(WHITE)
+  bar:SetStatusBarColor(COLOR[1], COLOR[2], COLOR[3], COLOR[4])
+  bar:SetReverseFill(isRetail())
+  clip:Hide()
+  overlay = { clip = clip, bar = bar }
+end
+
 local function build(host)
   if overlay and overlay.host == host then return overlay end
   if not overlay then
-    local clip = CreateFrame("Frame", nil, host)
-    clip:SetClipsChildren(true)
-    local bar = CreateFrame("StatusBar", nil, clip)
-    bar:SetStatusBarTexture(WHITE)
-    bar:SetStatusBarColor(COLOR[1], COLOR[2], COLOR[3], COLOR[4])
-    bar:SetReverseFill(isRetail())
-    overlay = { clip = clip, bar = bar }
+    if InCombatLockdown and InCombatLockdown() then return nil end
+    local parent = (read(host.IsProtected, host) == true) and UIParent or host
+    createOverlay(parent)
   end
+  local inCombat = InCombatLockdown and InCombatLockdown()
+  local protected = read(host.IsProtected, host) == true
+  if inCombat and protected and overlay.clip.GetParent and overlay.clip:GetParent() ~= UIParent then
+    return nil
+  end
+  local ok = pcall(function()
+    if not (inCombat and protected) then
+      overlay.clip:SetParent(host)
+    end
+    overlay.clip:ClearAllPoints()
+    overlay.clip:SetAllPoints(host)
+    local strata = read(host.GetFrameStrata, host)
+    if type(strata) == "string" and overlay.clip.SetFrameStrata then
+      overlay.clip:SetFrameStrata(strata)
+    end
+    local level = read(host.GetFrameLevel, host)
+    if type(level) == "number" then
+      overlay.clip:SetFrameLevel(level + 2)
+    end
+  end)
+  if not ok then return nil end
   overlay.host = host
-  overlay.clip:SetParent(host)
-  overlay.clip:ClearAllPoints()
-  overlay.clip:SetAllPoints(host)
-  overlay.clip:SetFrameLevel(host:GetFrameLevel() + 2)
   return overlay
 end
 
@@ -85,22 +109,35 @@ local function hide()
 end
 
 local function show(cost)
+  local powerType = read(UnitPowerType, "player")
+  if powerType ~= nil and powerType ~= MANA then return hide() end
   local host = playerManaBar()
   if not host then return hide() end
   local o = build(host)
+  if not o then return hide() end
   local fill = read(host.GetStatusBarTexture, host)
   if not fill then return hide() end
-  local width = read(host.GetWidth, host)
+  local orient = read(host.GetOrientation, host) == "VERTICAL" and "VERTICAL" or "HORIZONTAL"
+  local hostRev = read(host.GetReverseFill, host) == true
+  local segRev = (isRetail() ~= hostRev)
+  local span = orient == "VERTICAL" and read(host.GetHeight, host) or read(host.GetWidth, host)
   local ok = pcall(function()
     o.bar:ClearAllPoints()
-    if isRetail() then
-      o.bar:SetPoint("TOPRIGHT", fill, "TOPRIGHT")
-      o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT")
+    if o.bar.SetOrientation then o.bar:SetOrientation(orient) end
+    if o.bar.SetReverseFill then o.bar:SetReverseFill(segRev) end
+    if orient == "VERTICAL" then
+      local fillEdge = hostRev and "BOTTOM" or "TOP"
+      local barEdge = segRev and "TOP" or "BOTTOM"
+      o.bar:SetPoint(barEdge .. "LEFT", fill, fillEdge .. "LEFT")
+      o.bar:SetPoint(barEdge .. "RIGHT", fill, fillEdge .. "RIGHT")
+      o.bar:SetHeight(type(span) == "number" and span > 0 and span or 100)
     else
-      o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
-      o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+      local fillEdge = hostRev and "LEFT" or "RIGHT"
+      local barEdge = segRev and "RIGHT" or "LEFT"
+      o.bar:SetPoint("TOP" .. barEdge, fill, "TOP" .. fillEdge)
+      o.bar:SetPoint("BOTTOM" .. barEdge, fill, "BOTTOM" .. fillEdge)
+      o.bar:SetWidth(type(span) == "number" and span > 0 and span or 100)
     end
-    o.bar:SetWidth(type(width) == "number" and width > 0 and width or 100)
     o.bar:SetMinMaxValues(0, UnitPowerMax("player", MANA))
     o.bar:SetValue(cost)
   end)
@@ -127,7 +164,18 @@ local shownCast -- the cast GUID the segment is shown for, when the client gives
 frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
   if event == "PLAYER_LOGIN" then
     BIT.Settings("CastPrediction", { showManaCost = true }) -- the option's default, before the settings tab reads it
+    if not overlay and not (InCombatLockdown and InCombatLockdown()) then
+      createOverlay(UIParent)
+    end
     return
+  end
+  if event == "PLAYER_ENTERING_WORLD" then
+    if not overlay and not (InCombatLockdown and InCombatLockdown()) then
+      local host = playerManaBar()
+      if host then build(host) else createOverlay(UIParent) end
+    end
+    shownCast = nil
+    return hide()
   end
   if type(castGUID) ~= "string" or isSecret(castGUID) then castGUID = nil end
   if event ~= "UNIT_SPELLCAST_START" then
@@ -136,6 +184,10 @@ frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
     if shownCast and castGUID and castGUID ~= shownCast
       and (event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED"
         or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_SUCCEEDED") then return end
+    if event == "UNIT_SPELLCAST_FAILED" and not castGUID and type(UnitCastingInfo) == "function" then
+      local ok, name = pcall(UnitCastingInfo, "player")
+      if ok and name ~= nil then return end
+    end
     shownCast = nil
     return hide()
   end

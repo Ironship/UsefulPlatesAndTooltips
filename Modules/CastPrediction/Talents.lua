@@ -180,7 +180,7 @@ local function collectTree()
         local rank = 0
         local active = nodeInfo.activeEntry
         if type(active) == "table" and not isSecret(active) then
-            if entryID == nil or active.entryID == entryID then
+            if entryID == nil or plainNumber(active.entryID) == entryID then
                 local ar = plainNumber(active.rank)
                 if ar and ar > rank then rank = ar end
             end
@@ -217,7 +217,7 @@ local function collectTree()
             local configID = cfg.id
             local info = safeCall(C_Traits.GetConfigInfo, configID)
             local treeIDs = type(info) == "table" and not isSecret(info) and info.treeIDs
-            if type(treeIDs) == "table" then
+            if type(treeIDs) == "table" and not isSecret(treeIDs) then
                 local nodesRead = 0
                 for i = 1, #treeIDs do
                     local treeID = plainNumber(treeIDs[i])

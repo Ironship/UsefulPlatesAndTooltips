@@ -60,7 +60,7 @@ Auras.LIST = {
         ids = { 12042 }, names = { "Arcane Power" }, percent = 0.30, schools = MAGIC },
     { key = "PLAYER_POWER_INFUSION", en = "Power Infusion", unit = "player",
         ids = { 10060 }, names = { "Power Infusion" }, percent = 0.20, schools = MAGIC },
-    { key = "TARGET_IMPROVED_SCORCH", en = "Improved Scorch", unit = "target", debuff = true, class = "MAGE",
+    { key = "TARGET_IMPROVED_SCORCH", foreverOnly = true, en = "Improved Scorch", unit = "target", debuff = true, class = "MAGE",
         ids = { 22959 }, names = { "Improved Scorch" }, perStack = 0.03, maxStacks = 5, schools = { fire = true },
         own = true },
     -- Forever: 1311676 (30), 1311677 (40: 8%), 1311680 (50 and 60: 10%), every magic school, from any warlock.
@@ -202,12 +202,19 @@ local function scan(unit, debuff)
             elseif type(id) ~= "number" then
                 id = nil
             end
-            if isSecret(name) or type(name) ~= "string" then name = nil end
+            if isSecret(name) then
+                unreadable = true
+                name = nil
+            elseif type(name) ~= "string" then
+                name = nil
+            end
+            if isSecret(aura.applications) then unreadable = true end
             local stacks = plainNumber(aura.applications)
             if stacks == nil or stacks < 1 then stacks = 1 end
             local source = aura.sourceUnit
             local own = (not isSecret(source) and source == "player")
                 or (not isSecret(aura.isFromPlayerOrPlayerPet) and aura.isFromPlayerOrPlayerPet == true)
+            if isSecret(source) and not own then unreadable = true end
             note(id, name, stacks, own)
         else
             local fn = debuff and UnitDebuff or UnitBuff

@@ -150,6 +150,16 @@ local function plateOutlineOn(s) return platesOn(s) and s.plateOutlineStyle ~= "
 local function plateIconOn(s) return s.showMarker and s.showKillIcon and s.nameplateMode == "markerIcon" end
 local function finisherOn(s) return s.finisherPreview end
 local function notRetail() return not (ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()) end
+local function hasApplicableAuras()
+    if not (ns.Auras and ns.Auras.LIST and type(ns.Auras.AppliesHere) == "function") then return false end
+    local playerClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
+    for _, entry in ipairs(ns.Auras.LIST) do
+        if (entry.class == nil or entry.class == playerClass) and ns.Auras.AppliesHere(entry) then
+            return true
+        end
+    end
+    return false
+end
 local WHEN = {
     showTargetFrame = framesOn, showFocusFrame = framesOn, showPartyFrames = framesOn, showRaidFrames = framesOn,
     nameplateMode = markerOn,
@@ -164,6 +174,7 @@ local WHEN = {
     finisherTexture = finisherOn, finisherColor = finisherOn, finisherOpacity = finisherOn,
     manualPower = notRetail,
     manualPowerValue = function(s) return notRetail(s) and s.manualPower end,
+    useAuras = hasApplicableAuras,
 }
 
 local function checkRow(parent, labelText, key, tooltip)
@@ -692,8 +703,10 @@ if BIT.RegisterTab then
             local presetLabel = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
             presetLabel:SetPoint("RIGHT", presetButton, "LEFT", -8, 0)
             presetLabel:SetText(BIT.L("Both bars"))
-            BIT.UI.TabSummary(parent, BIT.L("The marker shows what the description and your spell power give; hits seen in "
-                .. "combat tune it. Crits, procs and resists stay unpredictable."), presetLabel)
+            local summaryText = notRetail()
+                and "The marker shows what the description and your spell power give; hits seen in combat tune it. Crits, procs and resists stay unpredictable."
+                or "The marker shows what the description gives (it already includes your stats on Retail); hits seen in combat tune it. Crits, procs and resists stay unpredictable."
+            BIT.UI.TabSummary(parent, BIT.L(summaryText), presetLabel)
 
             local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
             pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))

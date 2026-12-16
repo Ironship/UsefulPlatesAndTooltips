@@ -59,6 +59,7 @@ local SCHOOL_MASKS = {
     -- A combined school reports as one of its parts or as the whole; a hit on any of them was this cast's.
     frostfire = 4 + 16, spellfire = 64 + 4, spellfrost = 64 + 16, shadowfrost = 32 + 16, shadowflame = 32 + 4,
     chimeral = 64 + 4 + 16, chaos = 127,
+    astral = 64 + 8, radiant = 2 + 4, plague = 8 + 32, cosmic = 64 + 2 + 8 + 32, elemental = 4 + 16 + 8,
 }
 ns.SCHOOL_MASKS = SCHOOL_MASKS
 
@@ -490,6 +491,10 @@ ns.InvalidateView = invalidateView
 
 local function buildView(spellID, channel)
     if isSecret(spellID) or type(spellID) ~= "number" then return false end
+    if isRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
+        local ov = read(C_Spell.GetOverrideSpell, spellID)
+        if type(ov) == "number" and ov > 0 then spellID = ov end
+    end
     local cacheKey = channel and (spellID .. ":channel") or spellID
     local cached = viewCache[cacheKey]
     if cached and not isSecret(cached.checked) and GetTime() - cached.checked < CFG.RECHECK then
@@ -607,7 +612,8 @@ local function buildView(spellID, channel)
                     castTime = castTime,
                     estimated = applied.estimated and true or false,
                     channelHits = channel and parsed.hits or nil,
-                    dotDuration = periodic and periodic.duration or nil,
+                    dotDuration = (periodic and periodic.duration) or parsed.duration,
+                    penanceStep = parsed.penanceStep and true or nil,
                 }
             end
         end
@@ -818,11 +824,26 @@ local finisherPreview
 local finisherScan = { at = -math.huge, dirty = true } -- the bars are re-read when they or the spellbook change
 local function shownCast() return castInProgress or finisherPreview end
 
-local function sameCast(cast, castGUID, spellID)
+local function sameCast(cast, castGUID, spellID, forChannelStop)
     if not cast then return false end
     local readable = not isSecret(castGUID) and type(castGUID) == "string" and castGUID or nil
     if readable and type(cast.castGUID) == "string" then return readable == cast.castGUID end
-    return not isSecret(spellID) and cast.spellID == spellID
+    local plainID = number(spellID)
+    if plainID then return cast.spellID == plainID end
+    if cast.channel then
+        if type(UnitChannelInfo) ~= "function" then return forChannelStop and true or false end
+        local ok, name, _, _, _, _, _, _, id = pcall(UnitChannelInfo, "player")
+        if not ok then return false end
+        local barID = number(id)
+        if forChannelStop then
+            return name == nil or (barID ~= nil and barID ~= cast.spellID)
+        end
+        return name == nil or barID == nil or barID == cast.spellID
+    end
+    if cast.instant or cast.succeededAt then return false end
+    if type(UnitCastingInfo) ~= "function" then return false end
+    local ok, name = pcall(UnitCastingInfo, "player")
+    return ok and name == nil
 end
 
 local function hostileTarget(unit)
@@ -924,11 +945,12 @@ local function onCastSent(targetName, castGUID, spellID)
     local unit = findRecipient(targetName)
     local key = unit and unitKey(unit) or nil
     if not unit then key = nil end
+    local sid = number(spellID)
     local now = GetTime()
     for oldToken, sent in pairs(recipients) do
         if now - sent.at > CFG.CAST_MAX_SECONDS then recipients[oldToken] = nil end
     end
-    recipients[token] = { key = key, at = now }
+    recipients[token] = { key = key, spellID = sid, at = now }
 end
 
 local function targetsSelected(castGUID, spellID, unit)
@@ -952,8 +974,10 @@ end
 -- no marker. Only a readable true counts; an unreadable flag falls back to nominal timing.
 local function channelEmpowered(spellID)
     if type(UnitChannelInfo) ~= "function" then return false end
-    local ok, _, _, _, _, _, _, _, id, empowered = pcall(UnitChannelInfo, "player")
-    return ok and number(id) == spellID and not isSecret(empowered) and empowered == true
+    local ok, name, _, _, _, _, _, _, id, empowered = pcall(UnitChannelInfo, "player")
+    if not ok or name == nil then return false end
+    local chanID = number(id)
+    return (chanID == nil or chanID == spellID) and not isSecret(empowered) and empowered == true
 end
 
 -- The spell on the player's cast bar right now, when the cast event's own spell id is withheld
@@ -978,7 +1002,10 @@ end
 -- UNIT_SPELLCAST_START (player). Returns true when a marker now shows for the cast.
 local function onCastStart(castGUID, spellID, channel)
     dropCast(nil)
-    if isSecret(spellID) or type(spellID) ~= "number" then spellID = castingSpellID(channel) end
+    if isSecret(spellID) or type(spellID) ~= "number" then
+        local token = castToken(castGUID)
+        spellID = (token and recipients[token] and recipients[token].spellID) or castingSpellID(channel)
+    end
     if isSecret(spellID) or type(spellID) ~= "number" then return end
     local unit = recipientUnit(castGUID, spellID)
     if not unit or not targetsSelected(castGUID, spellID, unit) then return end
@@ -1062,10 +1089,16 @@ local function onCastSucceeded(castGUID, spellID)
     end
     if settings.castOnly then return end
     if isSecret(spellID) or type(spellID) ~= "number" then
-        -- Don't adopt the id of a cast that is already in progress (a withheld-id instant
-        -- SUCCEEDED while another cast was started would replace that cast's marker).
-        if castInProgress then return end
-        spellID = castingSpellID(false)
+        local token = castToken(castGUID)
+        local sentID = token and recipients[token] and recipients[token].spellID
+        if sentID then
+            spellID = sentID
+        else
+            -- Don't adopt the id of a cast that is already in progress (a withheld-id instant
+            -- SUCCEEDED while another cast was started would replace that cast's marker).
+            if castInProgress then return end
+            spellID = castingSpellID(false)
+        end
     end
     local view = buildView(spellID)
     local unit = recipientUnit(castGUID, spellID)
@@ -1148,11 +1181,11 @@ local function onUnitCombat(unit, action, flag, amount, school)
         combatFrameHits = {}
         lastCombatAt = nowHit
     end
-    local signature = castInProgress.spellID .. ":" .. amount .. ":" .. tostring(school)
+    local mask = number(school)
+    local signature = castInProgress.spellID .. ":" .. amount .. ":" .. tostring(mask)
     if combatFrameHits[signature] then return end -- the same hit on another token
     combatFrameHits[signature] = true
 
-    local mask = number(school)
     local expects = castInProgress.view and castInProgress.view.school and SCHOOL_MASKS[castInProgress.view.school]
     if mask and expects and not schoolMatches(expects, mask) then return end
 
@@ -1193,7 +1226,7 @@ local function housekeep(now)
         -- ponytail: channels without a known tick schedule use time; known schedules use discrete ticks.
         local remaining = math.min(1, math.max(0, (cast.endsAt - now) / cast.channelDuration))
         if remaining <= 0 then return dropCast("channel finished") end
-        if cast.channelHits and cast.channelHits > 1 then
+        if cast.channelHits and cast.channelHits > 1 and cast.view and cast.view.penanceStep then
             -- Penance's first bolt lands at channel start; only the later scheduled bolts remain.
             remaining = math.ceil(remaining * (cast.channelHits - 1)) / cast.channelHits
         end
@@ -1850,7 +1883,7 @@ local function updateMarker(now)
             value = prediction.value, school = cast.view.school, spellID = cast.spellID,
         })
     end
-    if not UnitExists("target") or targetIsDead() then
+    if read(UnitExists, "target") ~= true or targetIsDead() then
         hideAll()
         return false
     end
@@ -2014,7 +2047,7 @@ end
 local function keepFrameWidgetsAbove(w, host, now)
     if now - w.layerAt < 1 and w.layerHost == host then return end
     w.layerAt, w.layerHost = now, host
-    local ok, strata, level = pcall(topLayerOf, host)
+    local ok, strata, level, sawSecret = pcall(topLayerOf, host)
     if not ok then return end
     if not strata then
         w.layerAt = now - 0.75 -- nothing to scan yet: look again soon
@@ -2023,10 +2056,14 @@ local function keepFrameWidgetsAbove(w, host, now)
     if BIT.Frames and BIT.Frames.BlizzardFloor then
         strata, level = BIT.Frames.BlizzardFloor(host, strata, level)
     end
+    if sawSecret then
+        if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
+        level = math.min(level + 1000, 9980)
+    end
     w.layerStrata = strata
     for i, frame in ipairs({ w.clip, w.marker, w.labelLayer, w.killWindow, w.killBar }) do
         frame:SetFrameStrata(strata)
-        frame:SetFrameLevel(level + i + 1)
+        frame:SetFrameLevel(math.min(level + i + 1, 9999))
     end
 end
 
@@ -2319,7 +2356,7 @@ local function findTargetPlate(unit)
     if not cast then return nil end
     for i = 1, CFG.MAX_PLATES do
         local unit = "nameplate" .. i
-        if UnitExists(unit) then
+        if read(UnitExists, unit) == true then
             local key = unitKey(unit)
             if key and key == cast.key then
                 plate = read(C_NamePlate.GetNamePlateForUnit, unit)
@@ -2393,9 +2430,10 @@ local ACTION_SLOTS = 180
 -- descriptions for the bar numbers, so whatever it can price is found here, on every class. A finisher that only
 -- deals damage over time (Rupture, Rip) or none (Kidney Shot, Slice and Dice) is not one.
 local function scanFinishers(module)
-    local ids, seen = {}, {}
-    if type(module.Compute) ~= "function" then return ids end
+    local ids, seen, sawSecret = {}, {}, false
+    if type(module.Compute) ~= "function" then return ids, sawSecret end
     local function consider(id)
+        if isSecret(id) then sawSecret = true; return end
         if type(id) ~= "number" or seen[id] then return end
         seen[id] = true
         local okView, view = pcall(module.Compute, id, false)
@@ -2405,8 +2443,9 @@ local function scanFinishers(module)
     if type(GetActionInfo) == "function" then
         for slot = 1, ACTION_SLOTS do
             local ok, kind, id, sub = pcall(GetActionInfo, slot)
-            if ok and not isSecret(kind) and not isSecret(id) and not isSecret(sub)
-                and (kind == "spell" or (kind == "macro" and sub == "spell")) then
+            if not ok or isSecret(kind) or isSecret(id) or isSecret(sub) then
+                sawSecret = true
+            elseif kind == "spell" or (kind == "macro" and sub == "spell") then
                 consider(id)
             end
         end
@@ -2415,12 +2454,13 @@ local function scanFinishers(module)
     -- DaylightUI): a finisher assigned only there is found too.
     local collected = module._buttons
     if collected and type(collected.spellIDs) == "function" then
-        local ok, list = pcall(collected.spellIDs)
+        local ok, list, btnSecret = pcall(collected.spellIDs)
+        if not ok or btnSecret then sawSecret = true end
         if ok and type(list) == "table" then
             for _, id in ipairs(list) do consider(id) end
         end
     end
-    return ids
+    return ids, sawSecret
 end
 
 -- What one finisher would deal at the target's combo points now: min, max, or nil (no points, not priced).
@@ -2453,7 +2493,10 @@ local function refreshFinisherPreview(now)
     end
     if finisherScan.dirty and now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY then
         finisherScan.at, finisherScan.dirty = now, false
-        finisherScan.ids = scanFinishers(module)
+        local ids, sawSecret = scanFinishers(module)
+        if #ids > 0 or not sawSecret or not finisherScan.ids then
+            finisherScan.ids = ids
+        end
     end
     local bestID, bestMin, bestMax, bestValue
     for _, id in ipairs(finisherScan.ids or {}) do
@@ -2718,7 +2761,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         local _, castGUID, spellID = ...
-        if castInProgress and castInProgress.channel and sameCast(castInProgress, castGUID, spellID) then
+        if castInProgress and castInProgress.channel and sameCast(castInProgress, castGUID, spellID, true) then
             dropCast("channel stopped")
             safeRefresh()
         end
