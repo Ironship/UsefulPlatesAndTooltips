@@ -47,7 +47,7 @@ end
 local function rowsBefore(tooltip)
   if type(tooltip.NumLines) ~= "function" then return nil end
   local ok, n = pcall(tooltip.NumLines, tooltip)
-  if not ok or type(n) ~= "number" then return nil end
+  if not ok or isSecret(n) or type(n) ~= "number" then return nil end
   return n
 end
 

@@ -154,13 +154,21 @@ local PLAIN_WEAPON_ATTACKS = {
   [2764] = plainWeaponAttack(true),
 }
 
+local overrideMemo = {} -- [base spellID] = the last readable override, for while the client withholds it
+
 local function getEntry(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
   if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID] end
   if ns.IsRetail and ns.IsRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
     local ok, override = pcall(C_Spell.GetOverrideSpell, spellID)
-    if not ok or isSecret(override) then return nil end
-    if type(override) == "number" and override > 0 then spellID = override end
+    if ok and not isSecret(override) and type(override) == "number" and override > 0 then
+      overrideMemo[spellID] = override
+      spellID = override
+    elseif overrideMemo[spellID] then
+      -- Withheld now: fall through with the last readable override (or the base id) and its
+      -- cache below instead of blanking a spell whose entry we already hold.
+      spellID = overrideMemo[spellID]
+    end
   end
   local entry = parsedCache[spellID]
   if entry and entry.due and textClock() < entry.due then return entry end
