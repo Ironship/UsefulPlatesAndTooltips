@@ -254,6 +254,20 @@ local function spellCostOfType(spellID, powerType)
 end
 
 BIT.IsSecret = isSecret
+-- Retail or Forever/Era? Forever answers WOW_PROJECT_ID like Retail, so the client version
+-- decides: Retail is 10 and up, Forever 1.60, Classic Era 1.15. Cached on the first readable
+-- answer; a failed or secret read returns false uncached and retries on the next call. The
+-- single implementation for every module (this file loads first in both TOCs).
+BIT.IsRetail = function()
+  if BIT._retailFn == GetBuildInfo and BIT._isRetail ~= nil then return BIT._isRetail end
+  if type(GetBuildInfo) ~= "function" then return false end
+  local ok, version = pcall(GetBuildInfo)
+  if not ok or isSecret(version) or type(version) ~= "string" then return false end
+  local major = tonumber(version:match("^(%d+)"))
+  BIT._retailFn = GetBuildInfo
+  BIT._isRetail = (major ~= nil and major >= 10)
+  return BIT._isRetail
+end
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod
 BIT.InCombat = inCombat

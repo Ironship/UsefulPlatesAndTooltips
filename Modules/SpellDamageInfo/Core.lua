@@ -228,18 +228,10 @@ end
 ns.SpellCost = spellCost
 
 -- Retail's descriptions already hold the player's spell power and attack power in their
--- numbers, so there the estimate and the weapon arithmetic would count them twice. Forever
--- answers WOW_PROJECT_ID like Retail, so the client's version decides: Retail is 10 and up,
--- Forever 1.60, Classic Era 1.15.
+-- numbers, so there the estimate and the weapon arithmetic would count them twice. The
+-- client test itself is BIT.IsRetail in Core/Init.lua (loaded first); this only forwards.
 local function isRetail()
-  if ns._retailFn == GetBuildInfo and ns._isRetail ~= nil then return ns._isRetail end
-  if type(GetBuildInfo) ~= "function" then return false end
-  local ok, version = pcall(GetBuildInfo)
-  if not ok or isSecret(version) or type(version) ~= "string" then return false end
-  local major = tonumber(version:match("^(%d+)"))
-  ns._retailFn = GetBuildInfo
-  ns._isRetail = (major ~= nil and major >= 10)
-  return ns._isRetail
+  return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
 end
 ns.IsRetail = isRetail
 

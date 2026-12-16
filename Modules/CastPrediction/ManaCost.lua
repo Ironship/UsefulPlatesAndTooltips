@@ -12,8 +12,11 @@
 -- Instant spells and channels take their mana at once, so there is nothing to show before it goes.
 local _, BIT = ...
 
-local talents = BIT.Module("CastPrediction").Talents
-local isRetail = talents and type(talents.IsRetail) == "function" and talents.IsRetail()
+-- Asked at use, not frozen at load: a wrong answer frozen here clipped the segment
+-- invisibly for the whole session. BIT.IsRetail (Core/Init.lua) caches its own answer.
+local function isRetail()
+  return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
+end
 
 local MANA = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -66,7 +69,7 @@ local function build(host)
     local bar = CreateFrame("StatusBar", nil, clip)
     bar:SetStatusBarTexture(WHITE)
     bar:SetStatusBarColor(COLOR[1], COLOR[2], COLOR[3], COLOR[4])
-    bar:SetReverseFill(isRetail and true or false)
+    bar:SetReverseFill(isRetail())
     overlay = { clip = clip, bar = bar }
   end
   overlay.host = host
@@ -90,7 +93,7 @@ local function show(cost)
   local width = read(host.GetWidth, host)
   local ok = pcall(function()
     o.bar:ClearAllPoints()
-    if isRetail then
+    if isRetail() then
       o.bar:SetPoint("TOPRIGHT", fill, "TOPRIGHT")
       o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT")
     else

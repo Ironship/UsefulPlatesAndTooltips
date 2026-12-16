@@ -21,14 +21,10 @@ local CACHE_SECONDS = 30
 
 local isSecret = BIT.IsSecret
 
--- Same rule as SpellDamageInfo: Forever answers like Retail to WOW_PROJECT_ID, so the version
--- decides (Retail is 10 and up, Forever 1.60, Classic Era 1.15).
+-- Same rule as SpellDamageInfo: the client test is BIT.IsRetail in Core/Init.lua (loaded
+-- first, cached there); this only forwards, so the copies cannot drift apart mid-session.
 local function isRetail()
-    if type(GetBuildInfo) ~= "function" then return false end
-    local ok, version = pcall(GetBuildInfo)
-    if not ok or isSecret(version) or type(version) ~= "string" then return false end
-    local major = tonumber(version:match("^(%d+)"))
-    return major ~= nil and major >= 10
+    return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
 end
 
 Talents.IsRetail = isRetail
