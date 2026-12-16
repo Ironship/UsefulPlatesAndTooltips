@@ -165,6 +165,7 @@ function Addon.GetResource()
     -- unknown reads as "keep the resource", the same way known() below treats secrets.
     local okSpec, spec = pcall(getSpec)
     if okSpec and not (BIT.IsSecret and BIT.IsSecret(spec)) then
+      if spec == nil then return nil end
       local okInfo, info = pcall(getInfo, spec)
       if okInfo and not (BIT.IsSecret and BIT.IsSecret(info)) and info ~= resource.spec then return nil end
     end
@@ -236,6 +237,7 @@ local function plainValue(ok, value)
 end
 
 local function displayedComboPoints()
+  if not isClassic() then return nil end
   local frame = _G.ComboFrame
   if type(frame) ~= "table" or type(frame.IsShown) ~= "function" then return nil end
   if type(frame.ComboPoints) == "table" and #frame.ComboPoints > 0 then
@@ -300,7 +302,7 @@ function Addon.GetResourceState()
   local _, class = UnitClass("player")
   if class == "DRUID" and not isClassic() and type(GetShapeshiftFormID) == "function" then
     local ok, form = pcall(GetShapeshiftFormID)
-    if not ok or isSecret(form) or form ~= 1 then return resource, 0, 0, 0, 0 end
+    if ok and not isSecret(form) and form ~= 1 then return resource, 0, 0, 0, 0 end
   end
   local rawCurrent = UnitPower("player", resource.power)
   local rawMaximum = UnitPowerMax("player", resource.power)
@@ -321,7 +323,7 @@ function Addon.GetResourceState()
   -- The display is trusted only after a native redraw that really repainted:
   -- when the native body early-returns (its maximum is gone) the highlights
   -- are stale for whichever target the UI last drew.
-  if current == nil and resource.comboPoints and comboDisplayReady
+  if current == nil and resource.comboPoints and isClassic() and comboDisplayReady
       and nativeCanRepaintCombo() then
     current = displayedComboPoints()
   end
@@ -387,7 +389,8 @@ function Addon.CheckPower(silent)
   local shardGainSound = not isClassic() and resource.power == powerType("SoulShards", 7)
     and Addon.db.shards and Addon.CheckShards ~= nil
   if not silent and isFull and not wasFull and Addon.db.enabled and Addon.db.fullSound ~= false and not shardGainSound then
-    if not Addon.db.combatOnly or UnitAffectingCombat("player") then
+    local combatOK, inCombat = pcall(UnitAffectingCombat, "player")
+    if not Addon.db.combatOnly or (combatOK and not isSecret(inCombat) and inCombat == true) then
       Addon.PlaySelectedSound()
     else
       -- Full, but out of combat and the player asked for combat only. The sound
@@ -556,7 +559,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
     for _, start in ipairs(Addon.starters or {}) do start() end
   elseif not Addon.db then
     return
-  elseif event == "PLAYER_SPECIALIZATION_CHANGED" and arg1 and arg1 ~= "player" then
+  elseif event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(arg1) or (arg1 and arg1 ~= "player")) then
     return
   elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "UPDATE_SHAPESHIFT_FORM" or event == "UNIT_MAXPOWER" then
     C_Timer.After(0, Addon.ResetPowerState)
@@ -583,21 +586,26 @@ SlashCmdList.RESOURCEDING = function(message)
       if type(issecretvalue) == "function" and issecretvalue(v) then return "<secret>" end
       return tostring(v)
     end
+    local function showCall(fn, ...)
+      if type(fn) ~= "function" then return "-" end
+      local ok, v = pcall(fn, ...)
+      return ok and show(v) or ("error: " .. show(v))
+    end
     local function call(object, method)
       if type(object) ~= "table" or type(object[method]) ~= "function" then return "-" end
       local ok, v = pcall(object[method], object)
-      return ok and show(v) or ("error: " .. tostring(v))
+      return ok and show(v) or ("error: " .. show(v))
     end
     local resource = Addon.GetResource()
     print("|cff66ccffResourceDing probe:|r resource " .. tostring(resource and resource.name)
-      .. "  classic=" .. tostring(isClassic()) .. "  combat=" .. show(UnitAffectingCombat("player")))
+      .. "  classic=" .. tostring(isClassic()) .. "  combat=" .. showCall(UnitAffectingCombat, "player"))
     if resource then
-      print("  UnitPower " .. show(UnitPower("player", resource.power))
-        .. "  UnitPowerMax " .. show(UnitPowerMax("player", resource.power)))
+      print("  UnitPower " .. showCall(UnitPower, "player", resource.power)
+        .. "  UnitPowerMax " .. showCall(UnitPowerMax, "player", resource.power))
     end
-    print("  UnitPowerType " .. show(type(UnitPowerType) == "function" and UnitPowerType("player") or nil))
+    print("  UnitPowerType " .. showCall(UnitPowerType, "player"))
     if type(GetComboPoints) == "function" then
-      print("  GetComboPoints " .. show(GetComboPoints("player", "target"))
+      print("  GetComboPoints " .. showCall(GetComboPoints, "player", "target")
         .. "  MAX_COMBO_POINTS " .. tostring(MAX_COMBO_POINTS))
     end
     print("  ComboFrame " .. type(_G.ComboFrame) .. " shown=" .. call(_G.ComboFrame, "IsShown")
@@ -612,7 +620,7 @@ SlashCmdList.RESOURCEDING = function(message)
         call(type(point) == "table" and point.Highlight, "GetAlpha")))
     end
     local _, current, maximum = Addon.GetResourceState()
-    print("  displayed=" .. tostring(displayedComboPoints()) .. "  state " .. tostring(current) .. "/" .. tostring(maximum)
+    print("  displayed=" .. tostring(displayedComboPoints()) .. "  state " .. show(current) .. "/" .. show(maximum)
       .. "  wasFull=" .. tostring(Addon.wasFull) .. "  looks=" .. tostring(Addon.looks or 0)
       .. "  hooks frame=" .. tostring(Addon.hooks and Addon.hooks.frame) .. " update=" .. tostring(Addon.hooks and Addon.hooks.update)
       .. " shine=" .. tostring(Addon.hooks and Addon.hooks.shine))

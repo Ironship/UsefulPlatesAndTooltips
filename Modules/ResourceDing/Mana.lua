@@ -65,7 +65,7 @@ local function start()
     pcall(events.RegisterUnitEvent, events, event, "player")
   end
   events:SetScript("OnEvent", function(_, event, unit)
-    if event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return end
+    if event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(unit) or (unit and unit ~= "player")) then return end
     if event == "PLAYER_ENTERING_WORLD" then
       quietUntil = GetTime() + QUIET_AFTER_WORLD
     end

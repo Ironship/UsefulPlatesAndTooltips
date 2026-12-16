@@ -35,7 +35,7 @@ ns.GROUPS = {
   { id = "kill", label = "Lethal damage", colorKey = "killColor", enableKey = "kill" },
 }
 
-ns.RULES = {
+local CLASSIC_RULES = {
   {
     key = "execute", group = "hp", label = "Execute", target = "enemy", pctKey = "executePct",
     ids = { 5308, 20658, 20660, 20661, 20662 },
@@ -112,6 +112,126 @@ ns.RULES = {
     note = "Glows while your friendly target has a curse.",
   },
 }
+
+local RETAIL_RULES = {
+  {
+    key = "execute", group = "hp", label = "Execute", target = "enemy", pctKey = "executePct",
+    ids = { 5308, 163201, 280735 },
+    note = "Only usable on enemies that have 20% or less health.",
+  },
+  {
+    key = "hammerOfWrath", group = "hp", label = "Hammer of Wrath", target = "enemy", pctKey = "executePct",
+    ids = { 24275 },
+    note = "Only usable on enemies that have 20% or less health.",
+  },
+  {
+    key = "killShot", group = "hp", label = "Kill Shot", target = "enemy", pctKey = "executePct",
+    ids = { 53351 },
+    note = "Only usable on enemies that have 20% or less health.",
+  },
+  {
+    key = "victoryRush", group = "reactive", label = "Victory Rush",
+    ids = { 34428 },
+    note = "Only usable within 20 seconds after you kill an enemy.",
+  },
+  {
+    key = "purify", group = "dispel", label = "Purify", ids = { 527 },
+    dispel = { friend = { "Magic", "Disease" } },
+    note = "Glows while your friendly target has a Magic debuff or disease.",
+  },
+  {
+    key = "purifyDisease", group = "dispel", label = "Purify Disease", ids = { 213634 },
+    dispel = { friend = { "Disease" } },
+    note = "Glows while your friendly target has a disease.",
+  },
+  {
+    key = "dispelMagic", group = "dispel", label = "Dispel Magic", ids = { 528 },
+    dispel = { enemy = { "Magic" } },
+    note = "Glows while your enemy target has a Magic buff.",
+  },
+  {
+    key = "purge", group = "dispel", label = "Purge", ids = { 370, 378773 },
+    dispel = { enemy = { "Magic" } },
+    note = "Glows while your enemy target has a Magic buff.",
+  },
+  {
+    key = "cleanseSpirit", group = "dispel", label = "Cleanse Spirit", ids = { 51886 },
+    dispel = { friend = { "Curse" } },
+    note = "Glows while your friendly target has a curse.",
+  },
+  {
+    key = "purifySpirit", group = "dispel", label = "Purify Spirit", ids = { 77130 },
+    dispel = { friend = { "Curse", "Magic" } },
+    note = "Glows while your friendly target has a curse or Magic debuff.",
+  },
+  {
+    key = "cleanse", group = "dispel", label = "Cleanse", ids = { 4987 },
+    dispel = { friend = { "Disease", "Poison", "Magic" } },
+    note = "Glows while your friendly target has a disease, poison or Magic debuff.",
+  },
+  {
+    key = "cleanseToxins", group = "dispel", label = "Cleanse Toxins", ids = { 213644 },
+    dispel = { friend = { "Disease", "Poison" } },
+    note = "Glows while your friendly target has a disease or poison.",
+  },
+  {
+    key = "naturesCure", group = "dispel", label = "Nature's Cure", ids = { 88423 },
+    dispel = { friend = { "Curse", "Magic", "Poison" } },
+    note = "Glows while your friendly target has a curse, poison or Magic debuff.",
+  },
+  {
+    key = "removeCorruption", group = "dispel", label = "Remove Corruption", ids = { 2782 },
+    dispel = { friend = { "Curse", "Poison" } },
+    note = "Glows while your friendly target has a curse or poison.",
+  },
+  {
+    key = "removeCurse", group = "dispel", label = "Remove Curse", ids = { 475 },
+    dispel = { friend = { "Curse" } },
+    note = "Glows while your friendly target has a curse.",
+  },
+  {
+    key = "spellsteal", group = "dispel", label = "Spellsteal", ids = { 30449 },
+    dispel = { enemy = { "Magic" } },
+    note = "Glows while your enemy target has a Magic buff.",
+  },
+  {
+    key = "detox", group = "dispel", label = "Detox", ids = { 218164 },
+    dispel = { friend = { "Disease", "Poison" } },
+    note = "Glows while your friendly target has a disease or poison.",
+  },
+  {
+    key = "detoxMistweaver", group = "dispel", label = "Detox (Mistweaver)", ids = { 115450 },
+    dispel = { friend = { "Disease", "Poison", "Magic" } },
+    note = "Glows while your friendly target has a disease, poison or Magic debuff.",
+  },
+  {
+    key = "naturalize", group = "dispel", label = "Naturalize", ids = { 360823 },
+    dispel = { friend = { "Magic", "Poison" } },
+    note = "Glows while your friendly target has a poison or Magic debuff.",
+  },
+  {
+    key = "expunge", group = "dispel", label = "Expunge", ids = { 365585 },
+    dispel = { friend = { "Poison" } },
+    note = "Glows while your friendly target is poisoned.",
+  },
+  {
+    key = "cauterizingFlame", group = "dispel", label = "Cauterizing Flame", ids = { 374251 },
+    dispel = { friend = { "Disease", "Poison", "Curse" } },
+    note = "Glows while your friendly target has a disease, poison or curse.",
+  },
+  {
+    key = "consumeMagic", group = "dispel", label = "Consume Magic", ids = { 278326 },
+    dispel = { enemy = { "Magic" } },
+    note = "Glows while your enemy target has a Magic buff.",
+  },
+  {
+    key = "tranquilizingShot", group = "dispel", label = "Tranquilizing Shot", ids = { 19801 },
+    dispel = { enemy = { "Magic" } },
+    note = "Glows while your enemy target has a Magic buff.",
+  },
+}
+
+ns.RULES = (BIT.IsRetail and BIT.IsRetail()) and RETAIL_RULES or CLASSIC_RULES
 
 -- id -> rule, and key -> rule.
 ns.ById, ns.ByKey = {}, {}

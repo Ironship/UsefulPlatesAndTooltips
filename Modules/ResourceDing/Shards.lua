@@ -148,7 +148,10 @@ local function targetPlate()
   if plain(UnitIsDeadOrGhost, "target") == true then return nil end
   local plate = plain(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
   if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" and plate:IsForbidden() then return nil end
+  if type(plate.IsForbidden) == "function" then
+    local okF, forbidden = pcall(plate.IsForbidden, plate)
+    if not okF or isSecret(forbidden) or forbidden then return nil end
+  end
   return plate
 end
 
@@ -271,13 +274,15 @@ local function start()
     for _, event in ipairs({ "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT" }) do
       pcall(events.RegisterUnitEvent, events, event, "player")
     end
+    pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
   end
   events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_ENTERING_WORLD" then
       quietUntil = GetTime() + QUIET_AFTER_WORLD
       Addon.ResetShards()
     elseif event == "BAG_UPDATE" or event == "BAG_UPDATE_DELAYED"
-        or event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" then
+        or event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT"
+        or event == "PLAYER_REGEN_ENABLED" then
       Addon.CheckShards()
     else
       Addon.RefreshShards()

@@ -107,7 +107,10 @@ local plain = BIT.SafeCall
 local function targetPlate()
   local plate = plain(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
   if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" and plate:IsForbidden() then return nil end
+  if type(plate.IsForbidden) == "function" then
+    local okF, forbidden = pcall(plate.IsForbidden, plate)
+    if not okF or isSecret(forbidden) or forbidden then return nil end
+  end
   return plate
 end
 
@@ -142,7 +145,7 @@ local function state()
     -- a secret, to native bars; neither UnitPower nor fading highlights prove
     -- the selected target owns the points they still show.
     count = rawCurrent
-  elseif count == nil then
+  elseif not isSecret(count) and count == nil then
     -- Player-owned resources keep their existing native-value fallback.
     count = ask(UnitPower, "player", resource.power)
     if count == nil and resource.comboPoints then count = ask(GetComboPoints, "player", "target") end

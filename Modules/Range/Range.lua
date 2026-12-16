@@ -58,7 +58,7 @@ local POSITIONS = {
 -- Strike, Maul all carry that flag): a warrior 30 yards from the target was told Heroic Strike was in
 -- range, while Rend, as close a reach, answered no. The other three were not tried in game; the flag
 -- keeps them out.
-local CLASS_SPELLS = {
+local CLASSIC_CLASS_SPELLS = {
   WARRIOR = { 772, 1715, 7386, 355, 100 }, -- Rend, Hamstring, Sunder Armor, Taunt; Charge while it can be used
   PALADIN = { 679, 20271 },       -- Holy Strike, Judgement
   HUNTER = { 75, 3044, 2974, 1495 }, -- Auto Shot, Arcane Shot; Wing Clip, Mongoose Bite inside Auto Shot's minimum range
@@ -69,8 +69,27 @@ local CLASS_SPELLS = {
   WARLOCK = { 686, 172 },         -- Shadow Bolt, Corruption
   DRUID = { 5176, 8921 },         -- Wrath, Moonfire
 }
--- A druid in Cat Form (1) measures by Claw, in Bear or Dire Bear Form (5, 8) by Growl and Bash.
-local DRUID_FORM_SPELLS = { [1] = { 1082 }, [5] = { 6795, 5211 }, [8] = { 6795, 5211 } }
+local RETAIL_CLASS_SPELLS = {
+  WARRIOR = { 1464, 1715, 6552, 12294, 23881, 23922, 100 }, -- Slam, Hamstring, Pummel, Mortal Strike, Bloodthirst, Shield Slam, Charge
+  PALADIN = { 35395, 96231, 20473 }, -- Crusader Strike, Rebuke (melee); Holy Shock (Holy)
+  HUNTER = { 56641, 19434, 193455, 186270, 259387 }, -- Steady Shot, Aimed Shot, Cobra Shot; Raptor Strike / Mongoose Bite (Survival)
+  ROGUE = { 1752, 1766, 1329, 53 }, -- Sinister Strike, Kick, Mutilate, Backstab
+  PRIEST = { 585, 589 }, -- Smite, Shadow Word: Pain
+  SHAMAN = { 188196, 188389, 8042 }, -- Lightning Bolt, Flame Shock, Earth Shock
+  MAGE = { 133, 116, 30451 }, -- Fireball, Frostbolt, Arcane Blast
+  WARLOCK = { 686, 172, 29722 }, -- Shadow Bolt, Corruption, Incinerate
+  MONK = { 100780, 100784, 116705 }, -- Tiger Palm, Blackout Kick, Spear Hand Strike
+  DRUID = { 5176, 8921, 194153 }, -- Wrath, Moonfire, Starfire
+  DEMONHUNTER = { 162794, 162243, 203782, 263642, 183752 }, -- Chaos Strike, Demon's Bite, Shear, Fracture, Disrupt
+  DEATHKNIGHT = { 49020, 206930, 55090, 49998, 49143, 47528 }, -- Obliterate, Heart Strike, Scourge Strike, Death Strike, Frost Strike, Mind Freeze
+  EVOKER = { 361469, 362969, 356995 }, -- Living Flame, Azure Strike, Disintegrate
+}
+-- Classic: Cat (1) Claw, Bear/Dire Bear (5, 8) Growl and Bash. Retail: Cat (1) Rake/Shred/Bite, Bear (5) Mangle/Thrash/Skull Bash.
+local CLASSIC_DRUID_FORM_SPELLS = { [1] = { 1082 }, [5] = { 6795, 5211 }, [8] = { 6795, 5211 } }
+local RETAIL_DRUID_FORM_SPELLS = { [1] = { 1822, 5221, 22568 }, [5] = { 33917, 77758, 106839 } }
+local isRetailClient = BIT.IsRetail and BIT.IsRetail()
+local CLASS_SPELLS = isRetailClient and RETAIL_CLASS_SPELLS or CLASSIC_CLASS_SPELLS
+local DRUID_FORM_SPELLS = isRetailClient and RETAIL_DRUID_FORM_SPELLS or CLASSIC_DRUID_FORM_SPELLS
 -- Spells that count only while they can be used: Charge, out of combat in Battle Stance.
 local WHEN_USABLE = { [100] = true }
 
@@ -92,10 +111,12 @@ end
 -- The class's spell ids for now (a druid's by form).
 local function classSpellIds()
   local _, class = UnitClass("player")
-  local ids = CLASS_SPELLS[class or ""] or {}
+  local activeClassSpells = (BIT.IsRetail and BIT.IsRetail()) and RETAIL_CLASS_SPELLS or CLASSIC_CLASS_SPELLS
+  local activeFormSpells = (BIT.IsRetail and BIT.IsRetail()) and RETAIL_DRUID_FORM_SPELLS or CLASSIC_DRUID_FORM_SPELLS
+  local ids = activeClassSpells[class or ""] or {}
   if class == "DRUID" then
     local form = ask(GetShapeshiftFormID)
-    ids = DRUID_FORM_SPELLS[form or 0] or ids
+    ids = activeFormSpells[form or 0] or ids
   end
   return ids
 end
@@ -129,7 +150,7 @@ end
 -- "Cannot be used in combat", and what IsSpellUsable answers in combat or on cooldown was never read.
 -- A cooldown of a second and a half or less is the global one and does not count.
 local function usable(spell)
-  if ask(UnitAffectingCombat, "player") == true then return false end
+  if not (BIT.IsRetail and BIT.IsRetail()) and ask(UnitAffectingCombat, "player") == true then return false end
   if spell.id then
     local cd = ask(C_Spell and C_Spell.GetSpellCooldown, spell.id)
     local start, duration
@@ -149,13 +170,27 @@ local function usable(spell)
 end
 
 -- What the client says of one spell and the target: true, false or nil.
-local function spellInRange(name)
-  local inRange = ask(C_Spell and C_Spell.IsSpellInRange, name, "target")
+local function queryRange(target)
+  local inRange = ask(C_Spell and C_Spell.IsSpellInRange, target, "target")
   if inRange == nil and type(IsSpellInRange) == "function" then
-    local v = ask(IsSpellInRange, name, "target") -- 1, 0 or nil on older clients
+    local v = ask(IsSpellInRange, target, "target") -- 1, 0 or nil on older clients
     if v == 1 or v == true then inRange = true elseif v == 0 or v == false then inRange = false end
   end
   return inRange
+end
+
+local function spellInRange(spell)
+  if type(spell) == "string" then return queryRange(spell) end
+  if spell.id then
+    local ov = (BIT.IsRetail and BIT.IsRetail()) and ask(C_Spell and C_Spell.GetOverrideSpell, spell.id)
+    if type(ov) == "number" and ov > 0 and ov ~= spell.id then
+      local r = queryRange(ov)
+      if r ~= nil then return r end
+    end
+    local r = queryRange(spell.id)
+    if r ~= nil then return r end
+  end
+  return spell.name and queryRange(spell.name) or nil
 end
 
 -- "in", "out" or nil (no target to measure, or no spell could say).
@@ -167,7 +202,7 @@ function M.Check()
   local sawOut = false
   for _, spell in ipairs(measures()) do
     if not spell.whenUsable or usable(spell) then
-      local inRange = spellInRange(spell.name)
+      local inRange = spellInRange(spell)
       if inRange == true then return "in" end
       if inRange == false then sawOut = true end
     end
@@ -215,21 +250,24 @@ BIT.RegisterCommand("rangecheck", function() M.Report() end)
 -- The icon
 ---------------------------------------------------------------------------------------------
 
-local icon, driver
+local icon, driver, iconPlate
 local refreshEuiDimming, syncRange
 
 -- The target's nameplate, if there is one the addon may use.
 local function targetPlate()
   local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
   if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" and plate:IsForbidden() then return nil end
+  if type(plate.IsForbidden) == "function" then
+    local okF, forbidden = pcall(plate.IsForbidden, plate)
+    if not okF or isSecret(forbidden) or forbidden then return nil end
+  end
   return plate
 end
 
 -- The target frame, when it is on screen to sit beside.
 local function shownTargetFrame()
   local frame = BIT.Plate.UnitFrame("target")
-  if type(frame) ~= "table" or type(frame.IsShown) ~= "function" or not frame:IsShown() then return nil end
+  if type(frame) ~= "table" or ask(frame.IsShown, frame) ~= true then return nil end
   return frame
 end
 
@@ -281,18 +319,22 @@ local function place(plate)
   local beside = settings.frameFirst and shownTargetFrame()
   local anchor
   if beside then
+    iconPlate = nil
     icon:SetParent(UIParent)
     icon:SetPoint("LEFT", beside, "RIGHT", 2, 8)
     anchor = beside
   elseif plate then
     local bar = BIT.Plate.HealthBar(plate)
-    if not bar then return false end
-    icon:SetParent(plate)
+    if not bar then iconPlate = nil; return false end
+    iconPlate = plate
+    local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
+    icon:SetParent(host)
     anchorOnPlate(icon, plate, bar)
     anchor = bar
   else
     local frame = BIT.Plate.UnitFrame("target")
-    if not (settings.besideFrame and type(frame) == "table") then return false end
+    if not (settings.besideFrame and type(frame) == "table") then iconPlate = nil; return false end
+    iconPlate = nil
     icon:SetParent(UIParent)
     icon:SetPoint("LEFT", frame, "RIGHT", 2, 8)
     anchor = frame
@@ -305,9 +347,9 @@ local function update()
   if not icon then return end
   local state = M.Check()
   local want = (state == "in" and settings.showIn) or (state == "out" and settings.showOut)
-  if not want then icon:Hide() return end
+  if not want then icon:Hide(); iconPlate = nil; return end
   local plate = targetPlate()
-  if not place(plate) then icon:Hide() return end
+  if not place(plate) then icon:Hide(); iconPlate = nil; return end
   icon:SetSize(settings.size, settings.size)
   icon.texture:SetTexture(rangeIcon(state))
   icon:Show()
@@ -339,10 +381,11 @@ local function start()
     syncRange(true)
     -- the plate the icon sits on is being handed to another unit: never leave the icon on it. Other
     -- plates come and go without concern.
-    if event == "NAME_PLATE_UNIT_REMOVED" and icon:GetParent() ~= UIParent
-      and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == icon:GetParent() then
+    if event == "NAME_PLATE_UNIT_REMOVED" and not isSecret(unit) and type(unit) == "string"
+      and iconPlate and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == iconPlate then
       icon:Hide()
       icon:SetParent(UIParent)
+      iconPlate = nil
       return -- update() would put it back while the client still gives the target this plate
     end
     -- the OnUpdate runs only while there is a target
@@ -454,7 +497,7 @@ end
 
 local function dimIcon(button)
   local icon = button.icon
-  if type(icon) ~= "table" or type(button.action) ~= "number" then return end
+  if type(icon) ~= "table" or isSecret(button.action) or type(button.action) ~= "number" then return end
   -- Usability colors: C_ActionBar.IsUsableAction on newer clients, the classic
   -- global IsUsableAction where it does not exist (Forever). Without either,
   -- fall back to plain white: range dimming below still applies.
@@ -491,9 +534,16 @@ local function startDimming()
     return
   end
   hooksecurefunc("ActionButton_UpdateRangeIndicator", function(button, checksRange, inRange)
-    if type(button) ~= "table" or isSecret(checksRange) or isSecret(inRange) then return end
+    if type(button) ~= "table" then return end
     local name = ask(button.GetName, button)
     if type(name) == "string" and name:match("^EABButton%d+$") and _G[name] == button then return end
+    if isSecret(checksRange) or isSecret(inRange) then
+      if outOfRange[button] then
+        outOfRange[button] = nil
+        dimIcon(button)
+      end
+      return
+    end
     -- Normalize: Blizzard passes booleans, but 1/0 must read the same (0 is truthy in Lua).
     checksRange = (checksRange == true or checksRange == 1)
     inRange = (inRange == true or inRange == 1)
@@ -523,15 +573,17 @@ syncRange = function(force)
   local hasTarget = ask(UnitExists, "target") == true and ask(UnitIsDeadOrGhost, "target") ~= true
   for button in pairs(seen) do
     local action = button.action
-    if type(action) == "number" then -- hidden ones too: a nameplate-style bar addon may hide the game's own buttons
+    if not isSecret(action) and type(action) == "number" then -- hidden ones too: a nameplate-style bar addon may hide the game's own buttons
       local out
       if not hasTarget then
         out = false
       else
         local ok, answer = pcall(query, action)
-        -- a secret answer, an error or nil (the client cannot say, which it may do for an addon's call) says nothing: the
-        -- last event stays. Only a plain yes or no changes the state.
-        if ok and not isSecret(answer) and answer ~= nil then out = (answer == false or answer == 0) end
+        if ok and not isSecret(answer) and answer ~= nil then
+          out = (answer == false or answer == 0)
+        elseif not ok or isSecret(answer) then
+          if outOfRange[button] then out = false end
+        end
       end
       if out ~= nil and (outOfRange[button] == true) ~= out then
         outOfRange[button] = out or nil
@@ -552,7 +604,7 @@ BIT.RegisterCommand("rangedim", function()
     local icon = button.icon
     local desaturated = type(icon) == "table" and ask(icon.IsDesaturated, icon)
     local answer = "-"
-    if type(query) == "function" and type(button.action) == "number" then
+    if type(query) == "function" and not isSecret(button.action) and type(button.action) == "number" then
       local ok, value = pcall(query, button.action)
       answer = (not ok and "error") or (isSecret(value) and "secret") or tostring(value)
     end
@@ -562,7 +614,7 @@ BIT.RegisterCommand("rangedim", function()
     if interesting and shown < 24 then
       shown = shown + 1
       say(string.format("%s action=%s event-out=%s dimmed=%s desaturated=%s IsActionInRange=%s visible=%s dot=%s",
-        tostring(ask(button.GetName, button)), tostring(button.action), tostring(outOfRange[button] == true),
+        tostring(ask(button.GetName, button)), isSecret(button.action) and "secret" or tostring(button.action), tostring(outOfRange[button] == true),
         tostring(dimmed[button] == true), tostring(desaturated), answer, tostring(ask(button.IsVisible, button)), tostring(dotShown)))
     end
   end

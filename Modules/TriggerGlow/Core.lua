@@ -171,13 +171,13 @@ end
 ---------------------------------------------------------------------------------------------
 
 local function spellOnSlot(slot)
-  if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return nil end
+  if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return nil, false end
   local ok, kind, id, sub = pcall(GetActionInfo, slot)
-  if not ok or isSecret(kind) or isSecret(id) or isSecret(sub) then return nil end
-  if kind == "spell" and type(id) == "number" then return id end
+  if not ok or isSecret(kind) or isSecret(id) or isSecret(sub) then return nil, true end
+  if kind == "spell" and type(id) == "number" then return id, false end
   -- a /cast macro reports ("macro", spellID, "spell")
-  if kind == "macro" and sub == "spell" and type(id) == "number" then return id end
-  return nil
+  if kind == "macro" and sub == "spell" and type(id) == "number" then return id, false end
+  return nil, false
 end
 
 local spellNames = {}
@@ -213,6 +213,12 @@ end
 local function ruleFor(spellID)
   local rule = ns.ById[spellID]
   if rule then return rule end
+  if type(C_Spell) == "table" and type(C_Spell.GetBaseSpell) == "function" then
+    local ok, base = pcall(C_Spell.GetBaseSpell, spellID)
+    if ok and not isSecret(base) and type(base) == "number" and ns.ById[base] then
+      return ns.ById[base]
+    end
+  end
   if next(nameRules) == nil or (GetTime and GetTime() - nameRulesBuilt > 30) then buildNameRules() end
   local name = nameOf(spellID)
   return name and nameRules[name] or nil
@@ -408,31 +414,41 @@ local function mirrorSlots()
 end
 
 local function slotOf(button)
+  local sawSecret = false
   local slot = button.action
-  if not isSecret(slot) and type(slot) == "number" and slot > 0 then return slot end
+  if isSecret(slot) then
+    sawSecret = true
+  elseif type(slot) == "number" and slot > 0 then
+    return slot, false
+  end
   if type(button.CalculateAction) == "function" then
     local ok, value = pcall(button.CalculateAction, button)
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then return value end
+    if not ok or isSecret(value) then
+      sawSecret = true
+    elseif type(value) == "number" and value > 0 then
+      return value, false
+    end
   end
-  return nil
+  return nil, sawSecret
 end
 
 -- A LibActionButton button holds an action slot, or a spell or macro of its own.
 local function labSpell(button)
-  if type(button.GetAction) ~= "function" then return nil end
+  if type(button.GetAction) ~= "function" then return nil, false end
   local ok, kind, action = pcall(button.GetAction, button)
-  if not ok or isSecret(kind) or isSecret(action) then return nil end
+  if not ok or isSecret(kind) or isSecret(action) then return nil, true end
   if kind == "action" then
     if type(action) == "number" and action > 0 then return spellOnSlot(action) end
   elseif kind == "spell" then
-    if type(action) == "number" then return action end
+    if type(action) == "number" then return action, false end
   elseif kind == "macro" then
     if type(action) == "number" and type(GetMacroSpell) == "function" then
       local okm, id = pcall(GetMacroSpell, action)
-      if okm and not isSecret(id) and type(id) == "number" then return id end
+      if not okm or isSecret(id) then return nil, true end
+      if type(id) == "number" then return id, false end
     end
   end
-  return nil
+  return nil, false
 end
 
 local function autoBarSpell(button)
@@ -503,26 +519,43 @@ local function autoBarSpell(button)
   return nil
 end
 
-local function buttonSpell(button)
+local lastSpell = setmetatable({}, { __mode = "k" })
+
+local function rawButtonSpell(button)
   if gamepadButtons[button] then
     local ok, value = pcall(button.CalculateAction, button)
-    if ok and not isSecret(value) then return spellOnSlot(value) end
-    return nil
+    if not ok or isSecret(value) then return nil, true end
+    return spellOnSlot(value)
   elseif euiButtons[button] then
-    if type(button.GetAttribute) ~= "function" then return nil end
+    if type(button.GetAttribute) ~= "function" then return nil, false end
     local ok, value = pcall(button.GetAttribute, button, "action")
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then return spellOnSlot(value) end
-    return nil
+    if not ok or isSecret(value) then return nil, true end
+    if type(value) == "number" and value > 0 then return spellOnSlot(value) end
+    return nil, false
   elseif sourceSlots[button] then
     local ok, value = pcall(sourceSlots[button], button)
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then return spellOnSlot(value) end
-    return nil
+    if not ok or isSecret(value) then return nil, true end
+    if type(value) == "number" and value > 0 then return spellOnSlot(value) end
+    return nil, false
   elseif labButtons[button] then
     return labSpell(button)
   elseif autoBarButtons[button] then
-    return autoBarSpell(button)
+    return autoBarSpell(button), false
   end
-  return spellOnSlot(slotOf(button))
+  local slot, slotSecret = slotOf(button)
+  if slotSecret then return nil, true end
+  return spellOnSlot(slot)
+end
+
+local function buttonSpell(button)
+  local spell, wasSecret = rawButtonSpell(button)
+  if spell then
+    lastSpell[button] = spell
+    return spell
+  end
+  if wasSecret then return lastSpell[button] end
+  lastSpell[button] = nil
+  return nil
 end
 
 ---------------------------------------------------------------------------------------------
@@ -567,7 +600,9 @@ local function createGlow(button, kind)
     end
   end
   if not f then
-    f = CreateFrame("Frame", nil, button)
+    local okB, frame = pcall(CreateFrame, "Frame", nil, button)
+    if not okB or type(frame) ~= "table" then return nil end
+    f = frame
     f:Hide()
     local t = f:CreateTexture(nil, "OVERLAY")
     t:SetAllPoints()
@@ -650,7 +685,10 @@ local function glowFor(button, store)
   if not set then set = {}; store[button] = set end
   local kind = currentStyle()
   local f = set[kind]
-  if not f then f = createGlow(button, kind); set[kind] = f end
+  if not f then
+    f = createGlow(button, kind)
+    if f then set[kind] = f end
+  end
   -- the other style never stays up
   for k, other in pairs(set) do
     if k ~= kind and other.on then hideGlow(other) end
@@ -661,6 +699,7 @@ end
 -- The same glow on any frame, for the settings sample: ns.SampleGlow(frame, groupId, on, alpha).
 function ns.SampleGlow(frame, groupId, on, alpha)
   local f = glowFor(frame, sampleGlows)
+  if not f then return end
   f.styleKey = nil
   styleGlow(f, frame, groupId)
   if on then
@@ -684,7 +723,7 @@ local function curveFor(pct, level)
   local curve = curves[key]
   if curve then return curve end
   local ok, c = pcall(C_CurveUtil.CreateCurve)
-  if not ok or type(c) ~= "table" then return nil end
+  if not ok or isSecret(c) or (type(c) ~= "table" and type(c) ~= "userdata") then return nil end
   if type(c.SetType) == "function" and type(Enum) == "table" and type(Enum.LuaCurveType) == "table" then
     pcall(c.SetType, c, Enum.LuaCurveType.Linear)
   end
@@ -700,12 +739,16 @@ end
 local function usableNow(spellID)
   if type(C_Spell) == "table" and type(C_Spell.IsSpellUsable) == "function" then
     local ok, usable, noPower = pcall(C_Spell.IsSpellUsable, spellID)
-    if ok and not isSecret(usable) and usable ~= nil then return usable and true or false, noPower and true or false end
+    if ok and not isSecret(usable) and usable ~= nil then
+      return usable and true or false, (not isSecret(noPower) and noPower) and true or false
+    end
     return nil
   end
   if type(IsUsableSpell) == "function" then
     local ok, usable, noPower = pcall(IsUsableSpell, spellID)
-    if ok and not isSecret(usable) and usable ~= nil then return usable and true or false, noPower and true or false end
+    if ok and not isSecret(usable) and usable ~= nil then
+      return usable and true or false, (not isSecret(noPower) and noPower) and true or false
+    end
   end
   return nil
 end
@@ -908,11 +951,16 @@ local detectors = setmetatable({}, { __mode = "k" }) -- [button] = { clip, bar, 
 local function detectorFor(button)
   local d = detectors[button]
   if d then return d end
-  local clip = CreateFrame("Frame", nil, button)
+  local okClip, clip = pcall(CreateFrame, "Frame", nil, button)
+  if not okClip or type(clip) ~= "table" then return nil end
   raise(clip, button)
   clip:SetClipsChildren(true)
   clip:Hide()
-  local bar = CreateFrame("StatusBar", nil, clip)
+  local okBar, bar = pcall(CreateFrame, "StatusBar", nil, clip)
+  if not okBar or type(bar) ~= "table" then
+    clip:Hide()
+    return nil
+  end
   bar:SetStatusBarTexture(WHITE)
   bar:SetStatusBarColor(0, 0, 0, 0)
   bar:SetMinMaxValues(0, 1)
@@ -978,9 +1026,14 @@ local function updateKill(entry, testing)
     return
   end
   d = d or detectorFor(button)
+  if not d then return end
   local kind = currentStyle()
   local g = d.glows[kind]
-  if not g then g = createGlow(d.clip, kind); d.glows[kind] = g end
+  if not g then
+    g = createGlow(d.clip, kind)
+    if g then d.glows[kind] = g end
+  end
+  if not g then return end
   for k, other in pairs(d.glows) do
     if k ~= kind and other.on then hideGlow(other) end
   end
@@ -1233,9 +1286,11 @@ local function updateEntry(entry, testing)
   local f = glows[button] and glows[button][currentStyle()]
   if on then
     f = glowFor(button)
-    styleGlow(f, button, entry.group)
-    showGlow(f)
-    f:SetAlpha(alpha)
+    if f then
+      styleGlow(f, button, entry.group)
+      showGlow(f)
+      f:SetAlpha(alpha)
+    end
   elseif f and f.on then
     hideGlow(f)
   end
@@ -1273,6 +1328,12 @@ local function rescan()
   local list, by = {}, {}
   local scan = { now = now, spent = 0, more = false }
   local wantKill = cfg().kill ~= false
+  local function buttonName(frame, fallback)
+    if type(frame) ~= "table" or type(frame.GetName) ~= "function" then return fallback end
+    local ok, n = pcall(frame.GetName, frame)
+    if ok and not isSecret(n) and type(n) == "string" and n ~= "" then return n end
+    return fallback
+  end
   local function consider(host, spell, source, isSlot)
     if not spell then return end
     local rule = ruleFor(spell)
@@ -1288,9 +1349,9 @@ local function rescan()
     if rule or pred then
       local name
       if isSlot then
-        name = "ClassicConsoleGamepadUI slot of " .. tostring(source:GetName() or "?")
+        name = "ClassicConsoleGamepadUI slot of " .. buttonName(source, "?")
       else
-        name = tostring(host:GetName() or "button")
+        name = buttonName(host, "button")
       end
       local entry = { button = host, rule = rule, kill = pred or nil, spell = spell, name = name,
         group = rule and rule.group or "kill", label = rule and rule.key or "kill" }
@@ -1357,12 +1418,18 @@ scheduleRescan = function() dirtyScan, collectDue = true, true end
 local EVENTS = {
   "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
   "UPDATE_SHAPESHIFT_FORM", "UPDATE_OVERRIDE_ACTIONBAR", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE",
-  "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "UPDATE_BINDINGS",
+  "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED",
+  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "UPDATE_BINDINGS",
+}
+local BAR_SWAP_EVENTS = {
+  PLAYER_ENTERING_WORLD = true, ACTIONBAR_PAGE_CHANGED = true, UPDATE_BONUS_ACTIONBAR = true,
+  UPDATE_SHAPESHIFT_FORM = true, UPDATE_OVERRIDE_ACTIONBAR = true,
 }
 -- Gear, talents and new spells can change CastPrediction's damage prices: the cached prices are dropped
 -- so the next scan asks for fresh ones instead of keeping the old ones for up to PRICE_TTL seconds.
 local PRICE_EVENTS = {
   SPELLS_CHANGED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_TALENT_GROUP_CHANGED = true,
+  TRAIT_CONFIG_UPDATED = true, PLAYER_SPECIALIZATION_CHANGED = true,
   PLAYER_EQUIPMENT_CHANGED = true, PLAYER_LEVEL_UP = true,
 }
 local UPDATE_EVENTS = {
@@ -1417,6 +1484,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     return
   end
   if not settings then return end
+  if event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(arg1) or (arg1 ~= nil and arg1 ~= "player")) then return end
+  if BAR_SWAP_EVENTS[event] then wipe(lastSpell) end
   if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
     targetStamp = targetStamp + 1
   end
