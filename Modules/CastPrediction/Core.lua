@@ -2421,7 +2421,8 @@ local finisherState = { view = { school = "physical" }, prediction = {} }
 local function refreshFinisherPreview(now)
     finisherPreview = nil
     if not settings.finisherPreview or castInProgress or previewState or previewHost then return end
-    if not hostileTarget("target") then return end
+    local enemyUnit = selectedEnemy()
+    if not enemyUnit then return end
     local module = sdi()
     if not module or type(module.Compute) ~= "function" then return end
     if finisherScan.dirty and now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY then
@@ -2437,7 +2438,7 @@ local function refreshFinisherPreview(now)
         end
     end
     if not bestID then return end
-    local key = unitKey("target")
+    local key = unitKey(enemyUnit)
     if not key then return end
     local name = spellName(bestID) or "?"
     local prediction = finisherState.prediction
