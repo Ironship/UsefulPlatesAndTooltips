@@ -420,9 +420,17 @@ end
 local function setLabel(o, incoming, hot, everyone)
     local amount
     if not isSecret(incoming) and (incoming == nil or type(incoming) == "number") then
-        amount = (incoming or 0) + (hot or 0)
+        -- Match the anchor: the label sits at the furthest band's end, which is the total
+        -- direct heal (everyone, when readable) plus the HoT band, not just our own direct.
+        local direct = incoming
+        if type(everyone) == "number" and not isSecret(everyone) then direct = everyone end
+        amount = (direct or 0) + (hot or 0)
     end
-    local shown = db().showText and amount and amount > 0
+    -- A secret direct heal (the combat case on Retail) cannot be summed with the plain HoT
+    -- amount, but with no HoT band it can still be shown as the value itself, the way
+    -- ShieldsInfo shows a secret absorb: straight into the font string, never read by Lua.
+    local secretAmount = isSecret(incoming) and not hot and (everyone or incoming) or nil
+    local shown = db().showText and ((amount and amount > 0) or secretAmount ~= nil)
     o.label:SetShown(shown and true or false)
     if shown then
         o.label:ClearAllPoints()
@@ -434,7 +442,15 @@ local function setLabel(o, incoming, hot, everyone)
         else
             o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
         end
-        o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
+        if secretAmount ~= nil then
+            if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
+                o.label:SetText("~" .. C_StringUtil.TruncateWhenZero(secretAmount))
+            else
+                o.label:SetFormattedText("~%.0f", secretAmount)
+            end
+        else
+            o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
+        end
     end
 end
 
@@ -461,6 +477,12 @@ end
 -- fed only into SetMinMaxValues/SetValue; only a proven-plain zero hides the segment.
 local function updateBar(unit, healthBar, enabled, plate)
     local o = type(healthBar) == "table" and overlays[healthBar] or nil
+    -- Pre-create out of combat (ShieldsInfo does the same): creation is refused in combat on
+    -- protected bars, and the first heal of a fight must not be the first creation attempt.
+    if not o and enabled and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
+        and ask(InCombatLockdown) ~= true then
+        o = overlayFor(healthBar, plate)
+    end
     if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
         hideOverlay(o)
         return
@@ -543,7 +565,11 @@ local function targetTargetBar()
 end
 
 local function memberUnit(frame)
-    local unit = frame and frame.unit or ask(frame.GetAttribute, frame, "unit")
+    -- A compact frame can display a member's vehicle instead: displayedUnit wins when
+    -- present (ShieldsInfo's memberUnit does the same); a present-but-secret token does
+    -- not fall back to a different unit.
+    local unit = frame and frame.displayedUnit
+    if unit == nil and frame then unit = frame.unit or ask(frame.GetAttribute, frame, "unit") end
     if isSecret(unit) or type(unit) ~= "string" then return nil end
     if unit:match("^party%d+$") or unit:match("^raid%d+$") then return unit end
     return nil
@@ -734,14 +760,14 @@ local function updateMana()
         o.clip:SetAllPoints(host)
         o.host = host
     end
-    o.clip:SetFrameLevel(host:GetFrameLevel() + 2)
-    local width = ask(host.GetWidth, host)
+    o.clip:SetFrameLevel(plainLevel(host) + 2)
+    local width = healthBarWidth(host)
     local ok = pcall(function()
         o.bar:SetStatusBarColor(0.3, 0.6, 1, math.max(0.5, (tonumber(settings.hotOpacity) or 40) / 100))
         o.bar:ClearAllPoints()
         o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
         o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
-        o.bar:SetWidth(type(width) == "number" and width > 0 and width or 100)
+        o.bar:SetWidth(width)
         o.bar:SetMinMaxValues(0, UnitPowerMax("player", 0))
         o.bar:SetValue(amount)
     end)
