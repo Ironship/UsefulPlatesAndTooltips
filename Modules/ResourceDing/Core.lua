@@ -161,8 +161,13 @@ function Addon.GetResource()
   local getInfo = C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo or GetSpecializationInfo
   if resource and resource.spec and not isClassic()
       and type(getSpec) == "function" and type(getInfo) == "function" then
-    local spec = getSpec()
-    if not spec or getInfo(spec) ~= resource.spec then return nil end
+    -- An unreadable spec index (secret in combat) must not raise here on a frequent event:
+    -- unknown reads as "keep the resource", the same way known() below treats secrets.
+    local okSpec, spec = pcall(getSpec)
+    if okSpec and not (BIT.IsSecret and BIT.IsSecret(spec)) then
+      local okInfo, info = pcall(getInfo, spec)
+      if okInfo and not (BIT.IsSecret and BIT.IsSecret(info)) and info ~= resource.spec then return nil end
+    end
   end
   return resource
 end

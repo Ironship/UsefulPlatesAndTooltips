@@ -311,7 +311,8 @@ local function overlayFor(healthBar)
   local ok, bar = pcall(function()
     local b = CreateFrame("StatusBar", nil, healthBar)
     b:SetAllPoints(healthBar)
-    b:SetFrameLevel((healthBar:GetFrameLevel() or 0) + 1)
+    local level = ask(healthBar.GetFrameLevel, healthBar)
+    b:SetFrameLevel((type(level) == "number" and level or 0) + 1)
     styleOverlay(b)
     -- The frame's own HealthBarMask keeps the fill inside the visible bar.
     if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(b, healthBar, true) end
