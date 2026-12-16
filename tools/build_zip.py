@@ -19,7 +19,7 @@ toc_name = "UsefulPlatesAndTooltips_Mainline.toc" if args.retail else "UsefulPla
 toc = (root / toc_name).read_text(encoding="utf-8")
 version = re.search(r"^## Version:\s*(\S+)", toc, re.M).group(1)
 files = [toc_name] + [l.strip().replace("\\", "/") for l in toc.splitlines()
-                                  if l.strip() and not l.startswith("#")]
+                                  if l.strip() and not l.strip().startswith("#")]
 # The TOC is the single source of truth: a module loaded by the Retail TOC ships its textures
 # and license files too, with no second list to keep in sync here.
 retail_modules = sorted({name.split("/")[1] for name in files if name.startswith("Modules/")})
