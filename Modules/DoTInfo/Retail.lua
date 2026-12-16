@@ -15,13 +15,15 @@ R.spells = {
     [703] = {}, [1943] = { finisher = true }, -- Garrote, Rupture
     [385627] = { pandemic = false }, [360194] = { pandemic = false }, -- Kingsbane, Deathmark
     [188389] = {}, [772] = {}, -- Flame Shock, Rend
-    [348] = {}, [335467] = {}, -- Immolate, Devouring Plague: a direct hit and a DoT in one description (the last clause is read)
-    [63106] = {}, [445468] = {}, -- Siphon Life, Wither (Hellcaller's Corruption)
+    [348] = {}, [335467] = {}, -- Immolate, Shadow Word: Madness: a direct hit and a DoT in one description (the last clause is read)
+    [63106] = {}, [445465] = {}, -- Siphon Life, Wither (Hellcaller's Corruption)
     [204197] = {}, [14914] = {}, -- Purge the Wicked, Holy Fire
-    [202347] = {}, [217694] = {}, [271788] = {}, [204021] = {}, -- Stellar Flare, Living Bomb, Serpent Sting, Fiery Brand
+    [202347] = {}, [44457] = {}, [217694] = {}, [271788] = {}, [204021] = {}, -- Stellar Flare, Living Bomb (cast 44457; 217694 variant), Serpent Sting, Fiery Brand
     -- Death knight diseases and evoker Living Flame: no Pandemic carry-over until checked in game (conservative).
     [55095] = { pandemic = false }, [55078] = { pandemic = false }, [191587] = { pandemic = false }, -- Frost Fever, Blood Plague, Virulent Plague
-    [356995] = { pandemic = false }, -- Living Flame
+    [361469] = { pandemic = false }, -- Living Flame (361469; 356995 is Disintegrate, a channel CastPrediction handles)
+    [27243] = { pandemic = false }, -- Seed of Corruption (the over-time part only; the explosion is not counted)
+    [259495] = { pandemic = false }, -- Wildfire Bomb (primary target only, like Sunfire)
     -- Added from the client data of 12.1.5 (SpellEffect: a periodic damage aura on the target of the cast, a description that
     -- reads "N damage over D sec"). Where a recast adds the rest to the new one or stacks, there is no Pandemic carry-over.
     [114923] = {}, -- Nether Tempest
@@ -32,6 +34,14 @@ R.spells = {
 
 -- Aura IDs are deliberately separate: casting a weapon coating does not poison the target.
 R.poisonSpells = { [2818] = { descriptionID = 2823 } }
+
+-- Abilities that apply a listed disease to their target instead of casting it (the disease's
+-- own description is the one read). Primary recipient only, like Sunfire's neighbours.
+R.applies = {
+    [49184] = 55095, [49020] = 55095, [49143] = 55095, -- Howling Blast, Obliterate, Frost Strike -> Frost Fever
+    [49998] = 55078, [206930] = 55078, [48721] = 55078, -- Death Strike, Heart Strike, Blood Boil -> Blood Plague
+    [77504] = 191587, -- Outbreak -> Virulent Plague
+}
 
 local secret = BIT.IsSecret
 
@@ -55,13 +65,21 @@ function R.IsFinisher(spellID)
     return base and R.spells[base].finisher
 end
 
+-- The listed disease an applying ability puts on its target (R.applies), or nil.
+function R.AppliedDisease(spellID)
+    if not integer(spellID, 1) then return end
+    local disease = R.applies[spellID]
+    if disease and R.spells[disease] then return disease end
+end
+
 function R.SpellDescription(spellID, readDescription)
     if not integer(spellID, 1) then return end
     local base = R.SpellID(spellID)
     if C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
         local ok, override = pcall(C_Spell.GetOverrideSpell, base or spellID)
-        if not ok or secret(override) then return end
-        if integer(override, 1) then spellID = override end
+        -- A withheld override answer keeps the base spell's own description (read below)
+        -- instead of dropping a DoT that would otherwise parse.
+        if ok and integer(override, 1) then spellID = override end
     end
     return readDescription(spellID)
 end
@@ -152,9 +170,12 @@ function R.TargetChanged()
     if ephemeral(old) then return old end
 end
 
-function R.Recipient(sentName)
+function R.Recipient(sentName, spellID)
     local default = ns._selectedEnemyKey()
     if secret(sentName) or type(sentName) ~= "string" or sentName == "" then
+        -- Living Flame is the one damage/heal twin in the list: a hidden-name heal cast on a
+        -- friendly must not default onto the selected enemy, so it needs a readable recipient.
+        if spellID == 361469 then return end
         -- A hidden SENT name cannot distinguish a selected-target cast from a focus/mouseover macro.
         -- targetOverMouseover: only a mouseover with the selected enemy's own name (a pack) is passed
         -- over; one with another or a hidden name still makes the cast unknown, as without the option.
@@ -281,6 +302,14 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         total, school, duration = entry.total, 1, entry.duration
     elseif not total and type(parseLegacy) == "function" then
         total, school, duration, interval = parseLegacy(original, comboPoints)
+    end
+    -- Living Bomb: the tick clause is read above; its ending explosion ("...and then exploding
+    -- to deal an additional Y damage") has no "over" and would be dropped. Count it in the
+    -- total (it lands at the end, so the countdown overstates the middle a little).
+    if total and (spellID == 44457 or spellID == 217694) then
+        local at = text:find("explod")
+        local extra = at and text:sub(at):match("additional%s+(%d+%.?%d*)")
+        if extra then total = total + (tonumber(extra) or 0) end
     end
     if type(total) ~= "number" or type(duration) ~= "number" or total <= 0 or duration <= 0
         or total ~= total or duration ~= duration or total == math.huge or duration == math.huge then return end

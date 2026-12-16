@@ -788,7 +788,7 @@ local function onCastSent(spellID, castGUID, targetName)
     -- a soft target whose own GUID or matching nameplate's GUID can be read safely.
     local recipient, dynamicTargeting
     if ns.Retail then
-        recipient = ns.Retail.Recipient(targetName)
+        recipient = ns.Retail.Recipient(targetName, spellID)
         if not recipient then
             -- The CAST line later says only "no target"; this says why the recipient stayed unknown.
             local shown = targetName
@@ -1203,10 +1203,18 @@ local function onPlayerCast(spellID, castGUID)
         if pendingCast == sent then pendingCast = nil end
         if ns.Retail and type(sent.castGUID) == "string" then ns._retailPending[sent.castGUID] = nil end
     end
+    -- An ability that applies a listed disease (Howling Blast -> Frost Fever): the recipient
+    -- was resolved above with the casting spell; from here the disease's own id, name and
+    -- description are the DoT being tracked (its SENT snapshot is the applier's, not used).
+    local appliedDisease
+    if ns.Retail then
+        appliedDisease = ns.Retail.AppliedDisease(spellID)
+        if appliedDisease then spellID = appliedDisease end
+    end
     local ok, name, desc
     if ns.Retail then ok, name, desc = pcall(ns.Retail.SpellDescription, spellID, spellNameAndDescription) end
     if not ns.Retail then ok, name, desc = pcall(spellNameAndDescription, spellID) end
-    if ns.Retail and sent and sent.name and sent.desc then ok, name, desc = true, sent.name, sent.desc end
+    if ns.Retail and not appliedDisease and sent and sent.name and sent.desc then ok, name, desc = true, sent.name, sent.desc end
     -- Amplify Curse: the factor this cast's DoT is raised by, or nil. Before the name check: its own cast is found by id.
     local amplified = ns._amplifyCast(spellID, ok and name or nil)
     if not ok or not name or isSecret(name) then return end
