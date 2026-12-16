@@ -116,6 +116,13 @@ local function ask(fn, ...)
   return a, b
 end
 
+local plainAsk = BIT.SafeCall or function(fn, ...)
+  local a, b = ask(fn, ...)
+  if isSecret(a) then return nil end
+  if isSecret(b) then return a end
+  return a, b
+end
+
 ---------------------------------------------------------------------------------------------
 -- Overlays on the Blizzard unit frames
 ---------------------------------------------------------------------------------------------
@@ -134,10 +141,10 @@ end
 
 -- The unit's health bar the module may draw on, or nil.
 local function usableBar(frame)
-  if type(frame) ~= "table" then return nil end
+  if isSecret(frame) or type(frame) ~= "table" then return nil end
   if type(frame.IsForbidden) == "function" then
     local ok, forbidden = pcall(frame.IsForbidden, frame)
-    if not ok or forbidden then return nil end
+    if not ok or isSecret(forbidden) or forbidden then return nil end
   end
   return frame
 end
@@ -432,14 +439,15 @@ end
 local function updateBar(unit, healthBar, enabled)
   local o = type(healthBar) == "table" and overlays[healthBar] or nil
   if not o and enabled and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
-      and ask(InCombatLockdown) ~= true then
+      and plainAsk(InCombatLockdown) ~= true then
     o = overlayFor(healthBar)
   end
   if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
     hideOverlay(o)
     return
   end
-  if (unit == "target" or unit == "focus" or unit == "targettarget") and type(UnitExists) == "function" and ask(UnitExists, unit) == false then
+  if (unit == "target" or unit == "focus" or unit == "targettarget") and type(UnitExists) == "function"
+      and plainAsk(UnitExists, unit) == false then
     hideOverlay(o)
     return
   end
@@ -596,9 +604,9 @@ local function poolFrames(pool, bars)
   end
   local objects = type(pool.activeObjects) == "table" and pool.activeObjects or pool
   for k, v in pairs(objects) do
-    if type(v) == "table" and type(v.unit) == "string" then
+    if type(v) == "table" and not isSecret(v.unit) and type(v.unit) == "string" then
       collectMember(v, bars)
-    elseif type(k) == "table" and type(k.unit) == "string" then
+    elseif type(k) == "table" and not isSecret(k.unit) and type(k.unit) == "string" then
       collectMember(k, bars)
     end
   end
@@ -610,9 +618,9 @@ end
 -- never fired or a frame refreshed past them.
 local compactFrames = setmetatable({}, { __mode = "k" })
 local function compactGroup(frame)
-  if type(frame) ~= "table" or isSecret(frame.unit) or type(frame.unit) ~= "string" then return false end
-  if type(frame.IsForbidden) == "function" and frame:IsForbidden() then return false end
-  if type(frame.IsVisible) == "function" and not frame:IsVisible() then return false end
+  if isSecret(frame) or type(frame) ~= "table" or isSecret(frame.unit) or type(frame.unit) ~= "string" then return false end
+  if plainAsk(frame.IsForbidden, frame) == true then return false end
+  if plainAsk(frame.IsVisible, frame) == false then return false end
   return frame.unit:match("^party%d+$") or frame.unit:match("^raid%d+$") or frame.unit:match("^arena%d+$")
 end
 
@@ -737,7 +745,7 @@ local function updateAll()
   if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
   local partySeen = partySeenScratch
   for k in pairs(partySeen) do partySeen[k] = nil end
-  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or ask(IsInGroup) ~= false or next(compactFrames) ~= nil) then
+  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or next(compactFrames) ~= nil) then
     for _, pb in ipairs(partyBars()) do
       partySeen[pb.bar] = true
       updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
@@ -775,8 +783,8 @@ local hookedUpdateAll, hookedHealPrediction = false, false
 
 local function compactUpdate(frame)
   local ok = pcall(function()
-    if type(frame) ~= "table" then return end
-    if type(frame.IsForbidden) == "function" and frame:IsForbidden() then return end
+    if isSecret(frame) or type(frame) ~= "table" then return end
+    if plainAsk(frame.IsForbidden, frame) == true then return end
     if not compactGroup(frame) then return end
     compactFrames[frame] = true
     local unit = memberUnit(frame)
@@ -836,7 +844,7 @@ local function onEvent(_, event, arg1)
     local cleared = false
     if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
       local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, arg1)
-      if ok and type(plate) == "table" then
+      if ok and not isSecret(plate) and type(plate) == "table" then
         local bar = nameplateHealthBar(plate)
         local o = type(bar) == "table" and overlays[bar] or nil
         if o then hideOverlay(o); cleared = true end

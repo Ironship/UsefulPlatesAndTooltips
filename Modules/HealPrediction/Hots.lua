@@ -197,7 +197,7 @@ local function recipientKey(targetName)
                 if not found or key ~= playerName then found, alias = key, playerName end
             end
         end
-        for _, unit in ipairs({ "player", "target", "focus", "targettarget", "mouseover" }) do consider(unit) end
+        for _, unit in ipairs({ "player", "pet", "target", "focus", "targettarget", "mouseover" }) do consider(unit) end
         for i = 1, 4 do consider("party" .. i) end
         for i = 1, 40 do consider("raid" .. i) end
         if not found and not ambiguous then
