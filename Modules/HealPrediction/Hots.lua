@@ -158,6 +158,12 @@ local function auraHots(unit)
                 if isSecret(duration) or isSecret(expires) then return end
                 if type(duration) ~= "number" or type(expires) ~= "number" then return end
                 if duration > 0 and duration < math.huge and expires < math.huge and expires > GetTime() then
+                    -- Stacked drinks of one HoT (Lifebloom) heal per application.
+                    local applications = aura.applications
+                    if type(applications) == "number" and not isSecret(applications)
+                        and applications > 1 and applications < math.huge then
+                        hot.total = hot.total * applications
+                    end
                     hot.expiresAt = expires
                     list[family] = hot
                 end

@@ -961,7 +961,9 @@ end
 -- HealPrediction consumes this independently of action-button options or the module's event loop.
 function ns.ComputeHot(spellID)
   local entry = getEntry(spellID)
-  if not entry or not entry.healing.target then return nil end
+  -- Lifebloom's wording ("...expires") is classed stack-or-expiration instead of target;
+  -- its base over-time heal still starts on the friendly, only the expiry burst is excluded.
+  if not entry or not (entry.healing.target or entry.healing.reason == "stack-or-expiration") then return nil end
   local parsed = entry.show == "special" and entry.special or (entry.show == "parsed" and entry.parsed)
   if not parsed or not parsed.hot or parsed.direct or parsed.dot or parsed.transfer or parsed.petHeal
     or parsed.hits or parsed.every or entry.proc then return nil end
