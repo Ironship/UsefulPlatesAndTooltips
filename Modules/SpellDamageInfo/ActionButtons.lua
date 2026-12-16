@@ -401,7 +401,10 @@ end
 
 local function newLabel(button)
   local template = NumberFontNormal and "NumberFontNormal" or "GameFontHighlight"
-  return button:CreateFontString(nil, "OVERLAY", template)
+  -- A protected/LAB button collected in combat can refuse a new font string; skip this
+  -- refresh instead of erroring out of the sliced button walk (retried next refresh).
+  local ok, fs = pcall(function() return button:CreateFontString(nil, "OVERLAY", template) end)
+  return ok and fs or nil
 end
 
 local function getLabel(button)
@@ -809,6 +812,7 @@ local function drawNumber(button, fs, side, mainText, mainColor, sideText, count
     hide(side)
     return
   end
+  if not fs then hide(side) return end -- label creation refused this refresh (see newLabel)
   if layout == "stacked" then
     drawStacked(button, fs, side, mainText, mainColor, sideText, sideColor, countShown)
     return
