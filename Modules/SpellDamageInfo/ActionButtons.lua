@@ -640,6 +640,10 @@ end
 -- next to it (or nil). The options window's preview draws its sample spells through this too.
 local function buttonTextOf(view, reduction)
   if ns.db.button == "off" then return nil end
+  -- Amounts under half a point round to 0 and stay hidden; a rate (per second, per cost) is shown to a
+  -- tenth, so it stays visible down to 0.05 (0.2 damage per energy sells a level 4 Sinister Strike's 10
+  -- damage over its 45 energy).
+  local minShown = (ns.db.button == "dps" or ns.db.button == "percost") and 0.05 or 0.5
   if view and view.healPercent then
     local percent = view.healPercent
     if view.duration and ns.db.button == "direct" then
@@ -649,7 +653,7 @@ local function buttonTextOf(view, reduction)
     local fallback = tostring(percent) .. "% HP"
     if view.percentSelfHeal then
       local damage, kind = Estimate.ButtonValue(view, ns.db.button)
-      if kind == "damage" and damage and damage >= 0.5 then
+      if kind == "damage" and damage and damage >= minShown then
         return short(damage), Format.DAMAGE_COLOR, "+" .. fallback, Format.HEAL_COLOR
       end
     end
@@ -673,7 +677,7 @@ local function buttonTextOf(view, reduction)
   end
   -- Food that is also a drink: the health total in green above the mana total in blue.
   if view and view.manaOverTime and view.hot and ns.db.button ~= "direct"
-      and view.hot.total >= 0.5 and view.manaOverTime.total >= 0.5 then
+      and view.hot.total >= minShown and view.manaOverTime.total >= minShown then
     return short(view.hot.total), Format.HEAL_COLOR,
       short(view.manaOverTime.total), Format.WEAPON_COLOR, "stacked"
   end
@@ -681,7 +685,7 @@ local function buttonTextOf(view, reduction)
   if view and view.mana and view.heal then
     local healVal = (view.heal.min + view.heal.max) / 2
     local manaVal = (view.mana.min + view.mana.max) / 2
-    if healVal >= 0.5 and manaVal >= 0.5 then
+    if healVal >= minShown and manaVal >= minShown then
       return short(healVal), Format.HEAL_COLOR,
         short(manaVal), Format.WEAPON_COLOR, "stacked"
     end
@@ -690,7 +694,7 @@ local function buttonTextOf(view, reduction)
   if view and (view.transfer or view.percentSelfHeal
       or ((view.direct or view.dot) and (view.heal or view.hot))) then
     local value = Estimate.ButtonValue(view, ns.db.button)
-    if value and value >= 0.5 then
+    if value and value >= minShown then
       local healValue
       if ns.db.button == "direct" then
         if view.heal then healValue = (view.heal.min + view.heal.max) / 2 end
@@ -698,19 +702,19 @@ local function buttonTextOf(view, reduction)
         healValue = (view.hot and view.hot.total or 0) + (view.heal and (view.heal.min + view.heal.max) / 2 or 0)
       end
       local prefix = (view.transfer or view.percentSelfHeal) and "+" or ""
-      local sideText = (healValue and healValue >= 0.5) and (prefix .. short(healValue)) or nil
+      local sideText = (healValue and healValue >= minShown) and (prefix .. short(healValue)) or nil
       return short(value), Format.DAMAGE_COLOR, sideText, Format.HEAL_COLOR, "stacked"
     end
   end
   if not ns.db.reduction then reduction = nil end
   local value, kind = Estimate.ButtonValue(view, ns.db.button)
-  if value and value < 0.5 then value = nil end
+  if value and value < minShown then value = nil end
 
   local mainText, mainColor, sideText
   local w = view and view.weapon
   if w then
     value = w.gain or w.value
-    if value and value < 0.5 then value = nil end
+    if value and value < minShown then value = nil end
   end
   if value and w then
     -- per cost a weapon ability is an efficiency (damage per point of rage or mana), not a gain to a hit
@@ -735,7 +739,7 @@ local function buttonTextOf(view, reduction)
       local t = perHit and Format.ReductionText(reduction, ns.L, perHit) or Format.ReductionAmount(reduction, ns.L)
       if #t <= SIDE_MAX_CHARS then sideText = t end
     end
-  elseif view and view.absorb and view.absorb >= 0.5 then
+  elseif view and view.absorb and view.absorb >= minShown then
     mainText = short(view.absorb)
     mainColor = Format.ABSORB_COLOR
   elseif view and view.finisher and view.finisherAt and not view.finisherAt.known then
