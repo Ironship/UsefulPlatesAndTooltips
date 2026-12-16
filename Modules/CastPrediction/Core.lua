@@ -513,7 +513,10 @@ local function buildView(spellID, channel)
     local text = getDescription(spellID)
     if not text then
         requestLoad(spellID)
-        text = cached and cached.text
+        -- SpellDamageInfo caches the same description text for its buttons; a spell first met
+        -- in combat (its own text unreadable now) may already be readable there.
+        local shared = module._core and module._core.parsedCache and module._core.parsedCache[spellID]
+        text = (cached and cached.text) or (shared and shared.text)
         if not text then return false end
     end
     -- A selected enemy does not establish who stands inside a ground/area channel.
@@ -604,6 +607,7 @@ local function buildView(spellID, channel)
                     castTime = castTime,
                     estimated = applied.estimated and true or false,
                     channelHits = channel and parsed.hits or nil,
+                    dotDuration = periodic and periodic.duration or nil,
                 }
             end
         end
@@ -936,12 +940,33 @@ end
 -- Channel times can be secret: never compare or calculate with them before checking.
 local function channelTimes(spellID)
     if type(UnitChannelInfo) ~= "function" then return end
-    local ok, _, _, _, startMS, endMS, _, _, id, empowered = pcall(UnitChannelInfo, "player")
+    local ok, _, _, _, startMS, endMS, _, _, id = pcall(UnitChannelInfo, "player")
     startMS, endMS, id = number(startMS), number(endMS), number(id)
-    if not ok or (id and id ~= spellID) or isSecret(empowered) or empowered == true then return end
+    if not ok or (id and id ~= spellID) then return end
     if not startMS or not endMS or startMS ~= startMS or endMS ~= endMS
         or startMS == math.huge or endMS == math.huge or endMS <= startMS then return end
     return startMS / 1000, endMS / 1000
+end
+
+-- Empowered channels: the charge level decides the amount and Lua cannot read it, so they get
+-- no marker. Only a readable true counts; an unreadable flag falls back to nominal timing.
+local function channelEmpowered(spellID)
+    if type(UnitChannelInfo) ~= "function" then return false end
+    local ok, _, _, _, _, _, _, _, id, empowered = pcall(UnitChannelInfo, "player")
+    return ok and number(id) == spellID and not isSecret(empowered) and empowered == true
+end
+
+-- The spell on the player's cast bar right now, when the cast event's own spell id is withheld
+-- (secret on Retail): the same reading the mana-cost segment and /upt castprobe use.
+local function castingSpellID(channel)
+    if channel and type(UnitChannelInfo) == "function" then
+        local ok, _, _, _, _, _, _, _, spellID = pcall(UnitChannelInfo, "player")
+        if ok then return number(spellID) end
+    end
+    if not channel and type(UnitCastingInfo) == "function" then
+        local ok, _, _, _, _, _, _, _, _, spellID = pcall(UnitCastingInfo, "player")
+        if ok then return number(spellID) end
+    end
 end
 
 local function dropCast(reason)
@@ -953,18 +978,26 @@ end
 -- UNIT_SPELLCAST_START (player). Returns true when a marker now shows for the cast.
 local function onCastStart(castGUID, spellID, channel)
     dropCast(nil)
+    if isSecret(spellID) or type(spellID) ~= "number" then spellID = castingSpellID(channel) end
     if isSecret(spellID) or type(spellID) ~= "number" then return end
     local unit = recipientUnit(castGUID, spellID)
     if not unit or not targetsSelected(castGUID, spellID, unit) then return end
     local key = unitKey(unit)
     if not key then return end
-    local startedAt, endsAt
-    if channel then
-        startedAt, endsAt = channelTimes(spellID)
-        if not startedAt or endsAt <= GetTime() then return end
-    end
     local view = buildView(spellID, channel)
     if not view then return end
+    local startedAt, endsAt
+    if channel then
+        if channelEmpowered(spellID) then return end
+        startedAt, endsAt = channelTimes(spellID)
+        if not startedAt or endsAt <= GetTime() then
+            -- Times unreadable (secret in combat): fall back to the nominal channel length.
+            -- Haste extensions are ignored, as with the proportional shrink itself.
+            local span = (view.castTime and view.castTime > 0 and view.castTime) or view.dotDuration
+            if not span or span <= 0 then return end
+            startedAt, endsAt = GetTime(), GetTime() + span
+        end
+    end
     local prediction = predictionFor(view, spellID)
     if not prediction then return end
     castInProgress = {
@@ -1025,6 +1058,7 @@ local function onCastSucceeded(castGUID, spellID)
         return true
     end
     if settings.castOnly then return end
+    if isSecret(spellID) or type(spellID) ~= "number" then spellID = castingSpellID(false) end
     local view = buildView(spellID)
     local unit = recipientUnit(castGUID, spellID)
     if not view or not unit or not targetsSelected(castGUID, spellID, unit) then return end
@@ -2649,9 +2683,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
             if endsAt then
                 castInProgress.startedAt, castInProgress.endsAt = startedAt, endsAt
                 castInProgress.channelDuration = endsAt - startedAt
-            else
-                dropCast("channel timing unavailable")
             end
+            -- Unreadable times keep the nominal timing from the cast's start; the marker
+            -- still ends at CHANNEL_STOP instead of vanishing here.
             safeRefresh()
         end
 
