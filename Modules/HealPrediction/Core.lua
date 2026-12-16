@@ -41,7 +41,7 @@ local DEFAULTS = {
     showFood = true,    -- the health the food you are eating still has to give, as one more heal over time on your frame
     showDrink = true,   -- the mana the drink you are drinking still has to give, on your mana bar
     heightPercent = 100, -- full interior height by default (matches DoTInfo / CastPrediction / Blizzard native)
-    showText = false,   -- a small number at the segment's right end ("~120")
+    showText = true,   -- a small number at the segment's right end ("~120")
     debug = false,
 }
 
@@ -784,6 +784,11 @@ local function migrateSettings(s)
     if s.heightDefaultVersion ~= 1 then
         if s.heightPercent == 45 then s.heightPercent = 100 end
         s.heightDefaultVersion = 1
+    end
+    -- The incoming-heal number is on by default; saved values from when it was off follow once.
+    if s.textDefaultVersion ~= 1 then
+        s.showText = true
+        s.textDefaultVersion = 1
     end
 end
 

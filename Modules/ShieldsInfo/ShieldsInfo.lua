@@ -880,6 +880,12 @@ local function prepareShieldSettings()
     if settings.numberPosition == "right" then settings.numberPosition = "left" end
     settings.defaultsRev = 1
   end
+  -- Absorbs show on raid frames by default; the legacy group switch above wrote its old off value into raid for
+  -- profiles that predated the separate raid switch, so a saved false from that era follows the default once.
+  if (settings.defaultsRev or 0) < 2 then
+    if settings.raid == false then settings.raid = true end
+    settings.defaultsRev = 2
+  end
   M.settings = settings
 end
 if BIT.RegisterWaker then BIT.RegisterWaker("ShieldsInfo", prepareShieldSettings) end

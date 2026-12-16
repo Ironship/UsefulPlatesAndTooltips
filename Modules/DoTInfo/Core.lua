@@ -214,7 +214,7 @@ local DEFAULTS = {
     nativeGateReplace = true, -- experiment (Forever): nameplate DoT segments drawn by aura-gated twins (RogueAuras.lua)
     nativeGate = true, -- experiment (Forever): a segment sized by the plain DoT, shown only while the real aura is there
     nativeShowAll = false, -- diagnostic (Forever): native segments are drawn even where a plain DoT of the same name is
-    nativeStacks = false, -- Forever: the stack count of the Deadly Poison segment as a small number above the bar
+    nativeStacks = true, -- Forever: the stack count of the Deadly Poison segment as a small number above the bar
     nativeAllDots = true, -- experimental (Forever): a native aura segment for every DoT you know (RogueAuras.lua)
     deathMark = "dots", -- Forever rogue: "dots" (stored DoT damage, safe), "cap", or "off" (DeathMark.lua)
     debug = false,
@@ -3584,6 +3584,11 @@ local function applyDefaults()
     if (db.defaultsRev or 0) < 2 then
         db.nativeGateReplace, db.nativeGate, db.nativeAllDots = true, true, true
         db.defaultsRev = 2
+    end
+    -- The Deadly Poison stack count is on by default; saved values from when it was off follow once.
+    if (db.defaultsRev or 0) < 3 then
+        db.nativeStacks = true
+        db.defaultsRev = 3
     end
 end
 
