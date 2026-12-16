@@ -48,7 +48,6 @@ Core\Preview.lua
 Modules\SpellDamageInfo\Locale.lua
 Modules\SpellDamageInfo\Locale_ruRU.lua
 Modules\SpellDamageInfo\SpellIDs.lua
-Modules\SpellDamageInfo\SpellCoefficients.lua
 Modules\SpellDamageInfo\Parser.lua
 Modules\SpellDamageInfo\Parser_enUS.lua
 Modules\SpellDamageInfo\Parser_deDE.lua
