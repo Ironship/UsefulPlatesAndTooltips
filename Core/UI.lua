@@ -409,7 +409,7 @@ function UI.NativeWindow(name, title, width, height)
   local okTpl, frame = pcall(CreateFrame, "Frame", name, UIParent, "ButtonFrameTemplate")
   local nativeChrome = okTpl and type(frame) == "table"
   if not nativeChrome then
-    frame = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
+    frame = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     UI.Backdrop(frame, 0.06, 0.97)
   else
     if type(ButtonFrameTemplate_HidePortrait) == "function" then ButtonFrameTemplate_HidePortrait(frame) end

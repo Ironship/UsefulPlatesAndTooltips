@@ -112,7 +112,7 @@ end
 
 -- A patch of dusky world behind the mock frames, so they read as the game's own HUD.
 function P.Scene(parent, width, height)
-  local scene = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+  local scene = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
   scene:SetSize(width, height)
   scene:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
   scene:SetBackdropBorderColor(0, 0, 0, 1)

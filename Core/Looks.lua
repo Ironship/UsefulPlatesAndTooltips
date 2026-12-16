@@ -734,7 +734,7 @@ local ROWS, ROW_HEIGHT = 14, 20
 local menu
 
 local function build()
-    menu = CreateFrame("Frame", "UsefulPlatesAndTooltips_PickList", UIParent, "BackdropTemplate")
+    menu = CreateFrame("Frame", "UsefulPlatesAndTooltips_PickList", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     if BIT.UI and BIT.UI.CloseOnEscape then BIT.UI.CloseOnEscape(menu) end
     menu:SetFrameStrata("TOOLTIP") -- above every settings window, whatever strata and levels its rows use
     menu:EnableMouse(true)

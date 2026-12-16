@@ -88,7 +88,7 @@ local function focus(host, node)
   UI.Clear()
   selected, selectionHost = node, host
   if not mark then
-    mark = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    mark = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     mark:EnableMouse(false)
     local hasNineSlice = type(Enum) == "table" and Enum.UITextureSliceMode ~= nil
     if hasNineSlice and BIT.UI and BIT.UI.RoundBorder then

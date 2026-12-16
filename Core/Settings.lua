@@ -856,8 +856,10 @@ local function slash(msg)
   for _, name in ipairs(BIT.order) do
     if word == name:lower() or BIT.tabWords[word] == name then BIT.OpenSettings(name) return end
   end
-  BIT.Say(string.format(BIT.L("/upt opens the settings; /upt <part> opens a part's tab (%s); /upt probe records what StatsInfo can read; /upt lang sets the language."),
-    table.concat(BIT.order, ", ")))
+  local probeClause = BIT.commands and BIT.commands["probe"]
+    and "; /upt probe records what StatsInfo can read" or ""
+  BIT.Say(string.format(BIT.L("/upt opens the settings; /upt <part> opens a part's tab (%s)%s; /upt lang sets the language."),
+    table.concat(BIT.order, ", "), probeClause))
 end
 
 SLASH_USEFULPLATESANDTOOLTIPS1 = "/upt"

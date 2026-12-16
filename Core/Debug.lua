@@ -71,7 +71,13 @@ local function handler(command)
   end
   local key = SLASH_KEYS[slash]
   local fn = key and type(SlashCmdList) == "table" and SlashCmdList[key]
-  if type(fn) == "function" then return fn, rest end
+  if type(fn) == "function" then
+    -- Execute and the tick viewer are Forever-only files: on Retail their buttons would
+    -- only print "not available", so leave those rows out there (the section keeps the rest).
+    if slash == "/dotinfo" and (rest == "exec" or rest == "ticks")
+      and BIT.modules and BIT.modules.DoTInfo and BIT.modules.DoTInfo.Retail then return nil end
+    return fn, rest
+  end
   return nil
 end
 
