@@ -527,7 +527,7 @@ local function buildView(spellID, channel)
         end
     end
     local entry = module.Parser.Read(text, module.DescriptionLang and module.DescriptionLang() or nil, isRetail())
-    if not entry or entry.isSeal or entry.proc then
+    if not entry or entry.isSeal or entry.proc or entry.empowered then
         viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
         return false
     end
@@ -575,7 +575,7 @@ local function buildView(spellID, channel)
         if parsed and not parsed.direct and not (channel and parsed.dot) and entry.show == "special" and entry.parsed then
             parsed = entry.parsed
         end
-        if parsed and ((parsed.hits and not channel) or parsed.perAttack or parsed.perBlock
+        if parsed and (((parsed.hits and not channel and not parsed.hitTotal)) or parsed.perAttack or parsed.perBlock
             or parsed.perStrike or parsed.every or parsed.first) then
             viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
             return false

@@ -505,15 +505,18 @@ function Parser.Parse(text, lang)
             if periodic and a.min ~= a.max then return nil, "periodic-range" end
             result.petHeal = true
             if not result.healthCost then
-              result.healthCost = periodic and (a.min * ticks) or ((a.min + a.max) / 2)
+              -- A per-tick range averages to one tick amount: the over-time total
+              -- downstream is a single number either way.
+              result.healthCost = ((a.min + a.max) / 2) * (periodic and ticks or 1)
               found = true
             end
           else
             local isHeal = (a.kind == "heal")
+            local tickAmount = (a.min + a.max) / 2
             if periodic then
               if a.min ~= a.max then return nil, "periodic-range" end
               local slot = isHeal and "hot" or "dot"
-              if not put(slot, { total = a.min * ticks, duration = duration }) then return nil, "second-" .. slot end
+              if not put(slot, { total = tickAmount * ticks, duration = duration }) then return nil, "second-" .. slot end
             else
               local slot = isHeal and "heal" or "direct"
               if not put(slot, { min = a.min, max = a.max }) then return nil, "second-" .. slot end
@@ -524,7 +527,7 @@ function Parser.Parse(text, lang)
               result.transfer = true
               local slot = periodic and "hot" or "heal"
               if not result[slot] then
-                result[slot] = periodic and { total = a.min * ticks, duration = duration }
+                result[slot] = periodic and { total = tickAmount * ticks, duration = duration }
                   or { min = a.min, max = a.max }
               end
             end
@@ -1025,7 +1028,10 @@ local SLOTS = { "direct", "dot", "heal", "hot" }
 
 local function specialWins(s, parsed)
   for _, k in ipairs(SPECIAL_FLAGS) do
-    if s[k] then return true end
+    -- A shield beside real damage/healing must not hide that reading: the absorb is carried
+    -- on the parsed view instead (SpellDamageInfo.Compute), and wins only on its own spells.
+    if s[k] and not (k == "absorb" and parsed
+      and (parsed.direct or parsed.dot or parsed.heal or parsed.hot)) then return true end
   end
   for _, k in ipairs(SLOTS) do
     if s[k] and not parsed[k] then return true end
@@ -1098,6 +1104,17 @@ function Parser.Read(text, lang, noWeapon)
   end
   if e.weapon and not noWeapon then
     e.show = "weapon"
+  elseif noWeapon and e.weapon and not e.special and not e.finisher and not e.isJudgement and not e.isSeal then
+    -- Retail: Parse gave the weapon wording up (its flat part is the unscaled Classic amount),
+    -- so no absolute reading exists to show. The percentage still holds and the sheet ranges
+    -- scale it; flat bonuses are dropped for the percentage kinds.
+    local weapon = {}
+    for k, v in pairs(e.weapon) do weapon[k] = v end
+    if weapon.kind == "weapon" or weapon.kind == "both" or weapon.kind == "appct" then
+      weapon.bonus, weapon.bonusMax = 0, 0
+    end
+    e.weapon = weapon
+    e.show = "weapon"
   elseif e.isJudgement then
     e.show = "judgement"
   elseif e.isSeal then
@@ -1109,11 +1126,19 @@ function Parser.Read(text, lang, noWeapon)
   elseif e.finisher then
     e.show = "finisher"
   end
+  -- Empowered spells: the charge level decides the amount, so the base-rank number would
+  -- lie. Suppress the show (History may still average casts of it, marked with ~).
+  if (e.show == "parsed" or e.show == "special") and packs[lang] and packs[lang].empowerWords
+    and hasAny(prepare(text, lang), packs[lang].empowerWords) then
+    e.show = nil
+    e.empowered = true
+  end
   if not e.show and not e.reduction and not e.isSeal and packs[lang] and packs[lang].unreadKind then
     local t = prepare(text, lang)
     e.unread = packs[lang].unreadKind(t)
     e.reason = parseReason
   end
+  if e.empowered and not e.unread then e.unread = "empowered" end
   return e
 end
 

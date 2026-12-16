@@ -910,6 +910,12 @@ function ns.Compute(spellID, pet)
   elseif show == "finisher" then
     view = finisherView(entry.finisher, spellID, pet)
   end
+  -- A hybrid (damage plus a shield): the absorb special lost to the parsed reading
+  -- (specialWins), so carry its amount on the view for the lines that show it.
+  if view and not view.absorb and entry.special and entry.special.absorb then
+    local absorbed = specialView(entry.special, spellID, pet, proc)
+    if absorbed and absorbed.absorb then view.absorb = absorbed.absorb end
+  end
   -- the cast time the per-second number divides by ("dps" on the buttons); an unreadable one counts as an instant cast
   if view and db.button == "dps" and not view.weapon and view.castTime == nil then
     view.castTime = getCastTime(spellID) or 0

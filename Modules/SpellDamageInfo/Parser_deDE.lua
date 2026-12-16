@@ -106,6 +106,8 @@ end
 -- health given, or nothing we understand.
 local function classifyAfter(after, sentence)
   local s = stripFillers(after, FILLERS_DE)
+  local paren = match(s, "^schaden %(([a-z\195\164\182\188]+)%)")
+  if paren and SCHOOL_DE[paren] then return "damage", SCHOOL_DE[paren] end
   -- the word ends there: "3 Schadensfähigkeiten" is a count of abilities; "Schimärenschaden"
   -- has an umlaut in its school
   local prefix = match(s, "^([a-z\195\164\182\188]*)schaden$") or match(s, "^([a-z\195\164\182\188]*)schaden[^a-z]")
@@ -564,6 +566,15 @@ local function specialDE(t)
   -- "das jedem Nahkampfangriff eine Chance verleiht, den Paladin um 94 Punkt(e) zu heilen"
   n = match(t, "jedem nahkampfangriff eine chance verleiht, den paladin um (" .. NUM .. ") punkt%(e%) zu heilen")
   if n then return { heal = D(n) } end
+  -- Mehrfachtreffer wie im Englischen: "3-mal für 100 bis 120 Feuerschaden" — die Summe ist
+  -- der Wert eines Casts, nicht eines Treffers.
+  local hitsN, lo2, hi2, school2
+  hitsN, lo2, hi2, school2 = match(t, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") bis (" .. NUM .. ") ([a-z]*)schaden")
+  if not hitsN then hitsN, lo2, school2 = match(t, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") ([a-z]*)schaden"); hi2 = lo2 end
+  if hitsN and SCHOOL_DE[school2] then
+    local hits = num(hitsN)
+    if hits and hits >= 2 then return { direct = D(num(lo2) * hits, num(hi2) * hits), school = SCHOOL_DE[school2], hits = hits, hitTotal = true } end
+  end
   -- Forever's: "Absorbiert 162 Feuerschaden", "absorbiert 431 Schaden", "einen Schild, der 155
   -- Schaden absorbiert", "absorbiert dabei 749 Schaden", "der 1 Min. lang 431 Schaden absorbiert"
   local absorbs = gsub(t, "absorbiert dabei ", "absorbiert ")
@@ -632,8 +643,10 @@ Parser.RegisterPack("de", {
     stack = { "stapel", "abl" .. AE .. "uft" },
     pet = { "euer tier", "eurem tier", "begleiter" },
     target = { "heilt das ziel", "heilt beim ziel", "heilt ein befreundetes ziel",
-      "heilt ein verb" .. UE .. "ndetes ziel", "heilt das verb" .. UE .. "ndete ziel" },
+      "heilt ein verb" .. UE .. "ndetes ziel", "heilt das verb" .. UE .. "ndete ziel",
+      "heilt alle verb" .. UE .. "ndeten", "heilt alle befreundeten" },
   },
+  empowerWords = { "aufgeladen" },
   lower = lower,
   detect = detect,
   toEnglish = toEnglish,

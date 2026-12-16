@@ -66,7 +66,12 @@ end
 -- health given, or nothing we understand.
 local function classifyAfter(after, sentence)
   local s = stripFillers(after, FILLERS_EN)
-  if sub(s, 1, 6) == "damage" then return "damage", "physical" end
+  s = match(s, "^points of (.+)$") or s
+  if sub(s, 1, 6) == "damage" then
+    local paren = match(s, "^damage %(([a-z]+)%)")
+    if paren and SCHOOL_EN[paren] then return "damage", SCHOOL_EN[paren] end
+    return "damage", "physical"
+  end
   local word = match(s, "^([a-z]+) damage")
   if word and SCHOOL_EN[word] then return "damage", SCHOOL_EN[word] end
   if sub(s, 1, 6) == "health" then
@@ -415,6 +420,16 @@ local function specialEN(t)
   if lo then return { direct = D(num(lo) * num(f), num(hi) * num(f)), school = SCHOOL_EN[school] } end
   n, school = match(t, "causes (" .. NUM .. ") ([a-z]+) damage to any creature that strikes a party member")
   if n then return { direct = D(n), school = SCHOOL_EN[school], perStrike = true } end
+  -- Retail multi-hit wordings: the amount shown must be the cast total, not one hit.
+  local hitsN, lo2, hi2, school2
+  hitsN, lo2, hi2, school2 = match(t, "(" .. NUM .. ") times for (" .. NUM .. ") to (" .. NUM .. ") ([a-z]+) damage")
+  if not hitsN then hitsN, lo2, school2 = match(t, "(" .. NUM .. ") times for (" .. NUM .. ") ([a-z]+) damage"); hi2 = lo2 end
+  if not hitsN then lo2, hi2, school2, hitsN = match(t, "(" .. NUM .. ") to (" .. NUM .. ") ([a-z]+) damage [^%.]- (" .. NUM .. ") times") end
+  if not hitsN then lo2, school2, hitsN = match(t, "(" .. NUM .. ") ([a-z]+) damage [^%.]- (" .. NUM .. ") times"); hi2 = lo2 end
+  if hitsN and SCHOOL_EN[school2] then
+    local hits = num(hitsN)
+    if hits and hits >= 2 then return { direct = D(num(lo2) * hits, num(hi2) * hits), school = SCHOOL_EN[school2], hits = hits, hitTotal = true } end
+  end
   n, school = match(t, "deals (" .. NUM .. ") ([a-z]+) damage for each attack blocked")
   if n then return { direct = D(n), school = SCHOOL_EN[school], perBlock = true } end
   if find(t, "for an amount equal to the paladin's maximum health", 1, true) then return { healMaxHealth = true } end
@@ -478,13 +493,15 @@ Parser.RegisterPack("en", {
   durationMarkers = { "over ", " sec", " min" },
   drainWords = { "drain" },
   manaWord = "mana",
+  empowerWords = { "empower" },
   healing = {
     targets = { "and the caster" },
     channel = { "channel", "while you focus", "instantly and every" },
     trigger = { "click", "next time", "chance" },
     stack = { "stack", "expires" },
     pet = { "your pet" },
-    target = { "heals the target", "heals a friendly target", "heals the friendly target", "heal your target" },
+    target = { "heals the target", "heals a friendly target", "heals the friendly target", "heal your target",
+      "heals all friendly", "heals all party" },
   },
   normaliseNumbers = normaliseNumbers,
   rewrite = rewrite,
