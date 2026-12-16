@@ -2386,16 +2386,30 @@ local ACTION_SLOTS = 180
 -- deals damage over time (Rupture, Rip) or none (Kidney Shot, Slice and Dice) is not one.
 local function scanFinishers(module)
     local ids, seen = {}, {}
-    if type(GetActionInfo) ~= "function" or type(module.Compute) ~= "function" then return ids end
-    for slot = 1, ACTION_SLOTS do
-        local ok, kind, id, sub = pcall(GetActionInfo, slot)
-        if ok and not isSecret(kind) and not isSecret(id) and not isSecret(sub)
-            and (kind == "spell" or (kind == "macro" and sub == "spell"))
-            and type(id) == "number" and not seen[id] then
-            seen[id] = true
-            local okView, view = pcall(module.Compute, id, false)
-            local finisher = okView and type(view) == "table" and view.finisher
-            if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+    if type(module.Compute) ~= "function" then return ids end
+    local function consider(id)
+        if type(id) ~= "number" or seen[id] then return end
+        seen[id] = true
+        local okView, view = pcall(module.Compute, id, false)
+        local finisher = okView and type(view) == "table" and view.finisher
+        if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+    end
+    if type(GetActionInfo) == "function" then
+        for slot = 1, ACTION_SLOTS do
+            local ok, kind, id, sub = pcall(GetActionInfo, slot)
+            if ok and not isSecret(kind) and not isSecret(id) and not isSecret(sub)
+                and (kind == "spell" or (kind == "macro" and sub == "spell")) then
+                consider(id)
+            end
+        end
+    end
+    -- Buttons SpellDamageInfo collects from other bars (LibActionButton, AutoBar, EUI,
+    -- DaylightUI): a finisher assigned only there is found too.
+    local collected = module._buttons
+    if collected and type(collected.spellIDs) == "function" then
+        local ok, list = pcall(collected.spellIDs)
+        if ok and type(list) == "table" then
+            for _, id in ipairs(list) do consider(id) end
         end
     end
     return ids
@@ -2425,6 +2439,10 @@ local function refreshFinisherPreview(now)
     if not enemyUnit then return end
     local module = sdi()
     if not module or type(module.Compute) ~= "function" then return end
+    if not finisherScan.dirty and module._buttons and type(module._buttons.changedAt) == "function" then
+        local okChanged, changedAt = pcall(module._buttons.changedAt)
+        if okChanged and type(changedAt) == "number" and changedAt > finisherScan.at then finisherScan.dirty = true end
+    end
     if finisherScan.dirty and now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY then
         finisherScan.at, finisherScan.dirty = now, false
         finisherScan.ids = scanFinishers(module)

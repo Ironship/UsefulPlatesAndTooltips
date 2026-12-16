@@ -36,6 +36,9 @@ local labels = {}  -- [button] = our FontString for the main number
 -- client calls a label) was most of what the module cost; a refresh comes up to ten times a second in a fight.
 -- Kept here, not on the button: a field written onto an action button from addon code is tainted state on it.
 local drawn = setmetatable({}, { __mode = "k" })
+-- [button] = { spellID, itemID, countShown } last resolved content, for while the button's
+-- identity is secret (resolutionSecret below); cleared whenever a dirty run starts.
+local buttonMemo = setmetatable({}, { __mode = "k" })
 local sideLabels = {} -- [button] = our smaller FontString for a reduction next to a damage number
 
 -- Bars built on LibActionButton (Bartender4, ElvUI and others) keep their buttons in the library,
@@ -1253,32 +1256,77 @@ function ns._actionTarget(slot)
   return nil, nil
 end
 
-local function updateButton(button, pet)
+-- What a collected (non-pet) button holds right now: spellID, itemID, slot, countShown.
+-- Shared by updateButton (the numbers) and _buttons.spellIDs (CastPrediction's finisher scan).
+local function resolveButton(button)
   local slot, labSpell, labItem, labCount
-  if not pet then
-    if gamepadButtons[button] then
-      local ok, value = pcall(button.CalculateAction, button)
-      if ok and not isSecret(value) then slot = value end
-    elseif euiButtons[button] then
-      local ok, value = pcall(button.GetAttribute, button, "action")
-      if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
-    elseif sourceSlots[button] then
-      local ok, value = pcall(sourceSlots[button], button)
-      if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
-    elseif labButtons[button] then slot, labSpell, labItem, labCount = labContent(button)
-    elseif autoBarButtons[button] then slot, labSpell, labItem, labCount = autoBarContent(button)
-    else slot = slotOf(button) end
+  if gamepadButtons[button] then
+    local ok, value = pcall(button.CalculateAction, button)
+    if ok and not isSecret(value) then slot = value end
+  elseif euiButtons[button] then
+    local ok, value = pcall(button.GetAttribute, button, "action")
+    if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
+  elseif sourceSlots[button] then
+    local ok, value = pcall(sourceSlots[button], button)
+    if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
+  elseif labButtons[button] then slot, labSpell, labItem, labCount = labContent(button)
+  elseif autoBarButtons[button] then slot, labSpell, labItem, labCount = autoBarContent(button)
+  else slot = slotOf(button) end
+  local spellID, itemID
+  if labSpell or labItem then
+    spellID, itemID = labSpell, labItem
+  else
+    spellID, itemID = ns._actionTarget(slot)
+  end
+  return spellID, itemID, slot, labCount
+end
+
+-- Whether a button's content could not be resolved because the answer itself is secret
+-- (as opposed to the slot simply being empty): only then may its last resolved content stand.
+local function resolutionSecret(button)
+  if gamepadButtons[button] then
+    local ok, value = pcall(button.CalculateAction, button)
+    return ok and isSecret(value)
+  end
+  if euiButtons[button] then
+    local ok, value = pcall(button.GetAttribute, button, "action")
+    return ok and isSecret(value)
+  end
+  if sourceSlots[button] then
+    local ok, value = pcall(sourceSlots[button], button)
+    return ok and isSecret(value)
+  end
+  if labButtons[button] then
+    if type(button.GetAction) ~= "function" then return false end
+    local ok, kind, action = pcall(button.GetAction, button)
+    return ok and (isSecret(kind) or isSecret(action))
+  end
+  if autoBarButtons[button] then
+    if type(button.GetAttribute) ~= "function" then return false end
+    for _, key in ipairs({ "type", "type1", "itemId", "AutoBarGUID", "macroId" }) do
+      local ok, value = pcall(button.GetAttribute, button, key)
+      if ok and isSecret(value) then return true end
+    end
+    return false
+  end
+  return isSecret(button.action)
+end
+
+local function updateButton(button, pet)
+  local slot, labCount
+  local spellID, itemID
+  if pet then
+    spellID = petSpellOnSlot(petSlots[button])
+  else
+    spellID, itemID, slot, labCount = resolveButton(button)
+    if not spellID and not itemID then
+      local memo = buttonMemo[button]
+      if memo and resolutionSecret(button) then spellID, itemID, labCount = memo[1], memo[2], memo[3] end
+    end
+    if spellID or itemID then buttonMemo[button] = { spellID, itemID, labCount } end
   end
   local mainText, mainColor, sideText, sideColor, layout
   if ns.db.button ~= "off" then
-    local spellID, itemID
-    if pet then
-      spellID = petSpellOnSlot(petSlots[button])
-    elseif labSpell or labItem then
-      spellID, itemID = labSpell, labItem
-    else
-      spellID, itemID = ns._actionTarget(slot)
-    end
     local memo = ns._memoActive and (not pet)
     if spellID then
       local cached = memo and ns._btnMemoSpell[spellID]
@@ -1521,6 +1569,7 @@ local function schedule(delay)
 end
 ns._barsDirty = true
 ns._btnMemoSpell = {}
+ns._buttonsChangedAt = 0 -- textClock() of the last collect that changed the button set
 ns._btnMemoItem = {}
 ns._lastStats = {}
 ns._lastButtonsRun = -100
@@ -1572,7 +1621,7 @@ run = function()
         local t0 = BIT.Perf and BIT.Perf.Begin()
         collectButtons()
         if BIT.Perf then BIT.Perf.End("SpellDamageInfo.collect", t0) end
-        if #buttons ~= prevMain or #petButtons ~= prevPet then ns._barsDirty = true end
+        if #buttons ~= prevMain or #petButtons ~= prevPet then ns._barsDirty = true; ns._buttonsChangedAt = textClock() end
       end
     end
     readBonus()
@@ -1588,6 +1637,7 @@ run = function()
     ns._stampStats()
     ns._lastButtonsRun = lastRun
     for k in pairs(ns._btnMemoSpell) do ns._btnMemoSpell[k] = nil end
+    for k in pairs(buttonMemo) do buttonMemo[k] = nil end
     for k in pairs(ns._btnMemoItem) do ns._btnMemoItem[k] = nil end
   end
   core.resetParseBudget(PARSE_BUDGET)
@@ -1628,6 +1678,18 @@ ns._buttons = {
   collectPet = collectPetButtons,
   clearPet = function() dropListed(petButtons, function() return true end, petSlots) end,
   markCollectDue = function() collectDue = true end,
+  spellIDs = function()
+    local ids, seen = {}, {}
+    for _, button in ipairs(buttons) do
+      local spellID = resolveButton(button)
+      if type(spellID) == "number" and not isSecret(spellID) and not seen[spellID] then
+        seen[spellID] = true
+        ids[#ids + 1] = spellID
+      end
+    end
+    return ids
+  end,
+  changedAt = function() return ns._buttonsChangedAt or 0 end,
   labLibraries = labLibraries,
   petSlots = petSlots,
   petSpellOnSlot = petSpellOnSlot,
