@@ -21,6 +21,7 @@ Estimate.SCHOOL_INDEX = SCHOOL_INDEX
 local COMPOUND = {
   frostfire = { 3, 5 }, spellfire = { 7, 3 }, spellfrost = { 7, 5 }, shadowfrost = { 6, 5 },
   shadowflame = { 6, 3 }, chimeral = { 7, 3, 5 }, chaos = { 2, 3, 4, 5, 6, 7 },
+  astral = { 4, 7 }, radiant = { 2, 3 }, plague = { 4, 6 }, cosmic = { 2, 4, 6, 7 }, elemental = { 3, 4, 5 },
 }
 
 -- The spell-power bonus that applies to a school, from a table of GetSpellBonusDamage values

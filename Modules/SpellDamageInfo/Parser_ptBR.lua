@@ -398,7 +398,7 @@ local function special(t)
     .. ") pontos de vida de um aliado instantaneamente e a cada (" .. NUM .. ") sec por (" .. NUM .. ") sec")
   if dmg then
     local hits = 1 + floor(num(dur) / num(iv) + 0.5)
-    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits }
+    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits, duration = num(dur), penanceStep = true }
   end
   -- Death Coil: "causa 285 de dano de Sombra. O lan\195\167ador ganha 100% do dano causado como pontos de vida"
   n, school = match(t, "causa (" .. NUM .. ") de " .. DANO .. " (" .. W .. "-)%. +o lan" .. C .. "ador ganha 100 ?%% do " .. DANO .. " causado como pontos de vida")

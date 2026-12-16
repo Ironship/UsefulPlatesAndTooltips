@@ -185,8 +185,15 @@ function ns._percentItemLines(text)
   return #lines > 0 and lines or nil
 end
 
+local function isForbidden(frame)
+  if isSecret(frame) or type(frame) ~= "table" then return true end
+  if type(frame.IsForbidden) ~= "function" then return false end
+  local ok, forbidden = pcall(frame.IsForbidden, frame)
+  return not ok or isSecret(forbidden) or forbidden == true
+end
+
 local function addItemPoisonLines(tooltip)
-  if not ns.db.tooltip or type(tooltip) ~= "table" or type(tooltip.GetItem) ~= "function" then return end
+  if not ns.db.tooltip or isForbidden(tooltip) or type(tooltip.GetItem) ~= "function" then return end
   local ok, _, link = pcall(tooltip.GetItem, tooltip)
   if not ok or isSecret(link) or type(link) ~= "string" then return end
   local itemID = tonumber(link:match("item:(%d+)"))
@@ -217,9 +224,9 @@ end
 
 -- The pet action slot of the button a tooltip belongs to, or nil.
 local function ownerPetSlot(tooltip)
-  if type(tooltip.GetOwner) ~= "function" then return nil end
+  if isForbidden(tooltip) or type(tooltip.GetOwner) ~= "function" then return nil end
   local ok, owner = pcall(tooltip.GetOwner, tooltip)
-  if ok and type(owner) == "table" then return petSlots[owner] end
+  if ok and not isSecret(owner) and type(owner) == "table" then return petSlots[owner] end
   return nil
 end
 
@@ -227,20 +234,21 @@ end
 -- bank (Enum.SpellBookSpellBank) on the frame that holds the button the tooltip belongs to;
 -- Classic Era's SpellButton reads the page from SpellBookFrame.bookType.
 local function ownerIsPetSpellBook(tooltip)
-  if type(tooltip.GetOwner) ~= "function" then return false end
+  if isForbidden(tooltip) or type(tooltip.GetOwner) ~= "function" then return false end
   local ok, owner = pcall(tooltip.GetOwner, tooltip)
-  if not ok or type(owner) ~= "table" then return false end
+  if not ok or isSecret(owner) or type(owner) ~= "table" then return false end
   local banks = type(Enum) == "table" and Enum.SpellBookSpellBank
   if type(banks) == "table" and banks.Pet ~= nil then
     local item = owner
     if owner.spellBank == nil and type(owner.GetParent) == "function" then
       local okP, parent = pcall(owner.GetParent, owner)
-      item = okP and parent or nil
+      item = (okP and not isSecret(parent)) and parent or nil
     end
-    if type(item) == "table" and item.spellBank == banks.Pet then return true end
+    if type(item) == "table" and not isSecret(item.spellBank) and item.spellBank == banks.Pet then return true end
   end
-  if type(SpellButtonMixin) == "table" and owner.OnEnter ~= nil and owner.OnEnter == SpellButtonMixin.OnEnter
-    and type(SpellBookFrame) == "table" then
+  if type(SpellButtonMixin) == "table" and not isSecret(owner.OnEnter) and owner.OnEnter ~= nil
+    and owner.OnEnter == SpellButtonMixin.OnEnter and type(SpellBookFrame) == "table"
+    and not isSecret(SpellBookFrame.bookType) then
     return SpellBookFrame.bookType == (BOOKTYPE_PET or "pet")
   end
   return false
@@ -251,9 +259,9 @@ end
 -- previous lines for the same spell off first, so this never appends a second set.
 local function refreshOpenFinisherTooltip()
   if not ns.db.tooltip then return end
-  if type(GameTooltip) ~= "table" or type(GameTooltip.IsShown) ~= "function" then return end
+  if isForbidden(GameTooltip) or type(GameTooltip.IsShown) ~= "function" then return end
   local ok, shown = pcall(GameTooltip.IsShown, GameTooltip)
-  if not ok or not shown then return end
+  if not ok or isSecret(shown) or not shown then return end
   if type(GameTooltip.GetSpell) ~= "function" then return end
   local ok2, _, spellID = pcall(GameTooltip.GetSpell, GameTooltip)
   -- Forever's native getter returns name, id (pinned TooltipUtil.GetDisplayedSpell), so pcall
@@ -287,23 +295,27 @@ local function hookTooltips()
     and type(Enum) == "table" and type(Enum.TooltipDataType) == "table"
   if postCalls and Enum.TooltipDataType.Spell then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Spell, function(tooltip, data)
+      if isForbidden(tooltip) then return end
       local slot = ownerPetSlot(tooltip)
       if slot then
         addPetLines(tooltip, slot)
         petLinesDone[tooltip] = true
-      elseif type(data) == "table" then
+      elseif not isSecret(data) and type(data) == "table" and not isSecret(data.id) then
         addTooltipLines(tooltip, data.id, ownerIsPetSpellBook(tooltip))
       end
     end)
   elseif GameTooltip and type(GameTooltip.HookScript) == "function" then
     GameTooltip:HookScript("OnTooltipSetSpell", function(tooltip)
-      if ownerPetSlot(tooltip) then return end -- the SetPetAction hook below handles it
-      local _, spellID = tooltip:GetSpell()
+      if isForbidden(tooltip) or ownerPetSlot(tooltip) then return end -- the SetPetAction hook below handles it
+      if type(tooltip.GetSpell) ~= "function" then return end
+      local ok, _, spellID = pcall(tooltip.GetSpell, tooltip)
+      if not ok or isSecret(spellID) then return end
       addTooltipLines(tooltip, spellID, ownerIsPetSpellBook(tooltip))
     end)
   end
   if postCalls and Enum.TooltipDataType.PetAction and Enum.TooltipDataType.PetAction ~= Enum.TooltipDataType.Spell then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.PetAction, function(tooltip)
+      if isForbidden(tooltip) then return end
       local slot = ownerPetSlot(tooltip)
       if slot then
         addPetLines(tooltip, slot)
@@ -330,10 +342,12 @@ local function hookTooltips()
       pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function(tooltip) petLinesDone[tooltip] = nil end)
     end
     hooksecurefunc(GameTooltip, "SetPetAction", function(tooltip, slot)
+      if isForbidden(tooltip) then return end
       if petLinesDone[tooltip] then
         petLinesDone[tooltip] = nil
         return
       end
+      if isSecret(slot) then return end
       if addPetLines(tooltip, slot) > 0 and type(tooltip.Show) == "function" then tooltip:Show() end
     end)
   end

@@ -214,7 +214,7 @@ local function special(t)
   end
   if find(t, "здоровье в объеме максимального запаса здоровья паладина", 1, true) then return { healMaxHealth = true } end
   local cost, mana = match(t, "преобразует (" .. NUM .. ") здоровья в (" .. NUM .. ") маны")
-  if cost then return { healthCost = tonumber(cost), mana = U.D(mana) } end
+  if cost then return { healthCost = tonumber(cost), mana = U.D(mana), manaGain = tonumber(mana) } end
   local lo, hi = match(t, "который регулярно атакует[^%.]-нанося (" .. NUM .. ") до (" .. NUM .. ") урона")
   if lo then return { direct = U.D(lo, hi), school = "fire", perAttack = true } end
   local heal, every = match(t, "который исцеляет.-на (" .. NUM .. ") здоровья раз в (" .. NUM .. ") сек")

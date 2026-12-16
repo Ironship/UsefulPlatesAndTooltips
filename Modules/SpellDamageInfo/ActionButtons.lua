@@ -36,9 +36,11 @@ local labels = {}  -- [button] = our FontString for the main number
 -- client calls a label) was most of what the module cost; a refresh comes up to ten times a second in a fight.
 -- Kept here, not on the button: a field written onto an action button from addon code is tainted state on it.
 local drawn = setmetatable({}, { __mode = "k" })
--- [button] = { spellID, itemID, countShown } last resolved content, for while the button's
--- identity is secret (resolutionSecret below); cleared whenever a dirty run starts.
+-- [button] = { spellID, itemID, countShown, slot } last resolved content, for while the
+-- button's identity is secret; [slot] = { spellID, itemID, countShown } bridges form/page
+-- swaps whose new slot was already seen out of combat without replaying the old slot's spell.
 local buttonMemo = setmetatable({}, { __mode = "k" })
+local slotMemo = {}
 local sideLabels = {} -- [button] = our smaller FontString for a reduction next to a damage number
 
 -- Bars built on LibActionButton (Bartender4, ElvUI and others) keep their buttons in the library,
@@ -67,6 +69,7 @@ local function labLibraries()
 end
 
 local function collectButtons()
+  local beforeCount = #buttons
   local prefixes, seenPrefix = {}, {}
   local function addPrefix(p)
     if type(p) == "string" and not seenPrefix[p] then
@@ -134,8 +137,12 @@ local function collectButtons()
     if not labHooked[lib] and type(lib.RegisterCallback) == "function" then
       labHooked[lib] = true
       local function again() if ns.Refresh then ns.Refresh() end end
+      local function changed()
+        ns._buttonsChangedAt = textClock()
+        if ns.Refresh then ns.Refresh() end
+      end
       pcall(lib.RegisterCallback, labOwner, "OnButtonCreated", again)
-      pcall(lib.RegisterCallback, labOwner, "OnButtonContentsChanged", again)
+      pcall(lib.RegisterCallback, labOwner, "OnButtonContentsChanged", changed)
     end
   end
   -- Forever's native crossbar stores its buttons in page units, outside ActionButton1..12.
@@ -169,6 +176,7 @@ local function collectButtons()
     autoBarSeen = true
     local function onAutoBarRefresh()
       collectDue = true
+      ns._buttonsChangedAt = textClock()
       if ns.Refresh then ns.Refresh() end
     end
     local function addAutoBarFrame(frame, isPopup)
@@ -232,6 +240,7 @@ local function collectButtons()
       end
     end
   end
+  if #buttons ~= beforeCount then ns._buttonsChangedAt = textClock() end
 end
 
 -- The pet bar: PetActionButton1..10 on Classic Era and Forever (Forever's bar frame is
@@ -484,7 +493,10 @@ function ns.RegisterButton(button)
   for _, known in ipairs(buttons) do
     if known == button then listed = true; break end
   end
-  if not listed then buttons[#buttons + 1] = button end
+  if not listed then
+    buttons[#buttons + 1] = button
+    ns._buttonsChangedAt = textClock()
+  end
   if ns.RefreshButton then ns.RefreshButton(button)
   elseif ns.Refresh then ns.Refresh() end
   return true
@@ -494,6 +506,7 @@ function ns.UnregisterButton(button)
   if not externalButtons[button] then return end
   externalButtons[button] = nil
   dropListed(buttons, function(known) return known == button end)
+  ns._buttonsChangedAt = textClock()
 end
 
 local function spellOnSlot(slot)
@@ -851,18 +864,19 @@ local MISSES_MAX = 200
 local missSeen, missCount = {}, 0
 
 local function noteMiss(spellID)
-  if missSeen[spellID] or missCount >= MISSES_MAX or type(ns.db.misses) ~= "table" then return end
-  local entry = parsedCache[spellID]
+  local resolved = (core.resolveOverride and core.resolveOverride(spellID)) or spellID
+  if missSeen[resolved] or missCount >= MISSES_MAX or type(ns.db.misses) ~= "table" then return end
+  local entry = parsedCache[resolved]
   -- a seal with nothing per hit shows nothing on purpose: its Judgement is on Judgement's button
   if not entry or entry.show or entry.reduction or entry.isSeal then return end
-  missSeen[spellID] = true
+  missSeen[resolved] = true
   missCount = missCount + 1
   local build
   if type(GetBuildInfo) == "function" then
     local ok, _, b = pcall(GetBuildInfo)
     if ok and not isSecret(b) then build = b end
   end
-  ns.db.misses[#ns.db.misses + 1] = { id = spellID, name = spellName(spellID), text = entry.text,
+  ns.db.misses[#ns.db.misses + 1] = { id = resolved, name = spellName(resolved), text = entry.text,
     lang = ns.DescriptionLang(), build = build, unread = entry.unread, reason = entry.reason }
 end
 
@@ -1039,24 +1053,32 @@ function ns.DumpAll(done)
 end
 
 -- A Blizzard button's action slot: its action field, or, where the client keeps that out of reach, what the
--- button itself calculates (the way the gamepad bar's buttons are read).
+-- button itself calculates (the way the gamepad bar's buttons are read). Also returns whether a secret blocked it.
 local function slotOf(button)
-  local slot = button.action
-  if not isSecret(slot) and type(slot) == "number" and slot > 0 then return slot end
+  local raw = button.action
+  local sawSecret = isSecret(raw)
+  if not sawSecret and type(raw) == "number" and raw > 0 then return raw, false end
   if type(button.CalculateAction) == "function" then
     local ok, value = pcall(button.CalculateAction, button)
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then return value end
+    if ok then
+      if isSecret(value) then
+        sawSecret = true
+      elseif type(value) == "number" and value > 0 then
+        return value, false
+      end
+    end
   end
-  if isSecret(slot) then return nil end
-  return slot
+  if sawSecret then return nil, true end
+  return raw, false
 end
 
 -- What a LibActionButton button holds in its current state: an action slot (read like Blizzard's),
--- or a spell, macro or item of its own that has no slot. Returns slot, spellID, itemID, countShown.
+-- or a spell, macro or item of its own that has no slot. Returns slot, spellID, itemID, countShown, secret.
 local function labContent(button)
   if type(button.GetAction) ~= "function" then return nil end
   local ok, kind, action = pcall(button.GetAction, button)
-  if not ok or isSecret(kind) or isSecret(action) then return nil end
+  if not ok then return nil end
+  if isSecret(kind) or isSecret(action) then return nil, nil, nil, nil, true end
   if kind == "action" then
     if type(action) == "number" and action > 0 then return action end
   elseif kind == "spell" then
@@ -1064,7 +1086,8 @@ local function labContent(button)
   elseif kind == "macro" then
     if type(action) == "number" and type(GetMacroSpell) == "function" then
       local okm, id = pcall(GetMacroSpell, action)
-      if okm and not isSecret(id) and type(id) == "number" then return nil, id end
+      if okm and isSecret(id) then return nil, nil, nil, nil, true end
+      if okm and type(id) == "number" then return nil, id end
     end
   elseif kind == "item" then
     local id = action
@@ -1080,24 +1103,30 @@ local function labContent(button)
 end
 
 -- What an AutoBar button (anchor or popup) holds via its secure attributes: an item, a spell,
--- an action slot, or a macro. Returns slot, spellID, itemID, countShown (matching labContent).
+-- an action slot, or a macro. Returns slot, spellID, itemID, countShown, secret (matching labContent).
 local function autoBarContent(button)
   local ab = _G.AutoBar
   if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
   if type(button.GetAttribute) ~= "function" then return nil end
+  local sawSecret = false
   local function readAttr(key)
     local ok, v = pcall(button.GetAttribute, button, key)
-    if ok and not isSecret(v) then return v end
+    if ok then
+      if isSecret(v) then sawSecret = true; return nil end
+      return v
+    end
     return nil
   end
   local kind = readAttr("type") or readAttr("type1")
-  if type(kind) ~= "string" or kind == "" then return nil end
+  if type(kind) ~= "string" or kind == "" then return nil, nil, nil, nil, sawSecret end
   -- When an AutoBar button runs out of items/spells in show_empty_buttons/alwaysShow mode,
   -- AutoBarButton:SetupButton clears itemId to nil without clearing type or itemLink.
   local rawItemId = readAttr("itemId")
   local rawGuid = readAttr("AutoBarGUID")
   local rawMacroId = readAttr("macroId")
-  if rawItemId == nil and rawGuid == nil and rawMacroId == nil and kind ~= "action" then return nil end
+  if rawItemId == nil and rawGuid == nil and rawMacroId == nil and kind ~= "action" then
+    return nil, nil, nil, nil, sawSecret
+  end
 
   local function countShown(itemID)
     local countFS = rawget(button, "count") or rawget(button, "Count")
@@ -1129,7 +1158,8 @@ local function autoBarContent(button)
       local getInst = (type(C_Item) == "table" and C_Item.GetItemInfoInstant) or GetItemInfoInstant
       if type(getInst) == "function" then
         local ok, id = pcall(getInst, v)
-        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+        if ok and isSecret(id) then sawSecret = true
+        elseif ok and type(id) == "number" and id > 0 then return id end
       end
     end
     return nil
@@ -1144,19 +1174,22 @@ local function autoBarContent(button)
       if type(C_Spell) == "table" then
         if type(C_Spell.GetSpellInfo) == "function" then
           local ok, info = pcall(C_Spell.GetSpellInfo, v)
-          if ok and not isSecret(info) and type(info) == "table"
-            and not isSecret(info.spellID) and type(info.spellID) == "number" and info.spellID > 0 then
+          if ok and (isSecret(info) or (type(info) == "table" and isSecret(info.spellID))) then
+            sawSecret = true
+          elseif ok and type(info) == "table" and type(info.spellID) == "number" and info.spellID > 0 then
             return info.spellID
           end
         end
         if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
           local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
-          if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+          if ok and isSecret(id) then sawSecret = true
+          elseif ok and type(id) == "number" and id > 0 then return id end
         end
       end
       if type(GetSpellInfo) == "function" then
         local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
-        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+        if ok and isSecret(id) then sawSecret = true
+        elseif ok and type(id) == "number" and id > 0 then return id end
       end
     end
     local link = readAttr("itemLink")
@@ -1181,7 +1214,7 @@ local function autoBarContent(button)
   end
 
   if kind == "item" then
-    if rawItemId == nil then return nil end
+    if rawItemId == nil then return nil, nil, nil, nil, sawSecret end
     local id = resolveItemID(rawItemId) or resolveItemID(readAttr("itemLink")) or resolveItemID(readAttr("item") or readAttr("item1"))
     if not id then
       local bagslot = readAttr("item")
@@ -1190,38 +1223,42 @@ local function autoBarContent(button)
         local getContainerID = (type(C_Container) == "table" and C_Container.GetContainerItemID) or GetContainerItemID
         if bag and bagSlot and type(getContainerID) == "function" then
           local ok, cid = pcall(getContainerID, tonumber(bag), tonumber(bagSlot))
-          if ok and not isSecret(cid) and type(cid) == "number" and cid > 0 then id = cid end
+          if ok and isSecret(cid) then sawSecret = true
+          elseif ok and type(cid) == "number" and cid > 0 then id = cid end
         end
       end
     end
-    if id then return nil, nil, id, countShown(id) end
+    if id then return nil, nil, id, countShown(id), sawSecret end
   elseif kind == "spell" then
     local id = resolveSpellID(readAttr("spell") or readAttr("spell1"))
-    if id then return nil, id, nil, countShown(nil) end
+    if id then return nil, id, nil, countShown(nil), sawSecret end
   elseif kind == "action" then
     local slot = tonumber(readAttr("action") or readAttr("action1"))
-    if slot and slot > 0 then return slot end
+    if slot and slot > 0 then return slot, nil, nil, nil, sawSecret end
   elseif kind == "macro" then
     local macro = readAttr("macro")
     if macro ~= nil then
       if type(GetMacroSpell) == "function" then
         local okm, id = pcall(GetMacroSpell, macro)
-        if okm and not isSecret(id) and type(id) == "number" and id > 0 then return nil, id, nil, countShown(nil) end
+        if okm and isSecret(id) then sawSecret = true
+        elseif okm and type(id) == "number" and id > 0 then return nil, id, nil, countShown(nil), sawSecret end
       end
       if type(GetMacroItem) == "function" then
         local okm, name, link = pcall(GetMacroItem, macro)
-        if okm and not isSecret(name) and not isSecret(link) then
+        if okm and (isSecret(name) or isSecret(link)) then
+          sawSecret = true
+        elseif okm then
           local id = resolveItemID(link) or resolveItemID(name)
-          if id then return nil, nil, id, countShown(id) end
+          if id then return nil, nil, id, countShown(id), sawSecret end
         end
       end
     end
     local link = readAttr("itemLink")
     if type(link) == "string" then
       local sid = tonumber(link:match("spell:(%d+)"))
-      if sid and sid > 0 then return nil, sid, nil, countShown(nil) end
+      if sid and sid > 0 then return nil, sid, nil, countShown(nil), sawSecret end
       local iid = tonumber(link:match("item:(%d+)"))
-      if iid and iid > 0 then return nil, nil, iid, countShown(iid) end
+      if iid and iid > 0 then return nil, nil, iid, countShown(iid), sawSecret end
     end
     local target = readAttr("macro_action")
     if type(target) ~= "string" or target == "" then
@@ -1232,7 +1269,8 @@ local function autoBarContent(button)
         if raw then
           if type(SecureCmdOptionParse) == "function" then
             local okp, parsed = pcall(SecureCmdOptionParse, raw)
-            if okp and not isSecret(parsed) and type(parsed) == "string" then raw = parsed end
+            if okp and isSecret(parsed) then sawSecret = true
+            elseif okp and type(parsed) == "string" then raw = parsed end
           end
           target = raw:match("^%s*(.-)%s*$")
         end
@@ -1240,46 +1278,24 @@ local function autoBarContent(button)
     end
     if type(target) == "string" and target ~= "" then
       local sid = resolveSpellID(target)
-      if sid then return nil, sid, nil, countShown(nil) end
+      if sid then return nil, sid, nil, countShown(nil), sawSecret end
       local iid = resolveItemID(target)
-      if iid then return nil, nil, iid, countShown(iid) end
+      if iid then return nil, nil, iid, countShown(iid), sawSecret end
     end
   end
-  return nil
+  return nil, nil, nil, nil, sawSecret
 end
 
 function ns._actionTarget(slot)
-  if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return nil, nil end
+  if isSecret(slot) then return nil, nil, true end
+  if type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return nil, nil, false end
   local ok, kind, id, sub = pcall(GetActionInfo, slot)
-  if not ok or isSecret(kind) or isSecret(id) or isSecret(sub) or type(id) ~= "number" then return nil, nil end
-  if kind == "spell" or (kind == "macro" and sub == "spell") then return id, nil end
-  if kind == "item" or (kind == "macro" and sub == "item") then return nil, id end
-  return nil, nil
-end
-
--- True when the button's own content read got no plain answer because the client kept it
--- secret (as opposed to the button plainly holding nothing).
-local function rawContentSecret(button)
-  if labButtons[button] then
-    if type(button.GetAction) ~= "function" then return false end
-    local ok, kind, action = pcall(button.GetAction, button)
-    return ok and (isSecret(kind) or isSecret(action))
-  end
-  if autoBarButtons[button] then
-    if type(button.GetAttribute) ~= "function" then return false end
-    for _, key in ipairs({ "type", "type1", "itemId", "AutoBarGUID", "macroId" }) do
-      local ok, value = pcall(button.GetAttribute, button, key)
-      if ok and isSecret(value) then return true end
-    end
-    return false
-  end
-  return false
-end
-
-local function actionTargetSecret(slot)
-  if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return false end
-  local ok, kind, id, sub = pcall(GetActionInfo, slot)
-  return ok and (isSecret(kind) or isSecret(id) or isSecret(sub))
+  if not ok then return nil, nil, false end
+  if isSecret(kind) or isSecret(id) or isSecret(sub) then return nil, nil, true end
+  if type(id) ~= "number" then return nil, nil, false end
+  if kind == "spell" or (kind == "macro" and sub == "spell") then return id, nil, false end
+  if kind == "item" or (kind == "macro" and sub == "item") then return nil, id, false end
+  return nil, nil, false
 end
 
 -- What a collected (non-pet) button holds right now: spellID, itemID, slot, countShown, and
@@ -1297,40 +1313,56 @@ local function resolveButton(button)
     local ok, value = pcall(sourceSlots[button], button)
     if ok and isSecret(value) then secret = true elseif ok and type(value) == "number" and value > 0 then slot = value end
   elseif labButtons[button] then
-    if rawContentSecret(button) then secret = true else slot, labSpell, labItem, labCount = labContent(button) end
+    slot, labSpell, labItem, labCount, secret = labContent(button)
   elseif autoBarButtons[button] then
-    if rawContentSecret(button) then secret = true else slot, labSpell, labItem, labCount = autoBarContent(button) end
+    slot, labSpell, labItem, labCount, secret = autoBarContent(button)
   else
-    slot = slotOf(button)
-    if slot == nil and isSecret(button.action) then secret = true end
+    slot, secret = slotOf(button)
   end
   local spellID, itemID
   if labSpell or labItem then
     spellID, itemID = labSpell, labItem
-  elseif not secret then
-    spellID, itemID = ns._actionTarget(slot)
-    if not spellID and not itemID and actionTargetSecret(slot) then secret = true end
+  elseif not secret and slot ~= nil then
+    local targetSecret
+    spellID, itemID, targetSecret = ns._actionTarget(slot)
+    if targetSecret then secret = true end
   end
   return spellID, itemID, slot, labCount, secret
 end
 
+local function memoFallback(button, slot)
+  if type(slot) == "number" and slot > 0 then
+    local sm = slotMemo[slot]
+    if sm then return sm[1], sm[2], sm[3] end
+    local bm = buttonMemo[button]
+    if bm and (bm[4] == nil or bm[4] == slot) then return bm[1], bm[2], bm[3] end
+    return nil
+  end
+  local bm = buttonMemo[button]
+  if bm then return bm[1], bm[2], bm[3] end
+end
+
 local function updateButton(button, pet)
-  local slot, labCount
+  local slot, memoCount
   local spellID, itemID
   if pet then
     spellID = petSpellOnSlot(petSlots[button])
   else
-    local secret
+    local labCount, secret
     spellID, itemID, slot, labCount, secret = resolveButton(button)
     if spellID or itemID then
-      buttonMemo[button] = { spellID, itemID, labCount }
+      memoCount = (labCount or hasCount(slot)) and true or false
+      buttonMemo[button] = { spellID, itemID, memoCount, slot }
+      if type(slot) == "number" and slot > 0 then
+        slotMemo[slot] = { spellID, itemID, memoCount }
+      end
     elseif secret then
-      -- The answer was withheld: keep showing the last resolved content of this button (the
-      -- per-spell output cache still decides whether the number itself can be drawn).
-      local memo = buttonMemo[button]
-      if memo then spellID, itemID, labCount = memo[1], memo[2], memo[3] end
+      -- The answer was withheld: replay the matching slot or same-slot button memo (never
+      -- an older slot's spell after a bar page, stance/form or override switch).
+      spellID, itemID, memoCount = memoFallback(button, slot)
     else
       buttonMemo[button] = nil -- resolved plainly to empty: nothing to keep
+      if type(slot) == "number" and slot > 0 then slotMemo[slot] = nil end
     end
   end
   local mainText, mainColor, sideText, sideColor, layout
@@ -1383,7 +1415,7 @@ local function updateButton(button, pet)
     hide(sideLabels[button])
     return
   end
-  local countShown = (not pet and (labCount or hasCount(slot))) and true or false
+  local countShown = (not pet and memoCount) and true or false
   local width, height = readNumber(button, "GetWidth"), readNumber(button, "GetHeight")
   if not d.blank and d.main == mainText and d.color == mainColor and d.side == sideText and d.sideColor == sideColor
     and d.layout == layout and d.count == countShown and d.width == width and d.height == height
@@ -1394,7 +1426,14 @@ local function updateButton(button, pet)
   -- combat) must be retried next refresh, not skipped forever by the unchanged-text early-out.
   local fs = getLabel(button)
   local side = sideText and getSideLabel(button) or sideLabels[button]
-  if not fs or (sideText and not side) then
+  if not fs then
+    drawn[button] = nil
+    return
+  end
+  if sideText and not side then
+    -- Main label is writable even though the new side label was refused in combat: update
+    -- the main number (never leave an older spell's stale number up) and retry next refresh.
+    drawNumber(button, fs, nil, mainText, mainColor, nil, countShown, nil, layout)
     drawn[button] = nil
     return
   end
@@ -1537,7 +1576,7 @@ function ns.DescribeMouseFrame(out)
     for _ = 1, 5 do
       chain[#chain + 1] = nameOf(cur)
       local ok, parent = pcall(cur.GetParent, cur)
-      if not ok or type(parent) ~= "table" or parent == UIParent then break end
+      if not ok or isSecret(parent) or type(parent) ~= "table" or parent == UIParent then break end
       cur = parent
     end
     out("mouse frame: " .. table.concat(chain, " < "))
@@ -1547,7 +1586,7 @@ function ns.DescribeMouseFrame(out)
       for _ = 1, 4 do
         if cur2 == b then found = b break end
         local ok, parent = pcall(cur2.GetParent, cur2)
-        if not ok or type(parent) ~= "table" then break end
+        if not ok or isSecret(parent) or type(parent) ~= "table" then break end
         cur2 = parent
       end
       if found then break end
@@ -1557,9 +1596,14 @@ function ns.DescribeMouseFrame(out)
       out("collected button " .. nameOf(found) .. " label=" .. (fs and ("'" .. tostring(fs:GetText()) .. "'" ..
         (fs:IsShown() and " shown" or " hidden")) or "none"))
     else
-      out("this frame is NOT one of the collected buttons: its action field is " .. tostring(rawget(focus, "action")))
+      local rawAction = rawget(focus, "action")
+      out("this frame is NOT one of the collected buttons: its action field is "
+        .. (isSecret(rawAction) and "secret" or tostring(rawAction)))
       for _, key in ipairs({ "action", "buttonType", "CalculateAction", "GetAction" }) do
-        out("  field " .. key .. " = " .. type(focus[key]) .. " " .. ((type(focus[key]) == "number" or type(focus[key]) == "string") and tostring(focus[key]) or ""))
+        local v = focus[key]
+        local shown = isSecret(v) and "secret"
+          or ((type(v) == "number" or type(v) == "string") and tostring(v) or "")
+        out("  field " .. key .. " = " .. (isSecret(v) and "secret" or type(v)) .. " " .. shown)
       end
     end
   end
@@ -1578,6 +1622,7 @@ local lastRun = -100
 local continuing = false -- a refresh was cut into slices and has buttons left
 local again = false      -- a request that came in while it was being sliced: another full refresh follows it
 local deferred = false   -- a text was left unread in some slice (parse budget): read on the next refresh
+local recheckPending = false
 local run, requestUpdate
 local function schedule(delay)
   if C_Timer and type(C_Timer.After) == "function" then C_Timer.After(delay, run) else run() end
@@ -1637,10 +1682,6 @@ run = function()
         collectButtons()
         if BIT.Perf then BIT.Perf.End("SpellDamageInfo.collect", t0) end
         if #buttons ~= prevMain or #petButtons ~= prevPet then ns._barsDirty = true end
-        -- Stamped on every collect, not only a count change: a swapped action on an existing
-        -- LAB/AutoBar/EUI button keeps the count but changes the spell (CastPrediction's
-        -- finisher scan re-runs on this stamp).
-        ns._buttonsChangedAt = textClock()
       end
     end
     readBonus()
@@ -1648,8 +1689,16 @@ run = function()
     -- Retail included: its text reads are already throttled per spell (the due-cache in
     -- getEntry), every invalidating event sets _barsDirty (combo points included, via
     -- RefreshFinishers), and the skip only throttles aura/power stat updates (<= RECHECK stale).
-    if not ns._barsDirty and ns._statsUnchanged() and (lastRun - ns._lastButtonsRun) < RECHECK then
+    local elapsed = lastRun - ns._lastButtonsRun
+    if not ns._barsDirty and ns._statsUnchanged() and elapsed < RECHECK then
       if BIT.Perf then BIT.Perf.End("SpellDamageInfo.refresh", runStart) end
+      if isRetail() and not recheckPending and C_Timer and type(C_Timer.After) == "function" then
+        recheckPending = true
+        C_Timer.After(math.max(0.05, RECHECK - elapsed + 0.05), function()
+          recheckPending = false
+          if ns._requestStatUpdate then ns._requestStatUpdate() end
+        end)
+      end
       return
     end
     ns._barsDirty = false
@@ -1698,16 +1747,33 @@ ns._buttons = {
   collectPet = collectPetButtons,
   clearPet = function() dropListed(petButtons, function() return true end, petSlots) end,
   markCollectDue = function() collectDue = true end,
+  stampChanged = function() ns._buttonsChangedAt = textClock() end,
+  clearSlotMemo = function(slot, force)
+    if type(slot) == "number" then
+      slotMemo[slot] = nil
+      for btn, bm in pairs(buttonMemo) do
+        if bm[4] == slot then buttonMemo[btn] = nil end
+      end
+      return
+    end
+    if not force and type(InCombatLockdown) == "function" and InCombatLockdown() == true then return end
+    for k in pairs(slotMemo) do slotMemo[k] = nil end
+    for k in pairs(buttonMemo) do buttonMemo[k] = nil end
+  end,
   spellIDs = function()
-    local ids, seen = {}, {}
+    local ids, seen, sawSecret = {}, {}, false
     for _, button in ipairs(buttons) do
-      local spellID = resolveButton(button)
+      local spellID, _, slot, _, secret = resolveButton(button)
+      if not spellID and secret then
+        sawSecret = true
+        spellID = memoFallback(button, slot)
+      end
       if type(spellID) == "number" and not isSecret(spellID) and not seen[spellID] then
         seen[spellID] = true
         ids[#ids + 1] = spellID
       end
     end
-    return ids
+    return ids, sawSecret
   end,
   changedAt = function() return ns._buttonsChangedAt or 0 end,
   labLibraries = labLibraries,

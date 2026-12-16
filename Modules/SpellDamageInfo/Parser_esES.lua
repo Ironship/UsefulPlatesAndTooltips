@@ -398,7 +398,7 @@ local function special(t)
     .. ") p de sanaci" .. O .. "n a un aliado de forma instant" .. A .. "nea y cada (" .. NUM .. ") sec durante (" .. NUM .. ") sec")
   if dmg then
     local hits = 1 + floor(num(dur) / num(iv) + 0.5)
-    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits }
+    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits, duration = num(dur), penanceStep = true }
   end
   -- Death Coil: "causa 272 p. de daño de las Sombras. El taumaturgo transforma en salud el 100% del daño causado"
   n, school = match(t, "causa (" .. NUM .. ") p de " .. DANO .. " (" .. W .. "-)%. +el taumaturgo transforma en salud el 100 ?%% del " .. DANO .. " causado")

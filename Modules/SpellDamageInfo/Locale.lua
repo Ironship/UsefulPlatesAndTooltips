@@ -662,10 +662,6 @@ function Format.TooltipLines(view, L)
     if view.proc then lines[2] = procLine(view.proc, L) end
     return lines
   end
-  if view.absorb then
-    lines[1] = { string.format(L.ABSORB_LINE, Format.Thousands(view.absorb, L)), ABSORB_COLOR[1], ABSORB_COLOR[2], ABSORB_COLOR[3] }
-    return lines
-  end
   if view.healthCost then
     -- Health Funnel's cost goes to the pet: a red cost line naming it, not a heal
     local text = "-" .. Format.Thousands(view.healthCost, L) .. " HP" .. (view.petHeal and (" (" .. L.PET .. ")") or "")
@@ -708,6 +704,9 @@ function Format.TooltipLines(view, L)
     local text = view.duration and string.format(L.HEAL_PERCENT_OVER, pct, Format.Seconds(view.duration, L))
       or string.format(L.HEAL_PERCENT, pct)
     lines[#lines + 1] = { text, HEAL_COLOR[1], HEAL_COLOR[2], HEAL_COLOR[3] }
+  end
+  if type(view.absorb) == "number" and view.absorb >= 0.5 then
+    lines[#lines + 1] = { string.format(L.ABSORB_LINE, Format.Thousands(view.absorb, L)), ABSORB_COLOR[1], ABSORB_COLOR[2], ABSORB_COLOR[3] }
   end
   if view.hp5 then
     -- Demon Skin's regeneration: health per 5 sec, green like healing

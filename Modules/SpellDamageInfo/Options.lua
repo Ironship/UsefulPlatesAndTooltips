@@ -131,7 +131,7 @@ local function sampleText(sample)
   if sample.view then
     view = sample.view
   elseif sample.weapon then
-    local w = db().weapon and not retail and ns.WeaponView(sample.weapon, SAMPLE_WEAPON) or nil
+    local w = db().weapon and ns.WeaponView(sample.weapon, SAMPLE_WEAPON) or nil
     view = w and { weapon = w } or nil
   elseif sample.parsed then
     local bonus = db().estimate and not retail and Estimate.DamageBonus(sample.parsed.school, SAMPLE_POWER) or nil
@@ -350,7 +350,7 @@ local function buildSettings(area)
     { tooltip = L.OPT_ESTIMATE_TIP, retailNote = true, enabledIf = notRetail }))
   place("talents", checkbox(area, "talents", L.OPT_TALENTS,
     { tooltip = L.OPT_TALENTS_TIP, retailNote = true, enabledIf = notRetail }))
-  place("weapon", checkbox(area, "weapon", L.OPT_WEAPON, { tooltip = L.OPT_WEAPON_TIP, retailNote = true, enabledIf = notRetail }))
+  place("weapon", checkbox(area, "weapon", L.OPT_WEAPON, { tooltip = L.OPT_WEAPON_TIP }))
   place("reduction", checkbox(area, "reduction", L.OPT_REDUCTION, { tooltip = L.OPT_REDUCTION_TIP }))
   y = y + 8
   place("headTooltip", heading(area, "OPT_H_TOOLTIP"))

@@ -209,6 +209,13 @@ local function hasAny(s, words)
   return false
 end
 
+local function hasEmpowerWord(s, words)
+  for _, w in ipairs(words) do
+    if find(s, "%f[%a]" .. w .. "%f[%A]") then return true end
+  end
+  return false
+end
+
 -- "12 sec", "8 secs", "1 min", "30 minutes", "1 hour" / "12 Sek.", "8 Sekunden", "1 Min.", "1 Stunde":
 -- the word starts with a unit prefix of any pack
 local function unitSeconds(word)
@@ -1104,14 +1111,15 @@ function Parser.Read(text, lang, noWeapon)
   end
   if e.weapon and not noWeapon then
     e.show = "weapon"
-  elseif noWeapon and e.weapon and not e.special and not e.finisher and not e.isJudgement and not e.isSeal then
+  elseif noWeapon and e.weapon and not e.parsed and not e.special and not e.finisher and not e.isJudgement and not e.isSeal
+    and (e.weapon.kind == "weapon" or e.weapon.kind == "both" or e.weapon.kind == "appct" or e.weapon.kind == "dps") then
     -- Retail: Parse gave the weapon wording up (its flat part is the unscaled Classic amount),
     -- so no absolute reading exists to show. The percentage still holds and the sheet ranges
     -- scale it; flat bonuses are dropped for the percentage kinds.
     local weapon = {}
     for k, v in pairs(e.weapon) do weapon[k] = v end
     if weapon.kind == "weapon" or weapon.kind == "both" or weapon.kind == "appct" then
-      weapon.bonus, weapon.bonusMax = 0, 0
+      weapon.bonus, weapon.bonusMax = 0, nil
     end
     e.weapon = weapon
     e.show = "weapon"
@@ -1126,10 +1134,10 @@ function Parser.Read(text, lang, noWeapon)
   elseif e.finisher then
     e.show = "finisher"
   end
-  -- Empowered spells: the charge level decides the amount, so the base-rank number would
-  -- lie. Suppress the show (History may still average casts of it, marked with ~).
-  if (e.show == "parsed" or e.show == "special") and packs[lang] and packs[lang].empowerWords
-    and hasAny(prepare(text, lang), packs[lang].empowerWords) then
+  -- Empowered spells (Retail Evoker): match standalone empower words so "empowers your next"
+  -- is not falsely suppressed; charge level decides the amount, so the base figure would lie.
+  if noWeapon and (e.show == "parsed" or e.show == "special") and packs[lang] and packs[lang].empowerWords
+    and hasEmpowerWord(prepare(text, lang), packs[lang].empowerWords) then
     e.show = nil
     e.empowered = true
   end

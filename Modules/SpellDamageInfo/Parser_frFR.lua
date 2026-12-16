@@ -419,7 +419,7 @@ local function special(t)
     .. NUM .. ") points de vie " .. A .. " un " .. W .. "- instantan" .. E .. "ment et toutes les (" .. NUM .. ") sec pendant (" .. NUM .. ") sec")
   if dmg then
     local hits = 1 + floor(num(dur) / num(iv) + 0.5)
-    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits }
+    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = schoolOfDamage(school), hits = hits, duration = num(dur), penanceStep = true }
   end
   -- Death Coil: "lui inflige 272 points de dégâts d'Ombre. 100% des points de dégâts infligés sont transférés aux points de vie"
   n, school = match(t, "inflige (" .. NUM .. ") points de " .. DEGATS .. " (" .. W .. "-)%. +100 ?%% des points de " .. DEGATS

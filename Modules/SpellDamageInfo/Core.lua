@@ -66,10 +66,31 @@ end
 local parsedCache = {}
 local overrideMemo = {} -- [base spellID] = the last readable override, while the client withholds it
 
+local function resolveOverride(spellID)
+  if isSecret(spellID) or type(spellID) ~= "number" then return nil end
+  if ns.IsRetail and ns.IsRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
+    local ok, override = pcall(C_Spell.GetOverrideSpell, spellID)
+    if ok and not isSecret(override) then
+      if type(override) == "number" and override > 0 then
+        overrideMemo[spellID] = override
+        return override
+      end
+      -- A readable "no override" (0 or nil) forgets an old one (e.g. after a talent/form change).
+      overrideMemo[spellID] = nil
+    elseif overrideMemo[spellID] then
+      -- Withheld now (failed or secret answer): fall through with the last readable override
+      -- (or the base id) and its cache instead of blanking a spell whose entry we hold.
+      return overrideMemo[spellID]
+    end
+  end
+  return spellID
+end
+
 local function clearCache()
   for k in pairs(parsedCache) do parsedCache[k] = nil end
   for k in pairs(overrideMemo) do overrideMemo[k] = nil end
   if ns._clearConsumables then ns._clearConsumables() end
+  if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
 end
 
 local function getDescription(spellID)
@@ -158,36 +179,23 @@ local PLAIN_WEAPON_ATTACKS = {
 
 local function getEntry(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
-  if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID] end
-  if ns.IsRetail and ns.IsRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
-    local ok, override = pcall(C_Spell.GetOverrideSpell, spellID)
-    if ok and not isSecret(override) and type(override) == "number" then
-      if override > 0 then
-        overrideMemo[spellID] = override
-        spellID = override
-      else
-        -- A readable "no override" forgets an old one (e.g. after a talent/form change).
-        overrideMemo[spellID] = nil
-      end
-    elseif overrideMemo[spellID] then
-      -- Withheld now (failed or secret answer): fall through with the last readable override
-      -- (or the base id) and its cache instead of blanking a spell whose entry we hold.
-      spellID = overrideMemo[spellID]
-    end
-  end
+  if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID], spellID end
+  spellID = resolveOverride(spellID)
+  if not spellID then return nil end
+  if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID], spellID end
   local entry = parsedCache[spellID]
-  if entry and entry.due and textClock() < entry.due then return entry end
+  if entry and entry.due and textClock() < entry.due then return entry, spellID end
   -- over budget: nothing is looked at until the next refresh (a text is not even asked for)
   if parseBudget and parseBudget <= 0 then
     parseDeferred = true
-    return entry
+    return entry, spellID
   end
   local t0 = BIT.Perf and BIT.Perf.Begin()
   local text = getDescription(spellID)
   if BIT.Perf then BIT.Perf.End("SpellDamageInfo.description", t0) end
   if entry and (text == nil or text == entry.text) then
     entry.due = nextCheck(spellID)
-    return entry
+    return entry, spellID
   end
   if not text then -- not loaded yet; SPELL_TEXT_UPDATE will ask again
     requestLoad(spellID)
@@ -202,7 +210,7 @@ local function getEntry(spellID)
   entry.text = text
   entry.due = nextCheck(spellID)
   parsedCache[spellID] = entry
-  return entry
+  return entry, spellID
 end
 
 local function getParsed(spellID)
@@ -228,7 +236,7 @@ end
 
 -- The spell's resource cost (Core/Init.lua's BIT.SpellCost, shared with CastPrediction's per-cost label).
 local function spellCost(spellID)
-  if type(BIT.SpellCost) == "function" then return BIT.SpellCost(spellID) end
+  if type(BIT.SpellCost) == "function" then return BIT.SpellCost(resolveOverride(spellID) or spellID) end
 end
 ns.SpellCost = spellCost
 
@@ -846,7 +854,7 @@ local function specialView(s, spellID, pet, noBonus)
   local view = withEstimate(s, spellID, pet, nil, noBonus)
   if view then
     view.perAttack, view.perBlock, view.every, view.perRage, view.hits = s.perAttack, s.perBlock, s.every, s.perRage, s.hits
-    view.perStrike, view.first = s.perStrike, s.first
+    view.perStrike, view.first, view.duration, view.penanceStep = s.perStrike, s.first, s.duration, s.penanceStep
   end
   return view
 end
@@ -898,8 +906,9 @@ end
 -- has its own spell power, and the player's would be wrong; the player's weapon means nothing to
 -- it either.
 function ns.Compute(spellID, pet)
-  local entry = getEntry(spellID)
+  local entry, effectiveID = getEntry(spellID)
   if not entry then return nil end
+  spellID = effectiveID or spellID
   local show, proc = entry.show, entry.proc
   local view
   -- An ability the parser reads as a weapon attack is shown that way or not at all: the number
@@ -943,10 +952,11 @@ end
 function ns.ComputeOrAverage(spellID, pet)
   local view = ns.Compute(spellID, pet)
   if view or pet or not db.useHistory or not ns.History then return view end
-  local entry = getEntry(spellID)
+  local entry, effectiveID = getEntry(spellID)
   if not entry or entry.show ~= nil then return nil end
-  local average = ns.History.View(spellID)
-  if average and db.button == "dps" then average.castTime = getCastTime(spellID) or 0 end
+  local id = effectiveID or spellID
+  local average = ns.History.View(id)
+  if average and db.button == "dps" then average.castTime = getCastTime(id) or 0 end
   return average
 end
 
@@ -1249,7 +1259,7 @@ ns._core = {
   getDescription = getDescription, getEntry = getEntry,
   itemUseSpell = itemUseSpell, itemUseText = itemUseText,
   parsedCache = parsedCache, percentHealView = percentHealView, poisonView = poisonView,
-  readBonus = readBonus, readWeapon = readWeapon, spellCost = spellCost,
+  readBonus = readBonus, readWeapon = readWeapon, resolveOverride = resolveOverride, spellCost = spellCost,
   requestItemLoad = requestItemLoad, requestLoad = requestLoad,
   spellName = spellName, textClock = textClock,
   getBonus = function() return bonus end,
@@ -1595,7 +1605,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     ns.Refresh()
     if C_Timer and type(C_Timer.After) == "function" then C_Timer.After(0.3, function() ns.Refresh() end) end
   elseif event == "SPELL_TEXT_UPDATE" then
-    if not isSecret(arg1) and type(arg1) == "number" then parsedCache[arg1] = nil end
+    if not isSecret(arg1) and type(arg1) == "number" then
+      parsedCache[arg1] = nil
+      if overrideMemo[arg1] then parsedCache[overrideMemo[arg1]] = nil end
+    end
     ns.Refresh()
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
     if not isSecret(arg1) and arg1 == "player" and not isSecret(arg3) and type(arg3) == "number" then
@@ -1627,7 +1640,18 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     ns.Refresh()
   else
     if isReset[event] then clearCache() end
-    if event == "UPDATE_OVERRIDE_ACTIONBAR" or event == "UPDATE_VEHICLE_ACTIONBAR" then if ns._buttons then ns._buttons.collect() end end
+    if event == "UPDATE_OVERRIDE_ACTIONBAR" or event == "UPDATE_VEHICLE_ACTIONBAR" then
+      if ns._buttons then ns._buttons.clearSlotMemo(nil, true); ns._buttons.collect(); ns._buttons.stampChanged() end
+    elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" then
+      if ns._buttons then
+        if event == "ACTIONBAR_SLOT_CHANGED" then
+          if not isSecret(arg1) and type(arg1) == "number" then ns._buttons.clearSlotMemo(arg1) end
+        else
+          ns._buttons.clearSlotMemo(nil, true)
+        end
+        ns._buttons.stampChanged()
+      end
+    end
     -- out of combat the target's speed can be read again, and bars that were put off until the fight ended exist
     if event == "PLAYER_REGEN_ENABLED" then readTargetSpeed(); if ns._buttons then ns._buttons.markCollectDue() end end
     if event == "PLAYER_ENTERING_WORLD" or event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "PET_BAR_UPDATE" then

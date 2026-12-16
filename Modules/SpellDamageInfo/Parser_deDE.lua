@@ -26,6 +26,8 @@ local SCHOOL_DE = {
   heilig = "holy", frostfeuer = "frostfire", vulkan = "volcanic", blutungs = "physical", [""] = "physical",
   zauberfeuer = "spellfire", zauberfrost = "spellfrost", schattenfrost = "shadowfrost",
   schattenflammen = "shadowflame", chaos = "chaos", ["schim\195\164ren"] = "chimeral",
+  astral = "astral", strahlen = "radiant", seuchen = "plague",
+  kosmisch = "cosmic", kosmischen = "cosmic", kosmischer = "cosmic", elementar = "elemental",
 }
 
 -- Words that may sit between an amount and its damage word.
@@ -112,6 +114,8 @@ local function classifyAfter(after, sentence)
   -- has an umlaut in its school
   local prefix = match(s, "^([a-z\195\164\182\188]*)schaden$") or match(s, "^([a-z\195\164\182\188]*)schaden[^a-z]")
   if prefix and SCHOOL_DE[prefix] then return "damage", SCHOOL_DE[prefix] end
+  local word = match(s, "^([a-z\195\164\182\188]+) schaden")
+  if word and SCHOOL_DE[word] then return "damage", SCHOOL_DE[word] end
   if sub(s, 1, 10) == "gesundheit" then
     if find(sentence, "\195\188bertr\195\164gt") then return "drain", nil end
     -- "Gibt dem Begleiter ...", Forever's "Gewährt dem Begleiter ... 12 Gesundheit" (not
@@ -121,8 +125,6 @@ local function classifyAfter(after, sentence)
       if find(sentence, "begleiter", 1, true) then return "petheal", nil end
       return "giveheal", nil
     end
-    -- Mend Pet, "Heilt Euer Tier um X Gesundheit": a plain heal, as in English.
-    if find(sentence, "heilt euer tier", 1, true) or find(sentence, "heilt das tier", 1, true) then return "heal", nil end
   end
   return nil
 end
@@ -510,7 +512,7 @@ local function specialDE(t)
     .. "ndetes ziel sofort sowie (" .. NUM .. ") sek%.? lang alle (" .. NUM .. ") sek%.? um (" .. NUM .. ") gesundheit heilt")
   if dmg then
     local hits = 1 + floor(num(dur2) / num(iv2) + 0.5)
-    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = SCHOOL_DE[school], hits = hits }
+    return { direct = D(num(dmg) * hits), heal = D(num(h) * hits), school = SCHOOL_DE[school], hits = hits, duration = num(dur2), penanceStep = true }
   end
   -- Tranquility: "Regeneriert 10 Sek. lang alle 2 Sek. 87 Gesundheit", Wowhead's "Regeneriert bei
   -- allen Gruppenmitgliedern in der Nähe 10 Sek. lang alle 2 Sek. 98 Gesundheit"
@@ -570,13 +572,25 @@ local function specialDE(t)
   if n then return { heal = D(n) } end
   -- Mehrfachtreffer wie im Englischen: "3-mal für 100 bis 120 Feuerschaden" — die Summe ist
   -- der Wert eines Casts, nicht eines Treffers.
-  local hitsN, lo2, hi2, school2
-  hitsN, lo2, hi2, school2 = match(t, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") bis (" .. NUM .. ") ([a-z]*)schaden")
-  if not hitsN then hitsN, lo2, school2 = match(t, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") ([a-z]*)schaden"); hi2 = lo2 end
-  if hitsN and SCHOOL_DE[school2] then
-    local hits = num(hitsN)
-    if hits and hits >= 2 then return { direct = D(num(lo2) * hits, num(hi2) * hits), school = SCHOOL_DE[school2], hits = hits, hitTotal = true } end
+  for seg in string.gmatch(gsub(t, "([0-9])%.([0-9])", "%1\1%2"), "[^%.]+") do
+    if not find(seg, "%f[%a]stapel") and not find(seg, "%f[%a]bis zu%f[%A]")
+      and not find(seg, "%f[%a]im verlauf%f[%A]") and not find(seg, "%f[%a]alle%f[%A]")
+      and not find(seg, "%f[%a]pro%f[%A]") and not find(seg, "%f[%a]max") then
+      seg = gsub(seg, "\1", ".")
+      local hitsN, lo2, hi2, school2
+      hitsN, lo2, hi2, school2 = match(seg, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") bis (" .. NUM .. ") ([a-z\195\164\182\188]*)schaden")
+      if not hitsN then hitsN, lo2, school2 = match(seg, "(" .. NUM .. ")%-mal[^%.]-f" .. UE .. "r (" .. NUM .. ") ([a-z\195\164\182\188]*)schaden"); hi2 = lo2 end
+      if hitsN and SCHOOL_DE[school2] then
+        local hits = num(hitsN)
+        if hits and hits >= 2 and floor(hits) == hits then
+          return { direct = D(num(lo2) * hits, num(hi2) * hits), school = SCHOOL_DE[school2], hits = hits, hitTotal = true }
+        end
+      end
+    end
   end
+  n = match(t, "absorbiert schaden in h" .. OE .. "he von (" .. NUM .. ")%s*%% [^%.]-max[a-z%.]* gesundheit")
+    or match(t, "absorbiert (" .. NUM .. ")%s*%% [^%.]-max[a-z%.]* gesundheit")
+  if n then return { absorbPercent = num(n) } end
   -- Forever's: "Absorbiert 162 Feuerschaden", "absorbiert 431 Schaden", "einen Schild, der 155
   -- Schaden absorbiert", "absorbiert dabei 749 Schaden", "der 1 Min. lang 431 Schaden absorbiert"
   local absorbs = gsub(t, "absorbiert dabei ", "absorbiert ")

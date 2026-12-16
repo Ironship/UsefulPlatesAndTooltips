@@ -20,10 +20,11 @@ local SCHOOL_EN = {
   holy = "holy", frostfire = "frostfire", physical = "physical", bleed = "physical", volcanic = "volcanic",
   spellfire = "spellfire", spellfrost = "spellfrost", shadowfrost = "shadowfrost", shadowflame = "shadowflame",
   chaos = "chaos", chimeral = "chimeral", chimeric = "chimeral",
+  astral = "astral", radiant = "radiant", plague = "plague", cosmic = "cosmic", elemental = "elemental",
 }
 
 -- Words that may sit between an amount and its damage word.
-local FILLERS_EN = { "additional ", "extra " }
+local FILLERS_EN = { "additional ", "extra ", "points of " }
 
 local ENGLISH_WORDS = { " the ", " a ", " you", " for ", " and ", " of ", " to ", " with ", " from ", " into ", " is ",
   " by ", "damage", " sec", "health", "restores", "heals" }
@@ -66,7 +67,6 @@ end
 -- health given, or nothing we understand.
 local function classifyAfter(after, sentence)
   local s = stripFillers(after, FILLERS_EN)
-  s = match(s, "^points of (.+)$") or s
   if sub(s, 1, 6) == "damage" then
     local paren = match(s, "^damage %(([a-z]+)%)")
     if paren and SCHOOL_EN[paren] then return "damage", SCHOOL_EN[paren] end
@@ -81,9 +81,6 @@ local function classifyAfter(after, sentence)
       if (find(sentence, " pet", 1, true) or find(sentence, "pet ", 1, true) or find(sentence, "pet'", 1, true) or find(sentence, "pets", 1, true)) then return "petheal", nil end
       return "giveheal", nil
     end
-    -- Mend Pet, "Heals your pet for X health over Y sec": a plain heal (the pet is the
-    -- target the healingInfo pet reason keeps out of HealPrediction, as before).
-    if find(sentence, "heals your pet", 1, true) or find(sentence, "heal your pet", 1, true) then return "heal", nil end
   end
   return nil
 end
@@ -386,7 +383,7 @@ local function specialEN(t)
     .. ") healing to an ally, instantly and every (" .. NUM .. ") sec for (" .. NUM .. ") sec")
   if n then
     local hits = 1 + floor(num(dur) / num(iv) + 0.5)
-    return { direct = D(num(n) * hits), heal = D(num(h) * hits), school = SCHOOL_EN[school], hits = hits }
+    return { direct = D(num(n) * hits), heal = D(num(h) * hits), school = SCHOOL_EN[school], hits = hits, duration = num(dur), penanceStep = true }
   end
   lo, hi, n, dur = match(t, "heals a friendly target for (" .. NUM .. ") to (" .. NUM .. "), an additional ("
     .. NUM .. ") over (" .. NUM .. ") sec")
@@ -424,14 +421,24 @@ local function specialEN(t)
   n, school = match(t, "causes (" .. NUM .. ") ([a-z]+) damage to any creature that strikes a party member")
   if n then return { direct = D(n), school = SCHOOL_EN[school], perStrike = true } end
   -- Retail multi-hit wordings: the amount shown must be the cast total, not one hit.
-  local hitsN, lo2, hi2, school2
-  hitsN, lo2, hi2, school2 = match(t, "(" .. NUM .. ") times for (" .. NUM .. ") to (" .. NUM .. ") ([a-z]+) damage")
-  if not hitsN then hitsN, lo2, school2 = match(t, "(" .. NUM .. ") times for (" .. NUM .. ") ([a-z]+) damage"); hi2 = lo2 end
-  if not hitsN then lo2, hi2, school2, hitsN = match(t, "(" .. NUM .. ") to (" .. NUM .. ") ([a-z]+) damage [^%.]- (" .. NUM .. ") times") end
-  if not hitsN then lo2, school2, hitsN = match(t, "(" .. NUM .. ") ([a-z]+) damage [^%.]- (" .. NUM .. ") times"); hi2 = lo2 end
-  if hitsN and SCHOOL_EN[school2] then
-    local hits = num(hitsN)
-    if hits and hits >= 2 then return { direct = D(num(lo2) * hits, num(hi2) * hits), school = SCHOOL_EN[school2], hits = hits, hitTotal = true } end
+  for seg in string.gmatch(gsub(t, "([0-9])%.([0-9])", "%1\1%2"), "[^%.]+") do
+    if not find(seg, "%f[%a]stack") and not find(seg, "%f[%a]up to%f[%A]")
+      and not find(seg, "%f[%a]over%f[%A]") and not find(seg, "%f[%a]every%f[%A]")
+      and not find(seg, "%f[%a]per%f[%A]") and not find(seg, "%f[%a]max") then
+      seg = gsub(seg, "\1", ".")
+      local hitsN, lo2, hi2, school2
+      hitsN, lo2, hi2, school2 = match(seg, "(" .. NUM .. ") times for (" .. NUM .. ") to (" .. NUM .. ") ([a-z]*) ?damage")
+      if not hitsN then hitsN, lo2, school2 = match(seg, "(" .. NUM .. ") times for (" .. NUM .. ") ([a-z]*) ?damage"); hi2 = lo2 end
+      if not hitsN then lo2, hi2, school2, hitsN = match(seg, "(" .. NUM .. ") to (" .. NUM .. ") ([a-z]*) ?damage[^%.]- (" .. NUM .. ") times") end
+      if not hitsN then lo2, school2, hitsN = match(seg, "(" .. NUM .. ") ([a-z]*) ?damage[^%.]- (" .. NUM .. ") times"); hi2 = lo2 end
+      local schoolKey = school2 == "" and "physical" or (school2 and SCHOOL_EN[school2])
+      if hitsN and schoolKey then
+        local hits = num(hitsN)
+        if hits and hits >= 2 and floor(hits) == hits then
+          return { direct = D(num(lo2) * hits, num(hi2) * hits), school = schoolKey, hits = hits, hitTotal = true }
+        end
+      end
+    end
   end
   n, school = match(t, "deals (" .. NUM .. ") ([a-z]+) damage for each attack blocked")
   if n then return { direct = D(n), school = SCHOOL_EN[school], perBlock = true } end
