@@ -17,14 +17,18 @@ Locales\deDE\Core.lua
 Locales\deDE\CastPrediction.lua
 Locales\deDE\DoTInfo.lua
 Locales\deDE\ResourceDing.lua
+Locales\deDE\Range.lua
 Locales\deDE\ShieldsInfo.lua
 Locales\deDE\HealPrediction.lua
+Locales\deDE\TriggerGlow.lua
 Locales\ruRU\Core.lua
 Locales\ruRU\CastPrediction.lua
 Locales\ruRU\DoTInfo.lua
 Locales\ruRU\ResourceDing.lua
+Locales\ruRU\Range.lua
 Locales\ruRU\ShieldsInfo.lua
 Locales\ruRU\HealPrediction.lua
+Locales\ruRU\TriggerGlow.lua
 Core\PlateLayout.lua
 Core\Integrations\ElvUI.lua
 Core\Orbs.lua
@@ -98,6 +102,9 @@ Modules\ResourceDing\Shards.lua
 Modules\ResourceDing\Mana.lua
 Modules\ResourceDing\Options.lua
 
+Modules\Range\Range.lua
+Modules\Range\Options.lua
+
 # ShieldsInfo: native absorb overlays on accessible unit frames and nameplates.
 Modules\ShieldsInfo\ShieldsInfo.lua
 Modules\ShieldsInfo\Options.lua
@@ -107,6 +114,12 @@ Modules\HealPrediction\Core.lua
 Modules\HealPrediction\Hots.lua
 Modules\HealPrediction\Options.lua
 Modules\HealPrediction\API.lua
+
+# TriggerGlow (experimental): a glow on the action bar button of a spell whose moment has come
+Modules\TriggerGlow\Data.lua
+Modules\TriggerGlow\Spells.lua
+Modules\TriggerGlow\Core.lua
+Modules\TriggerGlow\Options.lua
 
 # Profiles and Frames: tool pages before Debug
 Core\ProfilesPage.lua

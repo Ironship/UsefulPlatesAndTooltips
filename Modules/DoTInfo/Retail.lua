@@ -19,6 +19,9 @@ R.spells = {
     [63106] = {}, [445468] = {}, -- Siphon Life, Wither (Hellcaller's Corruption)
     [204197] = {}, [14914] = {}, -- Purge the Wicked, Holy Fire
     [202347] = {}, [217694] = {}, [271788] = {}, [204021] = {}, -- Stellar Flare, Living Bomb, Serpent Sting, Fiery Brand
+    -- Death knight diseases and evoker Living Flame: no Pandemic carry-over until checked in game (conservative).
+    [55095] = { pandemic = false }, [55078] = { pandemic = false }, [191587] = { pandemic = false }, -- Frost Fever, Blood Plague, Virulent Plague
+    [356995] = { pandemic = false }, -- Living Flame
     -- Added from the client data of 12.1.5 (SpellEffect: a periodic damage aura on the target of the cast, a description that
     -- reads "N damage over D sec"). Where a recast adds the rest to the new one or stacks, there is no Pandemic carry-over.
     [114923] = {}, -- Nether Tempest

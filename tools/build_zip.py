@@ -1,7 +1,7 @@
 """Build one installable ZIP and check every member against the source.
 
     python tools/build_zip.py           # existing WoW Forever package
-    python tools/build_zip.py --retail  # six Retail modules, Mainline TOC
+    python tools/build_zip.py --retail  # Retail package, Mainline TOC
 
 Each package has one UsefulPlatesAndTooltips folder and its own TOC.
 """
@@ -20,7 +20,10 @@ toc = (root / toc_name).read_text(encoding="utf-8")
 version = re.search(r"^## Version:\s*(\S+)", toc, re.M).group(1)
 files = [toc_name] + [l.strip().replace("\\", "/") for l in toc.splitlines()
                                   if l.strip() and not l.startswith("#")]
-asset_roots = ([root / "Modules" / module for module in ("DoTInfo", "ResourceDing", "ShieldsInfo", "SpellDamageInfo", "CastPrediction", "HealPrediction")] if args.retail else [root / "Modules"]) + [root / "Core"]
+# The TOC is the single source of truth: a module loaded by the Retail TOC ships its textures
+# and license files too, with no second list to keep in sync here.
+retail_modules = sorted({name.split("/")[1] for name in files if name.startswith("Modules/")})
+asset_roots = ([root / "Modules" / module for module in retail_modules] if args.retail else [root / "Modules"]) + [root / "Core"]
 files += sorted(p.relative_to(root).as_posix() for directory in asset_roots for p in directory.rglob("*.tga"))
 files += sorted(p.relative_to(root).as_posix() for directory in asset_roots for p in directory.rglob("LICENSE*.txt"))
 files += ["LICENSE", "Bindings.xml"]
