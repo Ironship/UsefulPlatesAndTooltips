@@ -649,6 +649,9 @@ local function buildTabs()
         behavior:action("Forget learned sizes", "Reset", function() ns.resetLearnedTicks() end,
             { tooltip = "Forget the tick sizes learned from earlier casts." })
     end
+    if ns.Retail then
+        behavior:checkbox("nativeAllDotsRetail", "Native segment for every DoT (experimental)", { tooltip = "Draws a segment from the real aura (its start, time left and removal) for every tracked DoT you know, wherever Lua has no DoT of its own on that mob: other mobs and effects nothing announces. One or two extra aura frames per spell on every hostile nameplate: check /upt perf before keeping it on. Off by default on Retail." })
+    end
     -- Another addon's unit frames live on the hub's Frames page (Core/FramesPage.lua): they steer every marker.
     behavior:header("DIAGNOSTICS")
     behavior:action("Another unit frame addon", "Open Frames", function()

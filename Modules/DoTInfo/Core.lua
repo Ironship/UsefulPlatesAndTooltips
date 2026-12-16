@@ -216,6 +216,7 @@ local DEFAULTS = {
     nativeShowAll = false, -- diagnostic (Forever): native segments are drawn even where a plain DoT of the same name is
     nativeStacks = true, -- Forever: the stack count of the Deadly Poison segment as a small number above the bar
     nativeAllDots = true, -- experimental (Forever): a native aura segment for every DoT you know (RogueAuras.lua)
+    nativeAllDotsRetail = false, -- experimental (Retail): native aura segments for the tracked DoTs (RogueAuras.lua)
     deathMark = "dots", -- Forever rogue: "dots" (stored DoT damage, safe), "cap", or "off" (DeathMark.lua)
     debug = false,
     -- Accuracy

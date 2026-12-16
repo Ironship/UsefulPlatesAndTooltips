@@ -290,12 +290,16 @@ local function gateReplace()
     return forever and ns.db ~= nil and ns.db.nativeGateReplace == true and ns.db.nativeDots ~= false
 end
 local function wantGeneric()
-    return forever and ns.db ~= nil and (ns.db.nativeAllDots == true or ns.db.nativeGateReplace == true)
+    if forever then return ns.db ~= nil and (ns.db.nativeAllDots == true or ns.db.nativeGateReplace == true) end
+    return ns.db ~= nil and ns.db.nativeAllDotsRetail == true
 end
 -- Only the spells that put the aura on the target themselves (NativeAuraIDs.lua) can have a segment of their own.
 local function allowedID(id)
     local verified = ns.NativeAuraIDs
-    return verified ~= nil and verified[id] == true
+    if verified ~= nil then return verified[id] == true end
+    -- Retail has no generated allow-list: the tracked cast-DoT list is the allow-list (its
+    -- spells put their aura on the target themselves, by the scan that built it).
+    return ns.Retail ~= nil and ns.Retail.spells[id] ~= nil
 end
 
 -- Experimental (setting nativeAllDots, Forever): a segment for every DoT in your spellbook that SpellDamageInfo can
@@ -446,7 +450,7 @@ end
 
 -- The segments to update now: the fixed ones, plus the generic ones once their list is built and the setting is on.
 local function currentSpecs(allDots)
-    if not forever or not allDots or not generic then return activeSpecs end
+    if not allDots or not generic then return activeSpecs end
     if not combined then
         combined = {}
         for _, spec in ipairs(activeSpecs) do combined[#combined + 1] = spec end
