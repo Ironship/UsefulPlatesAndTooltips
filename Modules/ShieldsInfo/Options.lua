@@ -425,6 +425,8 @@ local function buildTabs(area)
     "The shield over your target's health bar.")
   toggle("focus", "Show on focus frame",
     "The shield over your focus's health bar.")
+  toggle("targettarget", "Show on target of target frame",
+    "The shield over Blizzard's small target-of-target health bar (no absorb number there).")
   toggle("party", "Show on party frames",
     "The shields over classic and compact party member frames.")
   toggle("raid", "Show on raid frames",

@@ -21,6 +21,7 @@ local DEFAULTS = {
     player = true,   -- the player frame
     focus = true,
     targettarget = true,
+    pet = true,      -- the pet frame (direct incoming heals; HoTs cast on the pet are not estimated)
     party = true,    -- classic and compact party frames
     raid = true,     -- raid frames (the compact container)
     nameplates = true, -- accessible nameplates (Blizzard, Plater, Platynator, EllesmereUI, etc.)
@@ -612,6 +613,18 @@ local function targetTargetBar()
     return type(_G.TargetFrameToTHealthBar) == "table" and _G.TargetFrameToTHealthBar or nil
 end
 
+local function petBar()
+    -- Plate.UnitFrame("pet") resolves to the target frame, so the pet frame is read directly:
+    -- Retail's global health bar first, then the frame's own health bar fields.
+    if type(_G.PetFrameHealthBar) == "table" then return _G.PetFrameHealthBar end
+    local frame = _G.PetFrame
+    if type(frame) == "table" then
+        local bar = frame.HealthBar or frame.healthbar or frame.healthBar
+        if type(bar) == "table" then return bar end
+    end
+    return nil
+end
+
 local function memberUnit(frame)
     -- A compact frame can display a member's vehicle instead: displayedUnit wins when
     -- present (ShieldsInfo's memberUnit does the same); a present-but-secret token does
@@ -827,7 +840,7 @@ local function updateAll()
     if not settings then return end
     local seen = seenScratch
     for k in pairs(seen) do seen[k] = nil end
-    local pBar, tBar, fBar, ttBar = playerBar(), targetBar(), focusBar(), targetTargetBar()
+    local pBar, tBar, fBar, ttBar, petB = playerBar(), targetBar(), focusBar(), targetTargetBar(), petBar()
     if type(pBar) == "table" then seen[pBar] = true end
     updateBar("player", pBar, settings.player)
     if type(tBar) == "table" then seen[tBar] = true end
@@ -836,6 +849,8 @@ local function updateAll()
     updateBar("focus", fBar, settings.focus)
     if type(ttBar) == "table" then seen[ttBar] = true end
     updateBar("targettarget", ttBar, settings.targettarget)
+    if type(petB) == "table" then seen[petB] = true end
+    updateBar("pet", petB, settings.pet)
     if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or ask(IsInGroup) ~= false) then
         for _, entry in ipairs(groupBars()) do
             local isRaid = entry.kind == "raid" or (entry.kind == nil and entry.unit:match("^raid%d+$") ~= nil)

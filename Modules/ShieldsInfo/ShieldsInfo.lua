@@ -36,6 +36,7 @@ local DEFAULTS = {
   player = true,      -- the player frame
   target = true,      -- the target frame
   focus = true,       -- the focus frame
+  targettarget = true, -- the target-of-target frame (segment only, no number)
   party = true,       -- party frames
   raid = true,        -- raid frames
   nameplates = true,  -- every accessible nameplate
@@ -430,7 +431,7 @@ local function updateBar(unit, healthBar, enabled)
     hideOverlay(o)
     return
   end
-  if (unit == "target" or unit == "focus") and type(UnitExists) == "function" and ask(UnitExists, unit) == false then
+  if (unit == "target" or unit == "focus" or unit == "targettarget") and type(UnitExists) == "function" and ask(UnitExists, unit) == false then
     hideOverlay(o)
     return
   end
@@ -504,6 +505,16 @@ end
 local function focusBar()
   if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("focus")) end
   return _G.FocusFrameHealthBar
+end
+
+local function targetTargetBar()
+  if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("targettarget")) end
+  local frame = _G.TargetFrameToT or (type(_G.TargetFrame) == "table" and _G.TargetFrame.totFrame)
+  if type(frame) == "table" then
+    local bar = frame.HealthBar or frame.healthbar or frame.healthBar
+    if type(bar) == "table" then return bar end
+  end
+  return type(_G.TargetFrameToTHealthBar) == "table" and _G.TargetFrameToTHealthBar or nil
 end
 
 -- Retail nests its party bar inside HealthBarContainer. Older clients expose
@@ -707,13 +718,15 @@ local partySeenScratch, plateSeenScratch = {}, {}
 local function updateAll()
   if not settings then return end
   for _, o in pairs(overlays) do o.current = false end
-  local pBar, tBar, fBar = playerBar(), targetBar(), focusBar()
+  local pBar, tBar, fBar, ttBar = playerBar(), targetBar(), focusBar(), targetTargetBar()
   updateBar("player", pBar, settings.player)
   updateBar("target", tBar, settings.target)
   updateBar("focus", fBar, settings.focus)
+  updateBar("targettarget", ttBar, settings.targettarget)
   if type(pBar) == "table" then local o = overlays[pBar]; if o then o.party = false end end
   if type(tBar) == "table" then local o = overlays[tBar]; if o then o.party = false end end
   if type(fBar) == "table" then local o = overlays[fBar]; if o then o.party = false end end
+  if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
   local partySeen = partySeenScratch
   for k in pairs(partySeen) do partySeen[k] = nil end
   if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or ask(IsInGroup) ~= false or next(compactFrames) ~= nil) then

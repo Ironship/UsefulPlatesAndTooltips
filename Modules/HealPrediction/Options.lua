@@ -112,6 +112,8 @@ local function buildSettings(parent)
     y = place(checkRow(parent, "Show on focus frame", "focus", "Incoming heals and your HoTs on your focus."), y)
     y = place(checkRow(parent, "Show on target of target frame", "targettarget",
         "Blizzard's small target-of-target health bar, including when it shows you."), y)
+    y = place(checkRow(parent, "Show on pet frame", "pet",
+        "Direct incoming heals on your pet's frame. Heals over time cast on the pet itself are not estimated."), y)
     y = place(checkRow(parent, "Show on party frames", "party",
         "Blizzard's classic party frames and the compact party members."), y)
     y = place(checkRow(parent, "Show on raid frames", "raid",
