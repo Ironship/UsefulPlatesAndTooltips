@@ -4,7 +4,8 @@
 --
 -- One sound when the readable whole-shard count rises, and purple diamonds
 -- under the target's nameplate. Loading, spending shards and switching targets
--- stay quiet. An unreadable Retail count clears the baseline and hides the row.
+-- stay quiet. An unreadable Retail count hides the row but keeps the baseline, so a gain
+-- made while the count was secret still dings once it becomes readable again.
 
 local _, BIT = ...
 -- Inside UsefulPlatesAndTooltips its own namespace; loaded on its own, the addon's table as before.
@@ -20,6 +21,7 @@ local MAX_DIAMONDS = 10
 local QUIET_AFTER_WORLD = 3 -- seconds to let the post-loading count settle
 
 local count, lastMaximum, quietUntil = nil, nil, 0
+local unreadable = false -- the last check read a secret count: keep the latch, show no row
 local row, more
 local diamonds = {}
 
@@ -170,7 +172,7 @@ end
 
 function Addon.RefreshShards()
   if not Addon.db then return end
-  if not (Addon.db.enabled and Addon.db.shardDiamonds and forWarlock()) or not count or count <= 0 then return hide() end
+  if not (Addon.db.enabled and Addon.db.shardDiamonds and forWarlock()) or unreadable or not count or count <= 0 then return hide() end
   local plate = targetPlate()
   if not plate then return hide() end
   if not row then
@@ -230,9 +232,13 @@ function Addon.CheckShards(silent)
     -- An unreadable interval proves no gain and must not leave stale diamonds, so the row
     -- hides; the count itself is kept, like CheckPower's latch on an unknown reading, so a
     -- gain made while the count was secret still dings when it becomes readable again.
+    -- The unreadable flag keeps later RefreshShards calls (target switch, plate events,
+    -- restyle) from re-showing the stale count while it stays secret.
+    unreadable = true
     hide()
     return
   end
+  unreadable = false
   local before = count
   if lastMaximum ~= maximum then before = nil end
   count, lastMaximum = n, maximum
