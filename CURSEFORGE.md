@@ -126,7 +126,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art**, and **Classic
 
 *   **Resource Tracker (`ResourceDing`):** Visual trackers and customizable sounds for Rogue & Druid Combo Points, Warlock Soul Shards (Stylized 2D crystals, 16-bit Pixel Art gems, or Classic diamonds), plus Retail Holy Power, Chi, Arcane Charges, and Essence.
 *   **Range Indicator (`Range`):** In-range checkmark and out-of-range cross on nameplates/target frames, with optional action bar icon desaturation while out of range.
-*   **Hunter Range Finder (`HunterRangeFinder`):** Dedicated 7-segment Hunter distance ladder covering melee range, dead zone warnings, and ranged distance bands.
+*   **Hunter Range Finder (`HunterRangeFinder`, Forever build):** Dedicated 7-segment Hunter distance ladder covering melee range, dead zone warnings, and ranged distance bands.
 
 ![Warlock Shards](https://i.imgur.com/tVzNFEL.png)
 
@@ -150,7 +150,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art**, and **Classic
 *   `/upt art 2d | pixel | classic` — Switch icon & HUD art style live
 *   `/upt profile` — Open Profiles or switch profiles (`list`, `char`, `default`, `use <name>`)
 *   `/upt frame` / `/upt pick` — Inspect or interactively pick custom unit/plate frames
-*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` — Jump directly to module tabs
+*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` - Jump directly to module tabs (on the Forever build also `/upt stats` · `/upt hunter`)
 *   `/upt api` — Print public API versions and listener counts
 
 ***
