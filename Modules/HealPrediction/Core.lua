@@ -344,25 +344,22 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
                 clip:SetAllPoints(healthBar)
             end
         end
+        -- anchorPoint is the moving edge on `anchor` the band grows away from: the clip's
+        -- edge at the fill's moving edge for a clip-anchored band, or the fill's own top
+        -- (bar filling upward) / bottom (downward) for the overheal bands. The band's
+        -- StatusBar must be VERTICAL too: a default StatusBar fills across its width.
         local function sizeBarV(layer, barAnchor, anchorPoint)
             local anchor = barAnchor or layer.clip
             layer.bar:ClearAllPoints()
+            layer.bar:SetOrientation("VERTICAL")
             layer.bar:SetReverseFill(reversed)
             if reversed then
                 layer.bar:SetPoint("TOPLEFT", anchor, anchorPoint or "TOPLEFT", 0, 0)
             else
                 layer.bar:SetPoint("BOTTOMLEFT", anchor, anchorPoint or "BOTTOMLEFT", 0, 0)
             end
+            layer.bar:SetWidth(fullHeight and width or thick)
             layer.bar:SetHeight(length)
-            if fullHeight then
-                if reversed then
-                    layer.bar:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
-                else
-                    layer.bar:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
-                end
-            else
-                layer.bar:SetWidth(thick)
-            end
         end
         anchorClipV(o.clip, hasFill and fill or nil)
         sizeBarV(o)
@@ -392,10 +389,10 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
                         layer.clip:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, length)
                     end
                 end
-                sizeBarV(o.overDirect, fill, reversed and "TOPLEFT" or "BOTTOMLEFT")
+                sizeBarV(o.overDirect, fill, reversed and "BOTTOMLEFT" or "TOPLEFT")
                 local overAfter = (hasOthersFill and othersFill) or (hasOwnFill and ownFill) or (hasFill and fill or nil)
                 if overAfter then
-                    sizeBarV(o.overHot, overAfter, reversed and "TOPLEFT" or "BOTTOMLEFT")
+                    sizeBarV(o.overHot, overAfter, reversed and "BOTTOMLEFT" or "TOPLEFT")
                 else
                     o.overHot.clip:Hide()
                 end
@@ -429,6 +426,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local function sizeBar(layer, barAnchor, anchorPoint, yOffset)
         local anchor = barAnchor or layer.clip
         layer.bar:ClearAllPoints()
+        layer.bar:SetOrientation("HORIZONTAL") -- reset when a bar switched from vertical
         layer.bar:SetReverseFill(reversed)
         if reversed then
             layer.bar:SetPoint("TOPRIGHT", anchor, anchorPoint or "TOPRIGHT", 0, yOffset ~= nil and yOffset or -topInset)

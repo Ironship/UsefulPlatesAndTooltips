@@ -279,7 +279,7 @@ do
         if parent then parent.children[#parent.children + 1] = w end
         local methods = {
             SetPoint = function(self, point, relativeTo, relativePoint, x, y)
-                self.points[#self.points + 1] = { point = point, relativePoint = relativePoint, x = x, y = y }
+                self.points[#self.points + 1] = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
             end,
             ClearAllPoints = function(self) self.points = {} end,
             SetSize = function(self, width, height) self.width, self.height = width, height end,
@@ -438,6 +438,31 @@ do
     eq(hasPoint(vBar.children[2], "BOTTOMLEFT", "TOPLEFT"), true, "vertical: own clip anchored above the fill edge")
     eq(hasPoint(vBar.children[5], "BOTTOMLEFT", "TOPLEFT"), true, "vertical: overheal clip past the top end")
     eq(vBar.children[5].shown, true, "vertical: overheal clip shown")
+    -- The band StatusBars must be VERTICAL themselves (a default StatusBar fills across its
+    -- width) and filled upward without reverse on a bar that fills upward.
+    local ownBar, overClip = vBar.children[2].children[1], vBar.children[5]
+    eq(ownBar.orientation, "VERTICAL", "vertical: own band bar orientation")
+    eq(ownBar.reverseFill, false, "vertical: own band fills upward")
+    eq(hasPoint(ownBar, "BOTTOMLEFT", "BOTTOMLEFT"), true, "vertical: own band starts at the clip bottom")
+    -- Overheal bar grows from the green's moving edge (the fill's TOP), never from its bottom.
+    local overBar = overClip.children[1]
+    eq(overBar.orientation, "VERTICAL", "vertical: overheal bar orientation")
+    eq(overBar.reverseFill, false, "vertical: overheal bar fills upward")
+    eq(hasPoint(overBar, "BOTTOMLEFT", "TOPLEFT"), true, "vertical: overheal bar anchored at the fill top edge")
+    eq(hasPoint(overBar, "BOTTOMLEFT", "BOTTOMLEFT"), false, "vertical: overheal bar not anchored at the fill bottom")
+
+    -- Vertical bar filling downward: clips and bars follow the bottom moving edge instead.
+    local vRevBar = widget()
+    vRevBar.orientation, vRevBar.width, vRevBar.height, vRevBar.reverseFill = "VERTICAL", 20, 126, true
+    heal.UpdateBar("target", vRevBar, true)
+    eq(hasPoint(vRevBar.children[2], "TOPLEFT", "BOTTOMLEFT"), true, "vertical reversed: own clip below the fill edge")
+    local revOwn = vRevBar.children[2].children[1]
+    eq(revOwn.orientation, "VERTICAL", "vertical reversed: own bar orientation")
+    eq(revOwn.reverseFill, true, "vertical reversed: own bar fills downward")
+    local revOver = vRevBar.children[5].children[1]
+    eq(revOver.reverseFill, true, "vertical reversed: overheal bar fills downward")
+    eq(hasPoint(revOver, "TOPLEFT", "BOTTOMLEFT"), true, "vertical reversed: overheal bar at the fill bottom edge")
+    eq(hasPoint(revOver, "TOPLEFT", "TOPLEFT"), false, "vertical reversed: overheal bar not at the fill top")
 
     -- Horizontal control bar: clips anchor on the fill's right edge as before.
     local hBar = widget()
