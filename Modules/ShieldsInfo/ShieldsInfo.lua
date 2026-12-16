@@ -375,23 +375,29 @@ end
 
 -- A DoT marker already paints the fill. The shield then keeps a thin edge along the top
 -- so both stay readable. With no DoT marker the overlay covers the bar, as before.
-local function applyOverlayMode(o, edge)
+local function applyOverlayMode(o, edge, vertical)
   edge = edge and true or false
-  if o.edge == edge then return end
+  local mode = edge and (vertical and "edgeV" or "edgeH") or "full"
+  if o.edgeMode == mode then return end
   local bar = o.bar
   local healthBar = type(bar.GetParent) == "function" and bar:GetParent() or nil
   if type(healthBar) ~= "table" then return end
   bar:ClearAllPoints()
-  if edge then
+  if mode == "edgeV" then
+    bar:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, 0)
+    bar:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, 0)
+    bar:SetWidth(BIT.Plate and BIT.Plate.SHIELD_EDGE or 4)
+  elseif mode == "edgeH" then
     bar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, 0)
     bar:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, 0)
     bar:SetHeight(BIT.Plate and BIT.Plate.SHIELD_EDGE or 4)
   else
     bar:SetAllPoints(healthBar)
   end
-  -- The thin top edge sits on the frame's border art; only the full overlay takes the mask.
-  if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, not edge) end
+  -- The thin edge sits on the frame's border art; only the full overlay takes the mask.
+  if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, mode == "full") end
   o.edge = edge
+  o.edgeMode = mode
 end
 
 -- One unit's remaining absorb on one health bar. Raw values go to the native setters only;
@@ -411,7 +417,7 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth)
   if o.orientation ~= orientation then o.bar:SetOrientation(orientation); o.orientation = orientation end
   if o.reverse ~= reverse then o.bar:SetReverseFill(reverse); o.reverse = reverse end
   local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(unit)
-  applyOverlayMode(o, dotOn == true)
+  applyOverlayMode(o, dotOn == true, orientation == "VERTICAL")
   o.bar:SetMinMaxValues(0, maxHealth)
   o.bar:SetValue(absorb)
   if not o.shown then

@@ -309,9 +309,11 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     -- Bars that fill right to left (e.g. EllesmereUI's inverted drain) mirror the bands: they grow
     -- left from the green's left end, the same layDirection DoesItLive uses for its heal bar.
     local reversed = ask(healthBar.GetReverseFill, healthBar) == true
+    local orientation = ask(healthBar.GetOrientation, healthBar)
+    local vertical = not isSecret(orientation) and orientation == "VERTICAL"
     local signature = width .. ":" .. height .. ":" .. topInset .. ":" .. bottomInset .. ":" .. segmentHeight
         .. ":" .. tostring(fullHeight) .. ":" .. tostring(hasDirectHeal and true or false) .. ":" .. tostring(hasOthers and true or false)
-        .. ":" .. tostring(reversed) .. ":" .. tostring(db().overheal == true)
+        .. ":" .. tostring(reversed) .. ":" .. tostring(db().overheal == true) .. ":" .. tostring(vertical)
     local fill = ask(healthBar.GetStatusBarTexture, healthBar)
     if isSecret(fill) then fill = nil end
     local ownFill = ask(o.bar.GetStatusBarTexture, o.bar)
@@ -322,6 +324,91 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local hasFill = validRegion(fill)
     local hasOwnFill = hasDirectHeal and validRegion(ownFill)
     local hasOthersFill = hasOthers and validRegion(othersFill)
+    if vertical then
+        -- Vertical bars grow along the height axis: the same chained bands mirrored onto
+        -- the fill's moving top edge (bottom edge when the bar fills downward). The height
+        -- percent applies across the bar here.
+        local length = height
+        local thick = math.max(2, math.floor(width * fraction + 0.5))
+        local function anchorClipV(clip, after)
+            clip:ClearAllPoints()
+            if after then
+                if reversed then
+                    clip:SetPoint("TOPLEFT", after, "BOTTOMLEFT")
+                    clip:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+                else
+                    clip:SetPoint("BOTTOMLEFT", after, "TOPLEFT")
+                    clip:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT")
+                end
+            else
+                clip:SetAllPoints(healthBar)
+            end
+        end
+        local function sizeBarV(layer, barAnchor, anchorPoint)
+            local anchor = barAnchor or layer.clip
+            layer.bar:ClearAllPoints()
+            layer.bar:SetReverseFill(reversed)
+            if reversed then
+                layer.bar:SetPoint("TOPLEFT", anchor, anchorPoint or "TOPLEFT", 0, 0)
+            else
+                layer.bar:SetPoint("BOTTOMLEFT", anchor, anchorPoint or "BOTTOMLEFT", 0, 0)
+            end
+            layer.bar:SetHeight(length)
+            if fullHeight then
+                if reversed then
+                    layer.bar:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, 0)
+                else
+                    layer.bar:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+                end
+            else
+                layer.bar:SetWidth(thick)
+            end
+        end
+        anchorClipV(o.clip, hasFill and fill or nil)
+        sizeBarV(o)
+        if o.others then
+            if hasOwnFill then
+                anchorClipV(o.others.clip, ownFill)
+                sizeBarV(o.others, o.clip, reversed and "TOPLEFT" or "BOTTOMLEFT")
+            else
+                anchorClipV(o.others.clip, hasFill and fill or nil)
+                sizeBarV(o.others)
+            end
+        end
+        if o.hot then
+            local after = (hasOthersFill and othersFill) or (hasOwnFill and ownFill) or (hasFill and fill or nil)
+            anchorClipV(o.hot.clip, after)
+            sizeBarV(o.hot)
+        end
+        if o.overDirect then
+            if db().overheal == true and hasFill then
+                for _, layer in ipairs({ o.overDirect, o.overHot }) do
+                    layer.clip:ClearAllPoints()
+                    if reversed then
+                        layer.clip:SetPoint("TOPLEFT", healthBar, "BOTTOMLEFT", 0, 0)
+                        layer.clip:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, -length)
+                    else
+                        layer.clip:SetPoint("BOTTOMLEFT", healthBar, "TOPLEFT", 0, 0)
+                        layer.clip:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, length)
+                    end
+                end
+                sizeBarV(o.overDirect, fill, reversed and "TOPLEFT" or "BOTTOMLEFT")
+                local overAfter = (hasOthersFill and othersFill) or (hasOwnFill and ownFill) or (hasFill and fill or nil)
+                if overAfter then
+                    sizeBarV(o.overHot, overAfter, reversed and "TOPLEFT" or "BOTTOMLEFT")
+                else
+                    o.overHot.clip:Hide()
+                end
+            else
+                o.overDirect.clip:Hide()
+                o.overHot.clip:Hide()
+            end
+        end
+        o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
+        o.reversed = reversed
+        o.vertical = true
+        return
+    end
     -- Secret-safe: each anchor is the preceding fill's moving right edge; no Lua math on values.
     local function anchorClip(clip, after)
         clip:ClearAllPoints()
@@ -410,6 +497,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     end
     o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
     o.reversed = reversed
+    o.vertical = false
 end
 
 local function paintLayer(layer, color, opacity, textureId)
@@ -482,7 +570,13 @@ local function setLabel(o, incoming, hot, everyone)
         local anchorBar = (hot and hot > 0 and o.hot.bar)
             or (everyone and o.others and o.others.bar)
             or o.bar
-        if o.reversed then
+        if o.vertical then
+            if o.reversed then
+                o.label:SetPoint("TOP", anchorBar:GetStatusBarTexture(), "BOTTOM", 0, -2)
+            else
+                o.label:SetPoint("BOTTOM", anchorBar:GetStatusBarTexture(), "TOP", 0, 2)
+            end
+        elseif o.reversed then
             o.label:SetPoint("RIGHT", anchorBar:GetStatusBarTexture(), "LEFT", -2, 0)
         else
             o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
