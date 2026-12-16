@@ -14,7 +14,7 @@ A flat, zero-framework WoW addon made of independent modules loaded in TOC order
 | TOC | Client | Modules |
 |---|---|---|
 | `UsefulPlatesAndTooltips.toc` | WoW: Forever (`16001`) | All 10 modules (`SpellDamageInfo`, `CastPrediction`, `DoTInfo`, `StatsInfo`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `HunterRangeFinder`, `TriggerGlow`) |
-| `UsefulPlatesAndTooltips_Mainline.toc` | WoW: Retail (`120100+`) | 6 Retail-compatible modules (`SpellDamageInfo`, `CastPrediction`, `DoTInfo` + `Retail.lua`, `ResourceDing`, `ShieldsInfo`, `HealPrediction`) |
+| `UsefulPlatesAndTooltips_Mainline.toc` | WoW: Retail (`120100+`) | 8 Retail-compatible modules (`SpellDamageInfo`, `CastPrediction`, `DoTInfo` + `Retail.lua`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `TriggerGlow`) |
 
 Any new file added to `Core/` or to a Retail-shared module **must** be added in matching load order to **both** TOCs.
 
