@@ -85,7 +85,7 @@ local samples = {
   { 19434, "Прицельный выстрел, наносящий 40 ед. дополнительного урона в дальнем бою. \"Прицельный выстрел\" имеет общее время восстановления с \"Залпом\".",
     { show = "weapon", weapon = { kind = "next", bonus = 40, ranged = true } } },
   { 413259, "Взрыв темной магии, наносящий цели и противникам рядом с ней от 10 до 11 ед. урона от темной магии раз в 1 сек. в течение 6 сек. Действует в радиусе 10 м от цели.",
-    { parsed = false, unread = "unread-damage", reason = "periodic-range" } },
+    { parsed = { dot = { total = 63, duration = 6 }, school = "shadow" } } },
 }
 
 local function contains(actual, expected, label)

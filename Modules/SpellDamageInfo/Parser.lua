@@ -502,7 +502,6 @@ function Parser.Parse(text, lang)
           if a.kind == "petheal" then
             -- Health Funnel: the health the pet is given is health the caster pays, so it is
             -- the caster's cost (Life Tap's own shape), never a heal
-            if periodic and a.min ~= a.max then return nil, "periodic-range" end
             result.petHeal = true
             if not result.healthCost then
               -- A per-tick range averages to one tick amount: the over-time total
@@ -512,9 +511,10 @@ function Parser.Parse(text, lang)
             end
           else
             local isHeal = (a.kind == "heal")
+            -- A per-tick range ("10 to 11 every 1 sec") averages to one tick amount: the
+            -- over-time total downstream is a single number either way.
             local tickAmount = (a.min + a.max) / 2
             if periodic then
-              if a.min ~= a.max then return nil, "periodic-range" end
               local slot = isHeal and "hot" or "dot"
               if not put(slot, { total = tickAmount * ticks, duration = duration }) then return nil, "second-" .. slot end
             else
@@ -1023,14 +1023,14 @@ end
 -- per extra rage, several hits; or where it reads a part Parse missed (Forever's German Holy
 -- Shock, whose damage Parse does not find beside the heal). Where both read the same numbers
 -- (Rend, Blizzard), Parse stays. Life Tap's health cost is its own flag.
-local SPECIAL_FLAGS = { "absorb", "healMaxHealth", "healPercent", "perAttack", "perBlock", "perStrike", "every", "perRage", "hits", "first", "healthCost" }
+local SPECIAL_FLAGS = { "absorb", "absorbPercent", "healMaxHealth", "healPercent", "perAttack", "perBlock", "perStrike", "every", "perRage", "hits", "first", "healthCost" }
 local SLOTS = { "direct", "dot", "heal", "hot" }
 
 local function specialWins(s, parsed)
   for _, k in ipairs(SPECIAL_FLAGS) do
     -- A shield beside real damage/healing must not hide that reading: the absorb is carried
     -- on the parsed view instead (SpellDamageInfo.Compute), and wins only on its own spells.
-    if s[k] and not (k == "absorb" and parsed
+    if s[k] and not ((k == "absorb" or k == "absorbPercent") and parsed
       and (parsed.direct or parsed.dot or parsed.heal or parsed.hot)) then return true end
   end
   for _, k in ipairs(SLOTS) do

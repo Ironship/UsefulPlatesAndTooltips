@@ -121,6 +121,8 @@ local function classifyAfter(after, sentence)
       if find(sentence, "begleiter", 1, true) then return "petheal", nil end
       return "giveheal", nil
     end
+    -- Mend Pet, "Heilt Euer Tier um X Gesundheit": a plain heal, as in English.
+    if find(sentence, "heilt euer tier", 1, true) or find(sentence, "heilt das tier", 1, true) then return "heal", nil end
   end
   return nil
 end

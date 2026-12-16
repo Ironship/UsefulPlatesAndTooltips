@@ -806,6 +806,13 @@ end
 
 local function specialView(s, spellID, pet, noBonus)
   if s.healPercent then return not pet and percentHealView(s) or nil end
+  if s.absorbPercent then
+    -- Percent-of-maximum-health shield: sized on the caster's own maximum health (the
+    -- player's, for the player's casts). No readable maximum, no number.
+    local mh = weaponStats.maxHealth
+    if pet or type(mh) ~= "number" or isSecret(mh) or mh <= 0 then return nil end
+    return { absorb = mh * s.absorbPercent / 100 }
+  end
   if s.absorb then
     -- Forever: a talent (Improved Power Word: Shield) raises the base amount, and the shield gets its share of spell
     -- power (Power Word: Shield 10%; the other shields carry their own term in the description). Retail: as written.
@@ -912,7 +919,7 @@ function ns.Compute(spellID, pet)
   end
   -- A hybrid (damage plus a shield): the absorb special lost to the parsed reading
   -- (specialWins), so carry its amount on the view for the lines that show it.
-  if view and not view.absorb and entry.special and entry.special.absorb then
+  if view and not view.absorb and entry.special and (entry.special.absorb or entry.special.absorbPercent) then
     local absorbed = specialView(entry.special, spellID, pet, proc)
     if absorbed and absorbed.absorb then view.absorb = absorbed.absorb end
   end

@@ -81,6 +81,9 @@ local function classifyAfter(after, sentence)
       if (find(sentence, " pet", 1, true) or find(sentence, "pet ", 1, true) or find(sentence, "pet'", 1, true) or find(sentence, "pets", 1, true)) then return "petheal", nil end
       return "giveheal", nil
     end
+    -- Mend Pet, "Heals your pet for X health over Y sec": a plain heal (the pet is the
+    -- target the healingInfo pet reason keeps out of HealPrediction, as before).
+    if find(sentence, "heals your pet", 1, true) or find(sentence, "heal your pet", 1, true) then return "heal", nil end
   end
   return nil
 end
@@ -436,6 +439,9 @@ local function specialEN(t)
   -- Seal of Light, per trigger: "giving each melee attack a chance to heal the Paladin for 94"
   n = match(t, "giving each melee attack a chance to heal the paladin for (" .. NUM .. ")")
   if n then return { heal = D(n) } end
+  n = match(t, "absorbs damage equal to (" .. NUM .. ")%% of [^%.]-maximum health")
+    or match(t, "absorbs (" .. NUM .. ")%% of [^%.]-maximum health")
+  if n then return { absorbPercent = num(n) } end
   n = match(t, "absorbing (" .. NUM .. ") damage") or match(t, "absorbs (" .. NUM .. ") [a-z]* ?damage")
   if n then return { absorb = num(n) } end
   -- Life Tap: "Converts 58 Health into 58 Mana for you."
