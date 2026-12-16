@@ -150,6 +150,7 @@ local function plateOutlineOn(s) return platesOn(s) and s.plateOutlineStyle ~= "
 local function plateIconOn(s) return s.showMarker and s.showKillIcon and s.nameplateMode == "markerIcon" end
 local function finisherOn(s) return s.finisherPreview end
 local function manualOn(s) return s.manualPower end
+local function notRetail() return not (ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()) end
 local WHEN = {
     showTargetFrame = framesOn, showFocusFrame = framesOn, showPartyFrames = framesOn, showRaidFrames = framesOn,
     nameplateMode = markerOn,
@@ -162,7 +163,8 @@ local WHEN = {
     plateOutlineColor = plateOutlineOn, plateOutlineOpacity = plateOutlineOn,
     plateIconSize = plateIconOn, plateIconPosition = plateIconOn, plateIconOffsetX = plateIconOn, plateIconOffsetY = plateIconOn,
     finisherTexture = finisherOn, finisherColor = finisherOn, finisherOpacity = finisherOn,
-    manualPowerValue = manualOn,
+    manualPower = notRetail,
+    manualPowerValue = function(s) return notRetail(s) and s.manualPower end,
 }
 
 local function checkRow(parent, labelText, key, tooltip)
@@ -389,7 +391,7 @@ local function buildPredictionTab(parent)
         { id = "average", label = "Average of the range" },
         { id = "min", label = "Lowest of the range" },
         { id = "max", label = "Highest of the range" },
-    }, "The expected damage the description and your spell power give."), y)
+    }, "The expected damage the description gives (plus spell power through coefficients on Forever)."), y)
     y = place(checkRow(parent, "Only cast spells", "castOnly",
         "Show casts and channels. Instant spells are hidden unless this option is switched off."), y)
     y = place(checkRow(parent, "Finisher preview", "finisherPreview",
@@ -409,6 +411,7 @@ local function buildPredictionTab(parent)
         ns.resetLearned()
     end, "Forget what earlier hits taught the estimate."), y)
     y = section(parent, y, "TALENTS (FOREVER)")
+    local retail = ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()
     local playerClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
     local applicable = {}
     if ns.Talents and ns.Talents.LIST then
@@ -416,9 +419,9 @@ local function buildPredictionTab(parent)
             if entry.class == playerClass then applicable[#applicable + 1] = entry end
         end
     end
-    if #applicable == 0 then
-        y = noteRow(parent, y, "No curated passive talent multipliers for this class (or the character "
-            .. "class could not be read). Retail tooltips already include talents, so nothing is added there.")
+    if #applicable == 0 or retail then
+        y = noteRow(parent, y, retail and "Retail descriptions already include talents, so no talent multipliers are added here."
+            or "No curated passive talent multipliers for this class (or the character class could not be read).")
     else
         for _, entry in ipairs(applicable) do
             y = place(talentForceRow(parent, entry,
@@ -428,8 +431,9 @@ local function buildPredictionTab(parent)
     end
     y = section(parent, y, "AURAS (READ WHEN VISIBLE)")
     y = place(checkRow(parent, "Include auras", "useAuras",
-        "Buffs on you and debuffs on the target that the description does not hold: Arcane Power, "
-        .. "Power Infusion, Improved Scorch, Curse of the Elements."), y)
+        retail and "Debuffs on the target that the description does not hold."
+            or "Buffs on you and debuffs on the target that the description does not hold: Arcane Power, "
+                .. "Power Infusion, Improved Scorch, Curse of the Elements."), y)
     if ns.Auras and ns.Auras.LIST then
         for _, entry in ipairs(ns.Auras.LIST) do
             if (entry.class == nil or entry.class == playerClass) and ns.Auras.AppliesHere(entry) then
@@ -440,10 +444,14 @@ local function buildPredictionTab(parent)
             end
         end
     end
-    y = noteRow(parent, y, "The estimate is the description's own damage range plus your spell "
-        .. "power through the spell's coefficient, the detected passive talents and the readable auras. "
-        .. "Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest "
-        .. "estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers.")
+    y = noteRow(parent, y, retail and "The estimate is the description's own damage range: Retail descriptions "
+            .. "already hold spell power, talents and your buffs. Critical strikes roll about double, so a crit can "
+            .. "outrun the marker: the prediction is an honest estimate, never a promise. "
+            .. "/upt castpred talents and /upt castpred auras print what the client answers."
+        or "The estimate is the description's own damage range plus your spell "
+            .. "power through the spell's coefficient, the detected passive talents and the readable auras. "
+            .. "Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest "
+            .. "estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers.")
     return y
 end
 

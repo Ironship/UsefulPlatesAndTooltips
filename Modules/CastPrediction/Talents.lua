@@ -619,9 +619,10 @@ function Talents.ProbeLines()
             local settings = ns._settings and ns._settings()
             local forced = settings and settings.talentForce and settings.talentForce[entry.key] or "auto"
             local applied = percentFor(entry, rank or 0)
-            lines[#lines + 1] = string.format("%s: rank %s/%d (force %s), applies +%.0f%%%s%s",
+            lines[#lines + 1] = string.format("%s: rank %s/%d (force %s), applies +%.0f%%%s%s%s",
                 entry.en, rank and tostring(rank) or "?", entry.maxRank, tostring(forced), applied * 100,
                 entry.verify and " [magnitude to verify]" or "",
+                isRetail() and " [not applied on Retail]" or "",
                 node and node.spellID and (" [spell " .. node.spellID .. "]") or "")
             if node and node.spellID then
                 local text = spellDescription(node.spellID)
