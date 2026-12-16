@@ -990,12 +990,15 @@ local function onCastStart(castGUID, spellID, channel)
     if channel then
         if channelEmpowered(spellID) then return end
         startedAt, endsAt = channelTimes(spellID)
-        if not startedAt or endsAt <= GetTime() then
+        if not startedAt then
             -- Times unreadable (secret in combat): fall back to the nominal channel length.
             -- Haste extensions are ignored, as with the proportional shrink itself.
             local span = (view.castTime and view.castTime > 0 and view.castTime) or view.dotDuration
             if not span or span <= 0 then return end
             startedAt, endsAt = GetTime(), GetTime() + span
+        elseif endsAt <= GetTime() then
+            -- Readable but already over: the channel ended (or a newer one took the bar).
+            return
         end
     end
     local prediction = predictionFor(view, spellID)
@@ -1058,7 +1061,12 @@ local function onCastSucceeded(castGUID, spellID)
         return true
     end
     if settings.castOnly then return end
-    if isSecret(spellID) or type(spellID) ~= "number" then spellID = castingSpellID(false) end
+    if isSecret(spellID) or type(spellID) ~= "number" then
+        -- Don't adopt the id of a cast that is already in progress (a withheld-id instant
+        -- SUCCEEDED while another cast was started would replace that cast's marker).
+        if castInProgress then return end
+        spellID = castingSpellID(false)
+    end
     local view = buildView(spellID)
     local unit = recipientUnit(castGUID, spellID)
     if not view or not unit or not targetsSelected(castGUID, spellID, unit) then return end

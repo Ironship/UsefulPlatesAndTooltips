@@ -453,6 +453,7 @@ end
 
 local function recollectButtons()
   collectButtons()
+  ns._buttonsChangedAt = textClock()
   if ns.db.skipUtilityBars ~= false then
     dropListed(petButtons, function() return true end, petSlots)
   else
@@ -1569,7 +1570,7 @@ local function schedule(delay)
 end
 ns._barsDirty = true
 ns._btnMemoSpell = {}
-ns._buttonsChangedAt = 0 -- textClock() of the last collect that changed the button set
+ns._buttonsChangedAt = 0 -- textClock() of the last collect (finisher preview re-scans after it)
 ns._btnMemoItem = {}
 ns._lastStats = {}
 ns._lastButtonsRun = -100
@@ -1621,7 +1622,11 @@ run = function()
         local t0 = BIT.Perf and BIT.Perf.Begin()
         collectButtons()
         if BIT.Perf then BIT.Perf.End("SpellDamageInfo.collect", t0) end
-        if #buttons ~= prevMain or #petButtons ~= prevPet then ns._barsDirty = true; ns._buttonsChangedAt = textClock() end
+        if #buttons ~= prevMain or #petButtons ~= prevPet then ns._barsDirty = true end
+        -- Stamped on every collect, not only a count change: a swapped action on an existing
+        -- LAB/AutoBar/EUI button keeps the count but changes the spell (CastPrediction's
+        -- finisher scan re-runs on this stamp).
+        ns._buttonsChangedAt = textClock()
       end
     end
     readBonus()

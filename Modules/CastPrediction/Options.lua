@@ -149,7 +149,6 @@ local function plateOutlineOn(s) return platesOn(s) and s.plateOutlineStyle ~= "
 -- the kill icon on the target frame is independent of the marker, the one on a nameplate is not (Core.lua)
 local function plateIconOn(s) return s.showMarker and s.showKillIcon and s.nameplateMode == "markerIcon" end
 local function finisherOn(s) return s.finisherPreview end
-local function manualOn(s) return s.manualPower end
 local function notRetail() return not (ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()) end
 local WHEN = {
     showTargetFrame = framesOn, showFocusFrame = framesOn, showPartyFrames = framesOn, showRaidFrames = framesOn,
