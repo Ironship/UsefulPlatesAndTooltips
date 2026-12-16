@@ -472,7 +472,7 @@ local function buildTabs()
         { enabledIf = killOn, tooltip = "Pixels right (+) or left (-) of the chosen position." })
     icon:slider("skullOffsetY", "Icon vertical offset", -120, 120, 1,
         { enabledIf = killOn, tooltip = "Pixels up (+) or down (-) from the chosen position." })
-    if not ns.Retail then
+    do -- execute/finisher rows (both clients)
         local execOn = function(s) return s.execShow end
         local execPlatesOn = function(s) return s.execShow and s.execPlates end
         icon:header("EXECUTE / FINISHER")
@@ -530,7 +530,7 @@ local function buildTabs()
     marker:slider("outlineThickness", "Outline thickness", 1, 8, 1, { enabledIf = hasOutline })
     marker:choice("outlineColor", "Outline color", lists.colors, { enabledIf = hasOutline })
     marker:slider("outlineOpacity", "Outline opacity", 0, 100, 5, { suffix = "%", enabledIf = hasOutline })
-    if not ns.Retail then
+    do -- party sharing rows (both clients)
         marker:header("PARTY")
         marker:checkbox("partyDots", "Share DoTs with party", { tooltip = "Shares your DoT estimates in open-world "
             .. "parties and raids with group members who also enable this option (compatible with DoesItDie), so the "

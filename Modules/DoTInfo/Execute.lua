@@ -622,7 +622,7 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 events:SetScript("OnEvent", function(self, event, ...)
-    if ns.off or ns.Retail then
+    if ns.off then
         self:UnregisterAllEvents()
         driver:SetScript("OnUpdate", nil)
         driver:Hide()
@@ -655,7 +655,7 @@ local sinceUpdate = 0
 if ns.addDriver then ns.addDriver(driver) end
 driver:SetScript("OnHide", hidePlateIcons)
 driver:SetScript("OnUpdate", function(self, elapsed)
-    if ns.off or ns.Retail then
+    if ns.off then
         events:UnregisterAllEvents()
         self:SetScript("OnUpdate", nil)
         self:Hide()

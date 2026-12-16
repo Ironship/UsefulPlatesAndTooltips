@@ -4290,8 +4290,8 @@ SlashCmdList.BITDOTINFO = function(msg)
         print(BIT.L("/dotinfo - open the options window"))
         print(BIT.L("/dotinfo line - toggle health bar markers on/off"))
         print(BIT.L("/dotinfo skull - show the kill icon for 5 seconds to check its position"))
-        if not ns.Retail then print(BIT.L("/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds")) end
-        if not ns.Retail then print(BIT.L("/dotinfo party - show Party DoTs peers, message counts, and GUID aliases")) end
+        print(BIT.L("/dotinfo exec - show what execute/finisher is watched and test its icon for 5 seconds"))
+        print(BIT.L("/dotinfo party - show Party DoTs peers, message counts, and GUID aliases"))
         print(BIT.L("/dotinfo plates - check what the addon can reach on visible nameplates (logged)"))
         print(BIT.L("/dotinfo marker - report where the damage marker is (also logged); marker screen | marker bar choose what it hangs on"))
         print(BIT.L("/dotinfo debug - toggle echoing the trace log (casts, ticks, estimates) to chat"))

@@ -63,7 +63,7 @@ local function trace(msg)
 end
 
 local function enabled()
-    return not ns.off and not ns.Retail and ns.db ~= nil and ns.db.partyDots == true
+    return not ns.off and ns.db ~= nil and ns.db.partyDots == true
 end
 
 local function isGuid(key)
@@ -544,7 +544,7 @@ frame:RegisterEvent("CHAT_MSG_ADDON")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("UNIT_TARGET")
 frame:SetScript("OnEvent", function(self, event, ...)
-    if ns.off or ns.Retail then
+    if ns.off then
         self:UnregisterAllEvents()
         self:SetScript("OnUpdate", nil)
         return
@@ -559,7 +559,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 end)
 local elapsedSince = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
-    if ns.off or ns.Retail then
+    if ns.off then
         self:UnregisterAllEvents()
         self:SetScript("OnUpdate", nil)
         return
