@@ -64,9 +64,11 @@ end
 -- [spellID] = { parsed = table or false, reduction = table or false, weapon = table or false,
 --               text = the description }
 local parsedCache = {}
+local overrideMemo = {} -- [base spellID] = the last readable override, while the client withholds it
 
 local function clearCache()
   for k in pairs(parsedCache) do parsedCache[k] = nil end
+  for k in pairs(overrideMemo) do overrideMemo[k] = nil end
   if ns._clearConsumables then ns._clearConsumables() end
 end
 
@@ -154,19 +156,22 @@ local PLAIN_WEAPON_ATTACKS = {
   [2764] = plainWeaponAttack(true),
 }
 
-local overrideMemo = {} -- [base spellID] = the last readable override, for while the client withholds it
-
 local function getEntry(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
   if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID] end
   if ns.IsRetail and ns.IsRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
     local ok, override = pcall(C_Spell.GetOverrideSpell, spellID)
-    if ok and not isSecret(override) and type(override) == "number" and override > 0 then
-      overrideMemo[spellID] = override
-      spellID = override
+    if ok and not isSecret(override) and type(override) == "number" then
+      if override > 0 then
+        overrideMemo[spellID] = override
+        spellID = override
+      else
+        -- A readable "no override" forgets an old one (e.g. after a talent/form change).
+        overrideMemo[spellID] = nil
+      end
     elseif overrideMemo[spellID] then
-      -- Withheld now: fall through with the last readable override (or the base id) and its
-      -- cache below instead of blanking a spell whose entry we already hold.
+      -- Withheld now (failed or secret answer): fall through with the last readable override
+      -- (or the base id) and its cache instead of blanking a spell whose entry we hold.
       spellID = overrideMemo[spellID]
     end
   end

@@ -1257,46 +1257,9 @@ function ns._actionTarget(slot)
   return nil, nil
 end
 
--- What a collected (non-pet) button holds right now: spellID, itemID, slot, countShown.
--- Shared by updateButton (the numbers) and _buttons.spellIDs (CastPrediction's finisher scan).
-local function resolveButton(button)
-  local slot, labSpell, labItem, labCount
-  if gamepadButtons[button] then
-    local ok, value = pcall(button.CalculateAction, button)
-    if ok and not isSecret(value) then slot = value end
-  elseif euiButtons[button] then
-    local ok, value = pcall(button.GetAttribute, button, "action")
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
-  elseif sourceSlots[button] then
-    local ok, value = pcall(sourceSlots[button], button)
-    if ok and not isSecret(value) and type(value) == "number" and value > 0 then slot = value end
-  elseif labButtons[button] then slot, labSpell, labItem, labCount = labContent(button)
-  elseif autoBarButtons[button] then slot, labSpell, labItem, labCount = autoBarContent(button)
-  else slot = slotOf(button) end
-  local spellID, itemID
-  if labSpell or labItem then
-    spellID, itemID = labSpell, labItem
-  else
-    spellID, itemID = ns._actionTarget(slot)
-  end
-  return spellID, itemID, slot, labCount
-end
-
--- Whether a button's content could not be resolved because the answer itself is secret
--- (as opposed to the slot simply being empty): only then may its last resolved content stand.
-local function resolutionSecret(button)
-  if gamepadButtons[button] then
-    local ok, value = pcall(button.CalculateAction, button)
-    return ok and isSecret(value)
-  end
-  if euiButtons[button] then
-    local ok, value = pcall(button.GetAttribute, button, "action")
-    return ok and isSecret(value)
-  end
-  if sourceSlots[button] then
-    local ok, value = pcall(sourceSlots[button], button)
-    return ok and isSecret(value)
-  end
+-- True when the button's own content read got no plain answer because the client kept it
+-- secret (as opposed to the button plainly holding nothing).
+local function rawContentSecret(button)
   if labButtons[button] then
     if type(button.GetAction) ~= "function" then return false end
     local ok, kind, action = pcall(button.GetAction, button)
@@ -1310,7 +1273,45 @@ local function resolutionSecret(button)
     end
     return false
   end
-  return isSecret(button.action)
+  return false
+end
+
+local function actionTargetSecret(slot)
+  if isSecret(slot) or type(slot) ~= "number" or type(GetActionInfo) ~= "function" then return false end
+  local ok, kind, id, sub = pcall(GetActionInfo, slot)
+  return ok and (isSecret(kind) or isSecret(id) or isSecret(sub))
+end
+
+-- What a collected (non-pet) button holds right now: spellID, itemID, slot, countShown, and
+-- whether resolution failed because an answer itself was secret. Shared by updateButton
+-- (the numbers) and _buttons.spellIDs (CastPrediction's finisher scan).
+local function resolveButton(button)
+  local slot, labSpell, labItem, labCount, secret
+  if gamepadButtons[button] then
+    local ok, value = pcall(button.CalculateAction, button)
+    if ok and isSecret(value) then secret = true elseif ok then slot = value end
+  elseif euiButtons[button] then
+    local ok, value = pcall(button.GetAttribute, button, "action")
+    if ok and isSecret(value) then secret = true elseif ok and type(value) == "number" and value > 0 then slot = value end
+  elseif sourceSlots[button] then
+    local ok, value = pcall(sourceSlots[button], button)
+    if ok and isSecret(value) then secret = true elseif ok and type(value) == "number" and value > 0 then slot = value end
+  elseif labButtons[button] then
+    if rawContentSecret(button) then secret = true else slot, labSpell, labItem, labCount = labContent(button) end
+  elseif autoBarButtons[button] then
+    if rawContentSecret(button) then secret = true else slot, labSpell, labItem, labCount = autoBarContent(button) end
+  else
+    slot = slotOf(button)
+    if slot == nil and isSecret(button.action) then secret = true end
+  end
+  local spellID, itemID
+  if labSpell or labItem then
+    spellID, itemID = labSpell, labItem
+  elseif not secret then
+    spellID, itemID = ns._actionTarget(slot)
+    if not spellID and not itemID and actionTargetSecret(slot) then secret = true end
+  end
+  return spellID, itemID, slot, labCount, secret
 end
 
 local function updateButton(button, pet)
@@ -1319,12 +1320,18 @@ local function updateButton(button, pet)
   if pet then
     spellID = petSpellOnSlot(petSlots[button])
   else
-    spellID, itemID, slot, labCount = resolveButton(button)
-    if not spellID and not itemID then
+    local secret
+    spellID, itemID, slot, labCount, secret = resolveButton(button)
+    if spellID or itemID then
+      buttonMemo[button] = { spellID, itemID, labCount }
+    elseif secret then
+      -- The answer was withheld: keep showing the last resolved content of this button (the
+      -- per-spell output cache still decides whether the number itself can be drawn).
       local memo = buttonMemo[button]
-      if memo and resolutionSecret(button) then spellID, itemID, labCount = memo[1], memo[2], memo[3] end
+      if memo then spellID, itemID, labCount = memo[1], memo[2], memo[3] end
+    else
+      buttonMemo[button] = nil -- resolved plainly to empty: nothing to keep
     end
-    if spellID or itemID then buttonMemo[button] = { spellID, itemID, labCount } end
   end
   local mainText, mainColor, sideText, sideColor, layout
   if ns.db.button ~= "off" then
@@ -1383,10 +1390,17 @@ local function updateButton(button, pet)
     and d.size == ns.db.size and d.position == ns.db.position and d.sidePosition == ns.db.sidePosition then
     return -- the labels already show this
   end
+  -- Get the labels before caching this state: a label refused this refresh (protected frame in
+  -- combat) must be retried next refresh, not skipped forever by the unchanged-text early-out.
+  local fs = getLabel(button)
+  local side = sideText and getSideLabel(button) or sideLabels[button]
+  if not fs or (sideText and not side) then
+    drawn[button] = nil
+    return
+  end
   d.blank, d.main, d.color, d.side, d.sideColor, d.layout = false, mainText, mainColor, sideText, sideColor, layout
   d.count, d.width, d.height, d.size, d.position, d.sidePosition = countShown, width, height, ns.db.size, ns.db.position, ns.db.sidePosition
-  local side = sideText and getSideLabel(button) or sideLabels[button]
-  drawNumber(button, getLabel(button), side, mainText, mainColor, sideText, countShown, sideColor, layout)
+  drawNumber(button, fs, side, mainText, mainColor, sideText, countShown, sideColor, layout)
 end
 
 -- Immediately refreshes a single registered button (e.g. a wheel slot whose .action just changed),
@@ -1642,7 +1656,8 @@ run = function()
     ns._stampStats()
     ns._lastButtonsRun = lastRun
     for k in pairs(ns._btnMemoSpell) do ns._btnMemoSpell[k] = nil end
-    for k in pairs(buttonMemo) do buttonMemo[k] = nil end
+    -- buttonMemo is per button, not per spell: it must survive the run to bridge a withheld
+    -- slot identity mid-fight (each button updates or clears its own entry in updateButton).
     for k in pairs(ns._btnMemoItem) do ns._btnMemoItem[k] = nil end
   end
   core.resetParseBudget(PARSE_BUDGET)
