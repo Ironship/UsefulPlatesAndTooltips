@@ -36,15 +36,9 @@ end
 
 -- The spell's mana cost as a plain number, or nil (no mana cost, or the client won't say).
 local function manaCost(spellID)
-  local get = (C_Spell and C_Spell.GetSpellPowerCost) or GetSpellPowerCost
-  local costs = read(get, spellID)
-  if type(costs) ~= "table" then return nil end
-  for _, entry in ipairs(costs) do
-    if type(entry) == "table" and entry.type == MANA then
-      local cost = entry.cost
-      if type(cost) == "number" and not isSecret(cost) and cost > 0 then return cost end
-    end
-  end
+  if type(BIT.SpellCostOfType) ~= "function" then return nil end
+  local cost = BIT.SpellCostOfType(spellID, MANA)
+  if cost and cost > 0 then return cost end
 end
 
 local function usableBar(bar)

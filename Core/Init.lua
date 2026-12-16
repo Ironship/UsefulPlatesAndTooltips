@@ -173,18 +173,36 @@ function BIT.PowerWord(powerType, L)
   elseif powerType == 3 then return "energy" else return "mana" end
 end
 
--- The spell's own resource cost as the client states it for the player: the cost in the player's current
--- resource (mana, rage, focus or energy) when the client lists one, else the first positive cost. Returns
--- amount, powerType (Enum.PowerType number: 0 mana, 1 rage, 2 focus, 3 energy), or nil when the spell is
--- free, the client cannot say, or the values are hidden. Shared by SpellDamageInfo's per-cost buttons and
--- tooltip efficiency line and CastPrediction's per-cost label.
-local function spellCost(spellID)
+-- The spell's own resource costs as the client states them, or nil when the spell id is not a number, the
+-- client cannot say, or the values are hidden. One reader behind BIT.SpellCost (the player's current
+-- resource) and BIT.SpellCostOfType (one named resource: the casting bar's mana segment, an execute's
+-- rage or energy).
+local function readCosts(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
   local get = (C_Spell and type(C_Spell.GetSpellPowerCost) == "function" and C_Spell.GetSpellPowerCost)
     or (type(GetSpellPowerCost) == "function" and GetSpellPowerCost) or nil
   if type(get) ~= "function" then return nil end
   local ok, costs = pcall(get, spellID)
   if not ok or isSecret(costs) or type(costs) ~= "table" then return nil end
+  return costs
+end
+
+local function readableCost(entry)
+  if type(entry) ~= "table" or isSecret(entry) then return nil end
+  local cost, pType = entry.cost, entry.type
+  if isSecret(cost) or isSecret(pType) or type(cost) ~= "number" or cost < 0 or cost >= math.huge
+    or type(pType) ~= "number" then return nil end
+  return cost, pType
+end
+
+-- The spell's own resource cost as the client states it for the player: the cost in the player's current
+-- resource (mana, rage, focus or energy) when the client lists one, else the first positive cost. Returns
+-- amount, powerType (Enum.PowerType number: 0 mana, 1 rage, 2 focus, 3 energy), or nil when the spell is
+-- free, the client cannot say, or the values are hidden. Shared by SpellDamageInfo's per-cost buttons and
+-- tooltip efficiency line and CastPrediction's per-cost label.
+local function spellCost(spellID)
+  local costs = readCosts(spellID)
+  if not costs then return nil end
   local want
   if type(UnitPowerType) == "function" then
     local okP, pType = pcall(UnitPowerType, "player")
@@ -192,16 +210,26 @@ local function spellCost(spellID)
   end
   local fallbackCost, fallbackType
   for _, entry in ipairs(costs) do
-    if type(entry) == "table" and not isSecret(entry) then
-      local cost, pType = entry.cost, entry.type
-      if not isSecret(cost) and not isSecret(pType) and type(cost) == "number" and cost > 0 and cost < math.huge
-        and type(pType) == "number" then
-        if want == nil or pType == want then return cost, pType end
-        if not fallbackCost then fallbackCost, fallbackType = cost, pType end
-      end
+    local cost, pType = readableCost(entry)
+    if cost and cost > 0 then
+      if want == nil or pType == want then return cost, pType end
+      if not fallbackCost then fallbackCost, fallbackType = cost, pType end
     end
   end
   return fallbackCost, fallbackType
+end
+
+-- The spell's cost in one named resource (Enum.PowerType number), or nil when the client lists none for it.
+-- A zero cost is returned as 0: the caller decides whether a free cast counts.
+local function spellCostOfType(spellID, powerType)
+  if type(powerType) ~= "number" then return nil end
+  local costs = readCosts(spellID)
+  if not costs then return nil end
+  for _, entry in ipairs(costs) do
+    local cost, pType = readableCost(entry)
+    if cost and pType == powerType then return cost, pType end
+  end
+  return nil
 end
 
 BIT.IsSecret = isSecret
@@ -213,6 +241,7 @@ BIT.Trim = trim
 BIT.DeepCopy = deepCopy
 BIT.SettingsChanged = settingsChanged
 BIT.SpellCost = spellCost
+BIT.SpellCostOfType = spellCostOfType
 
 local function characterKey()
   if type(UnitName) ~= "function" then return nil end

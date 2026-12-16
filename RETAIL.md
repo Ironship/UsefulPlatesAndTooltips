@@ -2,7 +2,7 @@
 
 The test build contains **DoTInfo, ResourceDing, ShieldsInfo, SpellDamageInfo, CastPrediction and HealPrediction**, their settings and the shared look. It does not load Range, HunterRangeFinder or StatsInfo. The Mainline manifest covers Retail 12.1.0 (`120100`), 12.1.5 (`120105`) and 12.1.7 (`120107`, live since the Echoes of the Worldcore update).
 
-On 21 October 2026 the API sources of the live client [12.1.5.70448](https://github.com/Gethe/wow-ui-source/tree/b9be9379719047977fca4dba1bb1d9988e8840b3) and of the PTR [12.1.7.70424](https://github.com/Gethe/wow-ui-source/tree/b87363e0770c2f15b1e2f154de8ad3b0cf3ea90a) were compared. Prediction drawing already skips secret frame-level values; GUIDs are keys for the current session only. Adding the PTR interface is based on reading the sources, not on a check in the game. 12.1.7 remains a PTR version according to [Blizzard's notes](https://us.forums.blizzard.com/en/wow/t/midnight-echoes-of-the-worldcore-ptr-development-notes/2383391).
+On 21 October 2026 the API sources of the live client [12.1.5.70448](https://github.com/Gethe/wow-ui-source/tree/b9be9379719047977fca4dba1bb1d9988e8840b3) and of the PTR [12.1.7.70424](https://github.com/Gethe/wow-ui-source/tree/b87363e0770c2f15b1e2f154de8ad3b0cf3ea90a) were compared. Prediction drawing already skips secret frame-level values; GUIDs are keys for the current session only. Adding the 12.1.7 interface was based on reading the PTR sources, not on a check in the game; 12.1.7 has since gone live (installed client 12.1.7.71423), so the manifest covers the live client too. See [Blizzard's notes](https://us.forums.blizzard.com/en/wow/t/midnight-echoes-of-the-worldcore-ptr-development-notes/2383391).
 
 ## Installation
 

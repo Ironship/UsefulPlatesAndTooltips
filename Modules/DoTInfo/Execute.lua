@@ -187,11 +187,9 @@ local function extraPower(spellID, info)
     local power = readable("number", UnitPower, "player", info.power)
     if not power then return nil end
     local cost = info.cost or 0
-    local costs = C_Spell and readable("table", C_Spell.GetSpellPowerCost, spellID)
-    for _, c in ipairs(costs or {}) do
-        if not isSecret(c.type) and c.type == info.power and not isSecret(c.cost) and type(c.cost) == "number" then
-            cost = c.cost
-        end
+    if type(BIT.SpellCostOfType) == "function" then
+        local live = BIT.SpellCostOfType(spellID, info.power)
+        if live ~= nil then cost = live end
     end
     return math.max(0, power - cost)
 end
