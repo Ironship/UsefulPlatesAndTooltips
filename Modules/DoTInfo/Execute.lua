@@ -3,7 +3,7 @@
 --
 -- Shows the player's execute ability (Execute, Hammer of Wrath, Shadow Word: Death, Shadowburn) or finisher
 -- (Ferocious Bite, Eviscerate) beside the target frame and enemy nameplates when its estimated hit would kill.
--- Uses the clipped-StatusBar secret-HP trick so target/nameplate health is never read in Lua. Forever only.
+-- Uses the clipped-StatusBar secret-HP trick so target/nameplate health is never read in Lua. Loaded on both clients.
 
 local _, BIT = ...
 local ns = BIT.Module("DoTInfo")

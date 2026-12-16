@@ -109,6 +109,8 @@ BIT.RegisterLocale("deDE", {
   ["Highest of the range"] = "Höchster Wert der Spanne",
   ["The expected damage the description and your spell power give."] =
     "Der erwartete Schaden, den die Beschreibung und Eure Zaubermacht ergeben.",
+  ["The expected damage the description gives (plus spell power through coefficients on Forever)."] =
+    "Der erwartete Schaden aus der Beschreibung (in Forever zuzüglich Zaubermacht über die Koeffizienten).",
   ["Only cast spells"] = "Nur gewirkte Zauber",
   ["Show casts and channels. Instant spells are hidden unless this option is switched off."] =
     "Zeigt gewirkte und kanalisierte Zauber. Spontanzauber werden ausgeblendet, solange diese Option nicht ausgeschaltet ist.",
@@ -129,6 +131,10 @@ BIT.RegisterLocale("deDE", {
   ["TALENTS (FOREVER)"] = "TALENTE (FOREVER)",
   ["No curated passive talent multipliers for this class (or the character class could not be read). Retail tooltips already include talents, so nothing is added there."] =
     "Für diese Klasse gibt es keine ausgewählten passiven Talent-Multiplikatoren (oder die Klasse des Charakters konnte nicht gelesen werden). Retail-Tooltips enthalten Talente bereits, daher wird dort nichts hinzugefügt.",
+  ["No curated passive talent multipliers for this class (or the character class could not be read)."] =
+    "Für diese Klasse gibt es keine ausgewählten passiven Talent-Multiplikatoren (oder die Klasse des Charakters konnte nicht gelesen werden).",
+  ["Retail descriptions already include talents, so no talent multipliers are added here."] =
+    "Beschreibungen in Retail enthalten Talente bereits, daher werden hier keine Talent-Multiplikatoren hinzugefügt.",
   ["Auto (detect)"] = "Automatisch (erkennen)",
   ["Max rank"] = "Höchster Rang",
   ["Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; Max rank applies it without asking. Retail never adds talents: its descriptions hold them."] =
@@ -137,11 +143,15 @@ BIT.RegisterLocale("deDE", {
   ["Include auras"] = "Auren einbeziehen",
   ["Buffs on you and debuffs on the target that the description does not hold: Arcane Power, Power Infusion, Improved Scorch, Curse of the Elements."] =
     "Stärkungszauber auf Euch und Schwächungszauber auf dem Ziel, die die Beschreibung nicht enthält: Arcane Power, Power Infusion, Improved Scorch, Curse of the Elements.",
+  ["Debuffs on the target that the description does not hold."] =
+    "Schwächungszauber auf dem Ziel, die die Beschreibung nicht enthält.",
   ["Auto (read)"] = "Automatisch (auslesen)",
   ["Auto applies this while the client shows it. WoW: Forever hides auras in combat, so there it only ever applies out of combat; the hit calibration carries the rest. /upt castpred auras prints what is readable right now."] =
     "Automatisch wendet dies an, solange der Client es anzeigt. WoW: Forever verbirgt Auren im Kampf, daher gilt es dort nur außerhalb des Kampfes; den Rest übernimmt die Kalibrierung durch Treffer. /upt castpred auras gibt aus, was gerade lesbar ist.",
   ["The estimate is the description's own damage range plus your spell power through the spell's coefficient, the detected passive talents and the readable auras. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
     "Die Schätzung ist die eigene Schadensspanne der Beschreibung plus Eure Zaubermacht über den Koeffizienten des Zaubers, die erkannten passiven Talente und die lesbaren Auren. Kritische Treffer verursachen etwa doppelt so viel, ein kritischer Treffer kann die Markierung also überholen: Die Prognose ist eine ehrliche Schätzung, nie ein Versprechen. /upt castpred talents und /upt castpred auras geben aus, was der Client antwortet.",
+  ["The estimate is the description's own damage range: Retail descriptions already hold spell power, talents and your buffs. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
+    "Die Schätzung ist die eigene Schadensspanne der Beschreibung: Beschreibungen in Retail enthalten Zaubermacht, Talente und Eure Stärkungszauber bereits. Kritische Treffer verursachen etwa doppelt so viel, ein kritischer Treffer kann die Markierung also überholen: Die Prognose ist eine ehrliche Schätzung, nie ein Versprechen. /upt castpred talents und /upt castpred auras geben aus, was der Client antwortet.",
 
   -- the talents and auras of the rows (the spell names stay as they are)
   ["Fire Power"] = "Fire Power",

@@ -252,6 +252,8 @@ BIT.RegisterLocale("ruRU", {
   ["/dotinfo ticks - show the learned tick sizes"] = "/dotinfo ticks — показать изученные значения тиков",
   ["/dotinfo check - read every spell in your spellbook and list the DoT descriptions it cannot read"] =
     "/dotinfo check — проверить заклинания в книге и вывести описания DoT, которые не удалось прочитать",
+  ["/dotinfo check - read every spell in your spellbook; list unread DoT descriptions (and, on Retail, readable DoTs not tracked yet)"] =
+    "/dotinfo check — проверить заклинания в книге; вывести непрочитанные описания DoT (а в Retail — читаемые DoT, которые ещё не отслеживаются)",
   ["/dotinfo reset - forget learned tick sizes"] = "/dotinfo reset — забыть изученные значения тиков",
 
   -- окно изученных значений тиков

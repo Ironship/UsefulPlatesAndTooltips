@@ -10,7 +10,7 @@
 --   T;1;<guid>         the mob I am targeting (lets peers map differing per-client Creature GUIDs on the same mob)
 --   H;1;q / H;1;a      hello query / answer. Nothing is sent until a peer answers.
 -- Open world only, creature GUID keys only, token-bucket throttled, and restricted to PARTY/RAID/INSTANCE_CHAT
--- messages from current group members. Forever only.
+-- messages from current group members. Loaded on both clients (on Retail, ephemeral keys never encode).
 
 local _, BIT = ...
 local ns = BIT.Module("DoTInfo")

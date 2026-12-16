@@ -73,8 +73,8 @@ BIT.RegisterLocale("deDE", {
     "%s/%s: wählen  ·  %s/%s: bewegen / anpassen  ·  %s: aktivieren  ·  %s: zurück",
   ["ConsolePort: D-pad: select · use the cursor's button hints"] =
     "ConsolePort: Steuerkreuz: wählen · die Tastenhinweise des Cursors nutzen",
-  ["/upt opens the settings; /upt <part> opens a part's tab (%s); /upt probe records what StatsInfo can read; /upt lang sets the language."] =
-    "/upt öffnet die Einstellungen; /upt <Teil> öffnet den Reiter eines Teils (%s); /upt probe zeichnet auf, was StatsInfo lesen kann; /upt lang stellt die Sprache ein.",
+  ["/upt opens the settings; /upt <part> opens a part's tab (%s)%s; /upt lang sets the language."] =
+    "/upt öffnet die Einstellungen; /upt <Teil> öffnet den Reiter eines Teils (%s)%s; /upt lang stellt die Sprache ein.",
 
   -- the language command
   ["%d texts shown so far have no translation in this language."] =
