@@ -467,6 +467,35 @@ function M.BagVerdict(link)
   return verdict
 end
 
+-- Public junk-sell protection for bag addons (e.g. PadBag): returns true when
+-- StatsInfo evaluates `link` as an upgrade for the player, or when an equippable
+-- verdict is still waiting on item/worn-gear data ("wait", fail-safe).
+function M.IsUpgradeForJunkGuard(link)
+  if isSecret(link) or type(link) ~= "string" or link == "" then return false end
+  if not (BIT.IsSwitchedOn and BIT.IsSwitchedOn("StatsInfo")) then return false end
+  local state, verdict = M.BagVerdictState(link)
+  if state == "ok" then
+    return type(verdict) == "table" and verdict.verdict == "up"
+  end
+  if state == "wait" then
+    return true
+  end
+  return false
+end
+
+if type(_G) == "table" then
+  local api = type(_G.DoesItDiePlusAPI) == "table" and _G.DoesItDiePlusAPI or {}
+  api.IsItemUpgrade = function(link)
+    return M.IsUpgradeForJunkGuard(link)
+  end
+  api.GetBagVerdict = function(link)
+    if isSecret(link) or type(link) ~= "string" or link == "" then return nil end
+    if not (BIT.IsSwitchedOn and BIT.IsSwitchedOn("StatsInfo")) then return nil end
+    return M.BagVerdictState(link)
+  end
+  _G.DoesItDiePlusAPI = api
+end
+
 -- Bag-arrow diagnostics: /upt bagprobe <shift-clicked item> prints every gate of
 -- the marker pipeline, so a never-showing arrow can be pinned to one cause.
 function M.BagProbe(link)
@@ -1253,12 +1282,20 @@ local function padBagOnUpdate(button, data)
   paintPadBag(button, record)
 end
 
+local function padBagJunkGuard(rec)
+  if isSecret(rec) or type(rec) ~= "table" then return false end
+  return M.IsUpgradeForJunkGuard(rec.link)
+end
+
 local function registerPadBag()
   local api = _G.PadBagAPI
   if not active or padBagRegistered == api or type(api) ~= "table"
       or type(api.RegisterItemOverlay) ~= "function" then return end
   local ok = pcall(api.RegisterItemOverlay, WIDGET_ID, padBagOnUpdate)
   if not ok then return end
+  if type(api.RegisterJunkGuard) == "function" then
+    pcall(api.RegisterJunkGuard, WIDGET_ID, padBagJunkGuard)
+  end
   padBagRegistered = api
   if type(api.IsShown) == "function" and ask(api.IsShown) == true
       and type(api.RefreshItemOverlays) == "function" then
@@ -1269,6 +1306,9 @@ end
 local function unregisterPadBag()
   if padBagRegistered then
     ask(padBagRegistered.UnregisterItemOverlay, WIDGET_ID)
+    if type(padBagRegistered.UnregisterJunkGuard) == "function" then
+      ask(padBagRegistered.UnregisterJunkGuard, WIDGET_ID)
+    end
     padBagRegistered = nil
   end
   for _, record in pairs(padBagSlots) do
