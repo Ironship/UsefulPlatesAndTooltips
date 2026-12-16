@@ -70,6 +70,11 @@ end
 function R.AppliedDisease(spellID)
     if not integer(spellID, 1) then return end
     local disease = R.applies[spellID]
+    if not disease then
+        -- The event can name an override or base id for the applier, as R.SpellID allows for casts.
+        local base = ask(C_Spell and C_Spell.GetBaseSpell, spellID)
+        disease = integer(base, 1) and R.applies[base] or nil
+    end
     if disease and R.spells[disease] then return disease end
 end
 

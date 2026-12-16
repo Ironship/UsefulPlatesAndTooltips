@@ -1148,9 +1148,13 @@ function R.StartRogueAuras()
             "NAME_PLATE_UNIT_REMOVED", "UNIT_FACTION", "UNIT_AURA", "PLAYER_REGEN_ENABLED", "ADDON_LOADED" }) do
             events:RegisterEvent(event)
         end
-        if forever then events:RegisterEvent("SPELLS_CHANGED") end
+        -- Both clients: the every-DoT list is built from the spellbook, so a spell learned or
+        -- swapped by a spec/talent change must rebuild it (the bookSignature check in
+        -- advanceGeneric skips the work when nothing actually changed).
+        events:RegisterEvent("SPELLS_CHANGED")
+        events:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
         events:SetScript("OnEvent", function(_, event, unit)
-            if event == "SPELLS_CHANGED" then rebuildGeneric = true; return end
+            if event == "SPELLS_CHANGED" or event == "PLAYER_SPECIALIZATION_CHANGED" then rebuildGeneric = true; return end
             if event == "ADDON_LOADED" and (secret(unit) or unit ~= "Blizzard_AuraContainer") then return end
             if not started then
                 if event ~= "PLAYER_ENTERING_WORLD" and event ~= "PLAYER_REGEN_ENABLED"
@@ -1198,7 +1202,7 @@ local function describe()
     local ok, _, class = pcall(UnitClass, "player")
     add(string.format("native segments (%s): started %s, master %s, every DoT %s, stack text %s, shown next to plain %s, gate %s, gate in place %s, class %s",
         forever and "Forever" or "Retail", tostring(started), tostring(db.nativeDots ~= false),
-        tostring(db.nativeAllDots == true), tostring(db.nativeStacks == true), tostring(db.nativeShowAll == true),
+        tostring(wantGeneric()), tostring(db.nativeStacks == true), tostring(db.nativeShowAll == true),
         tostring(db.nativeGate == true), tostring(db.nativeGateReplace == true),
         tostring(ok and not secret(class) and class or "?")))
     for _, spec in ipairs(currentSpecs(wantGeneric())) do

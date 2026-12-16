@@ -780,6 +780,26 @@ function ns._namedEnemyKey(sentName)
     return matched
 end
 
+-- Retail can withhold the spell id on a cast event: the snapshot kept from SENT (by cast
+-- GUID) or the player's cast bar names it instead, the same fallback CastPrediction's
+-- castingSpellID and the mana-cost segment use.
+local function eventSpellID(spellID, castGUID)
+    if not isSecret(spellID) and type(spellID) == "number" then return spellID end
+    if not ns.Retail then return nil end
+    if not isSecret(castGUID) and type(castGUID) == "string" then
+        local sent = ns._retailPending[castGUID]
+        if sent and not isSecret(sent.spellID) and type(sent.spellID) == "number" then return sent.spellID end
+    end
+    if type(UnitChannelInfo) == "function" then
+        local ok, _, _, _, _, _, _, _, id = pcall(UnitChannelInfo, "player")
+        if ok and not isSecret(id) and type(id) == "number" then return id end
+    end
+    if type(UnitCastingInfo) == "function" then
+        local ok, _, _, _, _, _, _, _, _, id = pcall(UnitCastingInfo, "player")
+        if ok and not isSecret(id) and type(id) == "number" then return id end
+    end
+end
+
 local function onCastSent(spellID, castGUID, targetName)
     if isSecret(spellID) or type(spellID) ~= "number" then return end
     -- DOT-1: remember who the cast is aimed at while the target is still it.
@@ -826,7 +846,15 @@ local function onCastSent(spellID, castGUID, targetName)
         trace("SENT id " .. tostring(spellID) .. " target=" .. tostring(shown) .. " dynamic=" .. tostring(dynamicTargeting)
             .. " key=" .. tostring(recipient or "none"))
     end
-    pendingCast = { key = recipient, dynamic = dynamicTargeting, spellID = spellID,
+    -- A finisher's combo points read at SENT belong to the selected target; a cast aimed at
+    -- focus/mouseover (recipient is some other unit) cannot be sized by them. Decided here,
+    -- while the selection still is what SENT saw; SUCCEEDED must not re-derive it (the target
+    -- may have changed or died in between).
+    local viaFocusMouse
+    if ns.Retail and recipient then
+        viaFocusMouse = recipient ~= ns.Retail.UnitKey("target") and recipient ~= ns.Retail.UnitKey("softenemy") or nil
+    end
+    pendingCast = { key = recipient, dynamic = dynamicTargeting, spellID = spellID, viaFocusMouse = viaFocusMouse,
         castGUID = not isSecret(castGUID) and castGUID or nil, sentAt = GetTime() }
     if ns.Retail and type(pendingCast.castGUID) == "string" then ns._retailPending[pendingCast.castGUID] = pendingCast end
     comboAtSend = nil
@@ -1237,12 +1265,11 @@ local function onPlayerCast(spellID, castGUID)
         if ns.Retail then
             comboPoints = sent and sent.comboPoints or nil
             comboSource = comboPoints and "read" or "unknown"
-            -- The count read at SENT is the selected target's; a finisher cast at focus or
-            -- mouseover spends that unit's points, which Lua cannot read, so the dot is
-            -- dropped (as with an unknown count) instead of sized by the wrong row.
-            if comboPoints and key and ns.Retail.UnitKey("target") ~= key and ns.Retail.UnitKey("softenemy") ~= key then
-                comboPoints, comboSource = nil, "unknown"
-            end
+            -- A cast SENT saw aimed at focus/mouseover spends that unit's points, which Lua
+            -- cannot read: the dot is dropped (as with an unknown count) instead of sized
+            -- by the selected target's row. Flagged at SENT, so a target change between SENT
+            -- and SUCCEEDED cannot turn a legitimate target cast into a dropped one.
+            if sent and sent.viaFocusMouse then comboPoints, comboSource = nil, "unknown" end
         end
     end
     if not ns.Retail and ns.Amps then
@@ -4106,6 +4133,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, targetName, castGUID, spellID = ...
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         onCastSent(spellID, castGUID, targetName)
 
     elseif event == "UNIT_POWER_FREQUENT" then
@@ -4114,15 +4142,18 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_START" then
         local _, castGUID, spellID = ...
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         if onCastStart(castGUID, spellID) then safeRefresh() end
 
     elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED"
         or event == "UNIT_SPELLCAST_INTERRUPTED" then
         local _, castGUID, spellID = ...
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         if onCastEnded(event, castGUID, spellID) then safeRefresh() end
 
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, castGUID, spellID = ...
+        if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         onCastSucceeded(castGUID, spellID)
         local appliedTo, waiting = onPlayerCast(spellID, castGUID)
         if appliedTo and ns.RogueEffects then ns.RogueEffects.AfterCast(appliedTo, spellID, unitKey) end
