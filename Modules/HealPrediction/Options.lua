@@ -55,10 +55,13 @@ end
 -- total (All healers) leaves no room for the other healers' band, and the heal-over-time rows need the HoT overlay.
 local function othersOn() return not value("allHealers") and value("showOthers") ~= false end
 local function hotsOn() return value("showHots") ~= false end
+local function overhealOn() return value("overheal") == true end
+
 local WHEN = {
     showOthers = function() return not value("allHealers") end,
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
     hotWhole = hotsOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
+    overColor = overhealOn, overOpacity = overhealOn,
 }
 
 local function checkRow(parent, labelText, key, tooltip)
@@ -166,6 +169,14 @@ local function buildSettings(parent)
     y = place(checkRow(parent, "Show a number", "showText",
         "A small ~ number for the direct heal plus your heals over time at the segment's right end, "
         .. "when the amounts are readable."), y)
+    y = place(checkRow(parent, "Show overheal outside the bar", "overheal",
+        "Draws the part of the incoming heal that would go past full health outside the bar's far end, "
+        .. "in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: "
+        .. "it paints outside the bar, over neighbouring nameplates or raid cells."), y)
+    y = place(choiceRow(parent, "Overheal color", "overColor", BIT.Looks.ColorList(),
+        "The color of the overheal drawn past the bar's far end."), y)
+    y = place(sliderRow(parent, "Overheal opacity", "overOpacity", 0, 100, 5, nil,
+        "How strongly the overheal past the bar's far end covers what is behind it."), y)
     y = section(parent, y, "DIAGNOSTICS")
     y = place(buttonRow(parent, "What the client says", "Print", function()
         ns.Probe()

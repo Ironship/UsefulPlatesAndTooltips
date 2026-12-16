@@ -42,6 +42,9 @@ local DEFAULTS = {
     showDrink = true,   -- the mana the drink you are drinking still has to give, on your mana bar
     heightPercent = 100, -- full interior height by default (matches DoTInfo / CastPrediction / Blizzard native)
     showText = true,   -- a small number at the segment's right end ("~120")
+    overheal = false,  -- draw the part past full health outside the bar's far end, in its own color
+    overColor = "cyan",
+    overOpacity = 70,
     debug = false,
 }
 
@@ -137,6 +140,8 @@ local function hideOverlay(o)
     pcall(o.clip.Hide, o.clip)
     if o.others then pcall(o.others.clip.Hide, o.others.clip) end
     if o.hot then pcall(o.hot.clip.Hide, o.hot.clip) end
+    if o.overDirect then pcall(o.overDirect.clip.Hide, o.overDirect.clip) end
+    if o.overHot then pcall(o.overHot.clip.Hide, o.overHot.clip) end
 end
 
 local function usableBar(frame)
@@ -223,6 +228,8 @@ local function keepPlateAbove(o, healthBar)
     raise(o.others, 4)
     raise(o, 6)
     raise(o.hot, 8)
+    raise(o.overHot, 10)
+    raise(o.overDirect, 12)
     o.barStrata, o.barLevel = strata, lvl
 end
 
@@ -244,6 +251,8 @@ local function overlayFor(healthBar, plate)
                 pcall(o.clip.SetParent, o.clip, parent)
                 if o.others then pcall(o.others.clip.SetParent, o.others.clip, parent) end
                 if o.hot then pcall(o.hot.clip.SetParent, o.hot.clip, parent) end
+                if o.overDirect then pcall(o.overDirect.clip.SetParent, o.overDirect.clip, parent) end
+                if o.overHot then pcall(o.overHot.clip.SetParent, o.overHot.clip, parent) end
                 o.parent = parent
                 o.layoutSignature, o.barLevel, o.barStrata = nil, nil, nil
             end
@@ -255,7 +264,12 @@ local function overlayFor(healthBar, plate)
         local others = newLayer(parent, healthBar, isPlate and 4 or 1, false)
         local own = newLayer(parent, healthBar, isPlate and 6 or 2, true)
         local hot = newLayer(parent, healthBar, isPlate and 8 or 3, false)
+        -- Overheal bands (Show overheal): their clips sit past the bar's far end (layoutOverlay
+        -- anchors them), so only the part of each band beyond full health is ever visible.
+        local overHot = newLayer(parent, healthBar, isPlate and 10 or 4, false)
+        local overDirect = newLayer(parent, healthBar, isPlate and 12 or 5, false)
         return { clip = own.clip, bar = own.bar, label = own.label, others = others, hot = hot,
+            overDirect = overDirect, overHot = overHot,
             parent = parent, isPlate = isPlate, unit = nil, height = nil, colors = nil }
     end)
     if not ok or type(built) ~= "table" then return nil end
@@ -296,7 +310,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local reversed = ask(healthBar.GetReverseFill, healthBar) == true
     local signature = width .. ":" .. height .. ":" .. topInset .. ":" .. bottomInset .. ":" .. segmentHeight
         .. ":" .. tostring(fullHeight) .. ":" .. tostring(hasDirectHeal and true or false) .. ":" .. tostring(hasOthers and true or false)
-        .. ":" .. tostring(reversed)
+        .. ":" .. tostring(reversed) .. ":" .. tostring(db().overheal == true)
     local fill = ask(healthBar.GetStatusBarTexture, healthBar)
     if isSecret(fill) then fill = nil end
     local ownFill = ask(o.bar.GetStatusBarTexture, o.bar)
@@ -365,6 +379,34 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         -- When anchored to othersFill/ownFill, clip TOPLEFT already sits at -topInset; only healthFill starts at y = 0.
         sizeBar(o.hot, nil, nil, (hasOthersFill or hasOwnFill) and 0 or -topInset)
     end
+    if o.overDirect then
+        if db().overheal == true and hasFill then
+            -- Clips past the bar's far end: only the part of each band's fill beyond full
+            -- health shows there, in the overheal color. The bars carry the same values as
+            -- the bands inside the bar (presence only, never summed), anchored the same way.
+            for _, layer in ipairs({ o.overDirect, o.overHot }) do
+                layer.clip:ClearAllPoints()
+                if reversed then
+                    layer.clip:SetPoint("TOPRIGHT", healthBar, "TOPLEFT", 0, -topInset)
+                    layer.clip:SetPoint("BOTTOMLEFT", healthBar, "BOTTOMLEFT", -width, bottomInset)
+                else
+                    layer.clip:SetPoint("TOPLEFT", healthBar, "TOPRIGHT", 0, -topInset)
+                    layer.clip:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", width, bottomInset)
+                end
+            end
+            sizeBar(o.overDirect, fill, reversed and "TOPLEFT" or "TOPRIGHT", -topInset)
+            local overAfter = (hasOthersFill and othersFill) or (hasOwnFill and ownFill) or (hasFill and fill or nil)
+            if overAfter then
+                sizeBar(o.overHot, overAfter, reversed and "TOPLEFT" or "TOPRIGHT",
+                    (hasOthersFill or hasOwnFill) and 0 or -topInset)
+            else
+                o.overHot.clip:Hide()
+            end
+        else
+            o.overDirect.clip:Hide()
+            o.overHot.clip:Hide()
+        end
+    end
     o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
     o.reversed = reversed
 end
@@ -402,6 +444,8 @@ local function paintOverlay(o)
     paintLayer(o, db().fillColor, db().fillOpacity, db().fillTexture)
     if o.others then paintLayer(o.others, db().otherColor, db().otherOpacity, db().otherTexture) end
     if o.hot then paintLayer(o.hot, db().hotColor, db().hotOpacity, db().hotTexture) end
+    if o.overDirect then paintLayer(o.overDirect, db().overColor, db().overOpacity, "flat") end
+    if o.overHot then paintLayer(o.overHot, db().overColor, db().overOpacity, "flat") end
 end
 
 -- Feeds one band: the value goes to the status bar untouched (it may be secret); a plain zero hides it.
@@ -469,6 +513,10 @@ local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyo
     end
     setLayer(o.others, maxHealth, everyone)
     setLayer(o.hot, maxHealth, hot)
+    if db().overheal then
+        setLayer(o.overDirect, maxHealth, everyone or incoming)
+        setLayer(o.overHot, maxHealth, hot)
+    end
     setLabel(o, plainZero and 0 or incoming, hot, everyone)
     o.shown = true
 end
@@ -1046,6 +1094,10 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
         setLayer(o.others, maxHealth, everyone)
         local shownHot = settings.showHots ~= false and hot or nil
         setLayer(o.hot, maxHealth, shownHot)
+        if settings.overheal then
+            setLayer(o.overDirect, maxHealth, everyone or incoming)
+            setLayer(o.overHot, maxHealth, shownHot)
+        end
         setLabel(o, incoming, shownHot, everyone)
         o.shown = true
     end)
