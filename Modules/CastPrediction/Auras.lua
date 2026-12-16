@@ -313,8 +313,12 @@ local function percentOf(entry, stacks)
 end
 
 -- Is this entry for this client? The Forever-only ones hold Forever's aura ids and numbers.
+-- On Retail the description read at cast time already includes the player's own buffs (Arcane
+-- Power, Power Infusion), so applying a player entry again would double-count; target debuffs
+-- stay, because the description is context-free and cannot know them.
 function Auras.AppliesHere(entry)
-    if entry.foreverOnly and ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail() then return false end
+    if ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()
+        and (entry.foreverOnly or entry.unit == "player") then return false end
     return true
 end
 
@@ -373,7 +377,7 @@ function Auras.ProbeLines()
         local stacks, unreadable = stacksOf(entry, cache)
         local db = settings()
         local forced = db and db.auraForce and db.auraForce[entry.key] or "auto"
-        local extra = ""
+        local extra = Auras.AppliesHere(entry) and "" or " [not applied on this client]"
         if entry.form then extra = extra .. string.format(" [shapeshift form %d]", entry.form) end
         if entry.talent and ns.Talents and ns.Talents.ByKey then
             local talent = ns.Talents.ByKey(entry.talent)
