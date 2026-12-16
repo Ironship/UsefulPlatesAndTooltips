@@ -1573,7 +1573,10 @@ run = function()
     end
     readBonus()
     readWeapon()
-    if not ns._barsDirty and not isRetail() and ns._statsUnchanged() and (lastRun - ns._lastButtonsRun) < RECHECK then
+    -- Retail included: its text reads are already throttled per spell (the due-cache in
+    -- getEntry), every invalidating event sets _barsDirty (combo points included, via
+    -- RefreshFinishers), and the skip only throttles aura/power stat updates (<= RECHECK stale).
+    if not ns._barsDirty and ns._statsUnchanged() and (lastRun - ns._lastButtonsRun) < RECHECK then
       if BIT.Perf then BIT.Perf.End("SpellDamageInfo.refresh", runStart) end
       return
     end
