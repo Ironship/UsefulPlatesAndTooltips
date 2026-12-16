@@ -21,7 +21,7 @@ local DEFAULTS = {
     player = true,   -- the player frame
     focus = true,
     targettarget = true,
-    pet = true,      -- the pet frame (direct incoming heals; HoTs cast on the pet are not estimated)
+    pet = true,      -- the pet frame (direct incoming heals and your heals over time cast on the pet)
     party = true,    -- classic and compact party frames
     raid = true,     -- raid frames (the compact container)
     nameplates = true, -- accessible nameplates (Blizzard, Plater, Platynator, EllesmereUI, etc.)
@@ -404,6 +404,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
         o.reversed = reversed
         o.vertical = true
+        o.overReady = db().overheal == true and hasFill
         return
     end
     -- Secret-safe: each anchor is the preceding fill's moving right edge; no Lua math on values.
@@ -496,6 +497,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
     o.reversed = reversed
     o.vertical = false
+    o.overReady = db().overheal == true and hasFill
 end
 
 local function paintLayer(layer, color, opacity, textureId)
@@ -581,7 +583,11 @@ local function setLabel(o, incoming, hot, everyone)
         end
         if secretAmount ~= nil then
             if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
-                o.label:SetText("~" .. C_StringUtil.TruncateWhenZero(secretAmount))
+                -- "~" is prepended in Lua: if the client refuses to concatenate its secret
+                -- string, fall back to the bare number rather than failing the overlay.
+                local formatted = C_StringUtil.TruncateWhenZero(secretAmount)
+                local okJoin, text = pcall(function() return "~" .. formatted end)
+                if okJoin then o.label:SetText(text) else pcall(o.label.SetText, o.label, formatted) end
             else
                 o.label:SetFormattedText("~%.0f", secretAmount)
             end
@@ -606,7 +612,7 @@ local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyo
     end
     setLayer(o.others, maxHealth, everyone)
     setLayer(o.hot, maxHealth, hot)
-    if db().overheal then
+    if o.overReady then
         setLayer(o.overDirect, maxHealth, everyone or incoming)
         setLayer(o.overHot, maxHealth, hot)
     end
@@ -1201,7 +1207,7 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
         setLayer(o.others, maxHealth, everyone)
         local shownHot = settings.showHots ~= false and hot or nil
         setLayer(o.hot, maxHealth, shownHot)
-        if settings.overheal then
+        if o.overReady then
             setLayer(o.overDirect, maxHealth, everyone or incoming)
             setLayer(o.overHot, maxHealth, shownHot)
         end

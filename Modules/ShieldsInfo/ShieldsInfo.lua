@@ -313,7 +313,9 @@ local function overlayFor(healthBar)
     local b = CreateFrame("StatusBar", nil, healthBar)
     b:SetAllPoints(healthBar)
     local level = ask(healthBar.GetFrameLevel, healthBar)
-    b:SetFrameLevel((type(level) == "number" and level or 0) + 1)
+    -- type() cannot reveal a combat-secret number, so ask isSecret explicitly before + 1.
+    if isSecret(level) or type(level) ~= "number" or level ~= level then level = 0 end
+    b:SetFrameLevel(level + 1)
     styleOverlay(b)
     -- The frame's own HealthBarMask keeps the fill inside the visible bar.
     if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(b, healthBar, true) end

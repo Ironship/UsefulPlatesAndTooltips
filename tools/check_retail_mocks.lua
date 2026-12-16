@@ -310,7 +310,7 @@ do
             SetReverseFill = function(self, value) self.reverseFill = value end,
             GetReverseFill = function(self) return self.reverseFill end,
             SetScript = function(self, event, callback) self.scripts[event] = callback end,
-            CreateFontString = function() return widget() end,
+            CreateFontString = function(self) local f = widget(self); self.fontString = f; return f end,
             CreateTexture = function() return widget() end,
             CreateAnimationGroup = function() return widget() end,
             CreateAnimation = function() return widget() end,
@@ -331,7 +331,8 @@ do
         frames[#frames + 1] = f
         return f
     end
-    _G.issecretvalue = function() return false end
+    local SECRET = setmetatable({}, { __index = function() error("secret read") end })
+    _G.issecretvalue = function(v) return v == SECRET end
     _G.GetTime = function() return 100 end
     _G.GetBuildInfo = function() return "12.1.7.71423", "", "", 120107 end
     _G.SlashCmdList = {}
@@ -377,7 +378,7 @@ do
         ShouldRun = function() return true end,
         Say = function() end,
         IsRetail = function() return true end,
-        IsSecret = function() return false end,
+        IsSecret = function(v) return v == SECRET end,
         SafeCall = function(fn, ...)
             if type(fn) ~= "function" then return nil end
             local ok, v = pcall(fn, ...)
@@ -429,8 +430,10 @@ do
     end
 
     -- Vertical bar: clips anchor on the fill's moving top edge (BOTTOMLEFT at TOPLEFT),
-    -- and the overheal clip sits past the bar's top end.
+    -- and the overheal clip sits past the bar's top end. A stubbed HoT band shows the
+    -- over-hot clip too so its anchor is checked as well.
     settings.overheal = true
+    heal.Hots = { AmountFor = function() return 300 end }
     local vBar = widget()
     vBar.orientation, vBar.width, vBar.height = "VERTICAL", 20, 126
     heal.UpdateBar("target", vBar, true)
@@ -450,6 +453,15 @@ do
     eq(overBar.reverseFill, false, "vertical: overheal bar fills upward")
     eq(hasPoint(overBar, "BOTTOMLEFT", "TOPLEFT"), true, "vertical: overheal bar anchored at the fill top edge")
     eq(hasPoint(overBar, "BOTTOMLEFT", "BOTTOMLEFT"), false, "vertical: overheal bar not anchored at the fill bottom")
+    -- Over-hot clip (children[4]) sits past the top end and its bar grows from the preceding
+    -- band's moving edge (the fill's top), never from its static bottom.
+    local overHotClip = vBar.children[4]
+    eq(overHotClip.shown, true, "vertical: over-hot clip shown with a HoT band")
+    local overHotBar = overHotClip.children[1]
+    eq(overHotBar.orientation, "VERTICAL", "vertical: over-hot bar orientation")
+    eq(overHotBar.reverseFill, false, "vertical: over-hot bar fills upward")
+    eq(hasPoint(overHotBar, "BOTTOMLEFT", "TOPLEFT"), true, "vertical: over-hot bar at the fill top edge")
+    eq(hasPoint(overHotBar, "BOTTOMLEFT", "BOTTOMLEFT"), false, "vertical: over-hot bar not at the fill bottom")
 
     -- Vertical bar filling downward: clips and bars follow the bottom moving edge instead.
     local vRevBar = widget()
@@ -477,6 +489,18 @@ do
     offBar.orientation, offBar.width, offBar.height = "HORIZONTAL", 126, 20
     heal.UpdateBar("target", offBar, true)
     eq(offBar.children[5].shown, false, "overheal off: beyond-end clip hidden")
+
+    -- Secret direct-heal reading (combat): the number still shows through the
+    -- TruncateWhenZero string, "~"-prefixed when Lua can join it, without failing the overlay.
+    heal.Hots = nil
+    _G.UnitGetIncomingHeals = function() return SECRET end
+    _G.C_StringUtil = { TruncateWhenZero = function() return "400" end }
+    local secBar = widget()
+    secBar.orientation, secBar.width, secBar.height = "HORIZONTAL", 126, 20
+    heal.UpdateBar("target", secBar, true)
+    local secLabel = secBar.children[2].children[1].fontString
+    eq(secLabel ~= nil and secLabel.shown, true, "secret label: shown")
+    eq(secLabel.text, "~400", "secret label: ~number from TruncateWhenZero")
 end
 
 print("check_retail_mocks (sdi compute + heal layouts): ok")
