@@ -164,13 +164,34 @@ local function settingsChanged(applied, tbl, keys, extra1, extra2)
   return { values = values, extra1 = extra1, extra2 = extra2 }
 end
 
--- The resource word for a power type: localized through L's POWER_* fields when L is given, English otherwise.
+-- The resource word for a power type: localized through L's POWER_* fields for the four
+-- classic resources when L is given, English otherwise. The other resources (holy power,
+-- soul shards, chi, ...) are named from Enum.PowerType at runtime, never by number, so a
+-- per-cost label cannot call them "mana".
+local POWER_WORDS
+local function powerWords()
+  if POWER_WORDS then return POWER_WORDS end
+  POWER_WORDS = {}
+  local words = { Mana = "mana", Rage = "rage", Focus = "focus", Energy = "energy",
+    ComboPoints = "combo points", Runes = "runes", RunicPower = "runic power",
+    SoulShards = "soul shards", HolyPower = "holy power", Maelstrom = "maelstrom",
+    Chi = "chi", Insanity = "insanity", ArcaneCharges = "arcane charges",
+    Fury = "fury", Pain = "pain", Essence = "essence", LunarPower = "lunar power" }
+  local enum = Enum and Enum.PowerType
+  if type(enum) == "table" then
+    for name, word in pairs(words) do
+      local value = enum[name]
+      if type(value) == "number" then POWER_WORDS[value] = word end
+    end
+  end
+  return POWER_WORDS
+end
+
 function BIT.PowerWord(powerType, L)
   local key = powerType == 1 and "POWER_RAGE" or powerType == 2 and "POWER_FOCUS"
-    or powerType == 3 and "POWER_ENERGY" or "POWER_MANA"
-  if L and type(L[key]) == "string" then return L[key] end
-  if powerType == 1 then return "rage" elseif powerType == 2 then return "focus"
-  elseif powerType == 3 then return "energy" else return "mana" end
+    or powerType == 3 and "POWER_ENERGY" or powerType == 0 and "POWER_MANA" or nil
+  if key and L and type(L[key]) == "string" then return L[key] end
+  return powerWords()[powerType] or "mana"
 end
 
 -- The spell's own resource costs as the client states them, or nil when the spell id is not a number, the

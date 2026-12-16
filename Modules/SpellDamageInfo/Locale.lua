@@ -598,13 +598,11 @@ function Format.JudgementLine(j, L)
   return { string.format(L.JUDGEMENT_LINE, rangeText(j.direct, L)), DAMAGE_COLOR[1], DAMAGE_COLOR[2], DAMAGE_COLOR[3] }
 end
 
--- The client's power type number -> the resource word of the efficiency line.
+-- The client's power type number -> the resource word of the efficiency line. Core/Init.lua
+-- (loaded first in both TOCs) is the single implementation; this only forwards to it.
 local function powerWord(powerType, L)
   if BIT and type(BIT.PowerWord) == "function" then return BIT.PowerWord(powerType, L) end
-  if powerType == 1 then return L.POWER_RAGE or "rage" end
-  if powerType == 2 then return L.POWER_FOCUS or "focus" end
-  if powerType == 3 then return L.POWER_ENERGY or "energy" end
-  return L.POWER_MANA or "mana"
+  return "mana"
 end
 
 -- The efficiency line for a view and the spell's resource cost: damage, healing or absorb per point of
