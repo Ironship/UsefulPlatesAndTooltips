@@ -7,6 +7,7 @@
 -- none) with the bar at .Health.
 local _, BIT = ...
 local Plate = BIT.Plate
+if not Plate then return end
 local read = Plate.Read
 
 -- A unit frame only counts while it is on screen: without a target it is hidden, and Blizzard's frame answers.

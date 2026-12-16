@@ -9,6 +9,7 @@
 -- on screen, with its own width and height, so the marks go there and not on Blizzard's bar underneath.
 local _, BIT = ...
 local Plate = BIT.Plate
+if not Plate then return end
 local read = Plate.Read
 
 local hydraLoaded, hydraCheckedAt = nil, -100
@@ -29,14 +30,14 @@ Plate.RegisterUnitFrameSource("HydraUI", function(_, part)
   local hydra = _G["HydraUI " .. part]
   if type(hydra) ~= "table" or not loaded() then return end
   if read(hydra.IsForbidden, hydra) == true or read(hydra.IsVisible, hydra) ~= true then return end
-  local bar = hydra.Health
+  local bar = read(function() return hydra.Health end)
   if type(bar) ~= "table" or read(bar.IsForbidden, bar) == true then return end
   return hydra, bar, nil
 end)
 
 Plate.RegisterPlateBarSource("HydraUI", function(plate)
-  local hydra = type(plate) == "table" and plate._unitFrame
+  local hydra = type(plate) == "table" and read(function() return plate._unitFrame end)
   if type(hydra) ~= "table" or not loaded() then return end
-  local bar = hydra.Health
+  local bar = read(function() return hydra.Health end)
   if Plate.VisibleHealthBar(bar) then return bar, "HydraUI._unitFrame.Health" end
 end)
