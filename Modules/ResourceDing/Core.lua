@@ -321,7 +321,7 @@ function Addon.GetResourceState()
   -- The display is trusted only after a native redraw that really repainted:
   -- when the native body early-returns (its maximum is gone) the highlights
   -- are stale for whichever target the UI last drew.
-  if current == nil and resource.comboPoints and isClassic() and comboDisplayReady
+  if current == nil and resource.comboPoints and comboDisplayReady
       and nativeCanRepaintCombo() then
     current = displayedComboPoints()
   end
@@ -595,6 +595,7 @@ SlashCmdList.RESOURCEDING = function(message)
       print("  UnitPower " .. show(UnitPower("player", resource.power))
         .. "  UnitPowerMax " .. show(UnitPowerMax("player", resource.power)))
     end
+    print("  UnitPowerType " .. show(type(UnitPowerType) == "function" and UnitPowerType("player") or nil))
     if type(GetComboPoints) == "function" then
       print("  GetComboPoints " .. show(GetComboPoints("player", "target"))
         .. "  MAX_COMBO_POINTS " .. tostring(MAX_COMBO_POINTS))

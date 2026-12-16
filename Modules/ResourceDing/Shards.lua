@@ -227,9 +227,10 @@ function Addon.CheckShards(silent)
   if not (Addon.db and forWarlock()) then return end
   local n, maximum = shardCount()
   if n == nil then
-    -- An unreadable interval proves no gain and must not leave stale diamonds.
-    count, lastMaximum = nil, nil
-    Addon.RefreshShards()
+    -- An unreadable interval proves no gain and must not leave stale diamonds, so the row
+    -- hides; the count itself is kept, like CheckPower's latch on an unknown reading, so a
+    -- gain made while the count was secret still dings when it becomes readable again.
+    hide()
     return
   end
   local before = count
