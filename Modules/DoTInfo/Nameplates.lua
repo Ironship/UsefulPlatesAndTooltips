@@ -89,7 +89,7 @@ local findHealthBar = BIT.Plate.HealthBar
 -- Nameplate display
 ---------------------------------------------------------------------------
 
-local widgetsByPlate = {} -- Blizzard nameplate frame -> our widgets
+local widgetsByPlate = setmetatable({}, { __mode = "k" }) -- Blizzard nameplate frame -> our widgets
 
 local function coverSpan(texture, span)
     texture:SetPoint("TOPLEFT", span, "TOPLEFT")
@@ -344,11 +344,79 @@ local function applyStyle(w, db)
 end
 
 local function hideWidgets(w)
+    if w.hidden then return end
+    w.hidden = true
     w.displayDamage = 0
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate) end
     w.marker:Hide()
     w.iconWindow:Hide()
     w.iconArmed = nil
+end
+
+local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
+    w.marker:SetMinMaxValues(0, maxHealth)
+    w.marker:SetValue(total)
+    -- Aura-gated segments (RogueAuras.lua): where each DoT segment sits, and which of them its aura-gated twin draws.
+    local gateApi = ns.RogueNative
+    local items = gateApi and gateApi.Covers and (w.gateItems or {}) or nil
+    if items then
+        w.gateItems = items
+        for _, item in pairs(items) do item.damage = 0 end
+    end
+    local running = 0
+    for i = 1, #w.segments do
+        local segment = w.segments[i]
+        local entry = i <= count and entries[i] or nil
+        local covered = false
+        if i <= count then
+            if items and not daylightTint and not iconOnly and entry.name then
+                local item = items[entry.name]
+                if not item then
+                    item = {}
+                    items[entry.name] = item
+                end
+                item.offset, item.damage = running, entry.damage
+                -- An estimate made while casting has no aura yet (the twin is shown by the game only once the
+                -- DoT lands): keep drawing it.
+                covered = not entry.provisional and gateApi.Covers(w.plate, entry.name)
+            end
+            running = running + entry.damage
+            -- The last segment also covers any DoTs beyond MAX_SEGMENTS.
+            if i == count then running = total end
+            local color = ns.dotColor(entry, db.plateDotColors)
+            segment.texture:SetVertexColor(color[1], color[2], color[3], db.plateFillOpacity / 100)
+            segment.bar:SetMinMaxValues(0, maxHealth)
+            segment.bar:SetValue(running)
+            segment.idle = false
+            segment.texture:SetShown(not covered)
+            segment.divider:SetShown(db.segmentDividers and i < count or false)
+            if segment.refresh then
+                segment.refresh:SetShown(entry.refreshDue and db.refreshCue ~= false or false)
+            end
+        elseif not segment.idle then
+            segment.idle = true
+            segment.bar:SetMinMaxValues(0, 1)
+            segment.bar:SetValue(0)
+            segment.texture:Hide()
+            segment.divider:Hide()
+            if segment.refresh then segment.refresh:Hide() end
+        end
+    end
+    if items then gateApi.SetPlan(w.plate, items, w.reverse) end
+    local anyDue = false
+    if not perDot and db.refreshCue ~= false then
+        for i = 1, #entries do
+            if entries[i].refreshDue then anyDue = true; break end
+        end
+    end
+    if w.refresh then w.refresh:SetShown(anyDue) end
+    local lethal = ns.lethalDamage and ns.lethalDamage(entries, false) or total
+    w.iconBar:SetMinMaxValues(0, health)
+    w.iconBar:SetValue(lethal)
+    if w.swing and db.swingKill then
+        local swingTotal = unit ~= nil and (ns.lethalDamage and ns.lethalDamage(entries, true) or total) or lethal
+        ns.SwingIcon.Draw(w.swing, health, swingTotal)
+    end
 end
 
 -- Draws one plate's widgets. maxHealth and health may be secret (real plates) or plain (the options preview):
@@ -358,62 +426,12 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
     applyStyle(w, db)
     local perDot = db.plateDotColors ~= "single"
     local count = perDot and math.min(#entries, MAX_SEGMENTS) or 0
-    local ok = pcall(function()
-        w.marker:SetMinMaxValues(0, maxHealth)
-        w.marker:SetValue(total)
-        -- Aura-gated segments (RogueAuras.lua): where each DoT segment sits, and which of them its aura-gated twin draws.
-        local gateApi = ns.RogueNative
-        local items = gateApi and gateApi.Covers and (w.gateItems or {}) or nil
-        if items then
-            w.gateItems = items
-            for _, item in pairs(items) do item.damage = 0 end
-        end
-        local running = 0
-        for i, segment in ipairs(w.segments) do
-            local entry = entries[i]
-            local covered = false
-            if i <= count then
-                if items and not daylightTint and not iconOnly and entry.name then
-                    local item = items[entry.name]
-                    if not item then
-                        item = {}
-                        items[entry.name] = item
-                    end
-                    item.offset, item.damage = running, entry.damage
-                    -- An estimate made while casting has no aura yet (the twin is shown by the game only once the
-                    -- DoT lands): keep drawing it.
-                    covered = not entry.provisional and gateApi.Covers(w.plate, entry.name)
-                end
-                running = running + entry.damage
-                -- The last segment also covers any DoTs beyond MAX_SEGMENTS.
-                if i == count then running = total end
-                local color = ns.dotColor(entry, db.plateDotColors)
-                segment.texture:SetVertexColor(color[1], color[2], color[3], db.plateFillOpacity / 100)
-            end
-            segment.bar:SetMinMaxValues(0, maxHealth)
-            segment.bar:SetValue(i <= count and running or total)
-            segment.texture:SetShown(i <= count and not covered)
-            segment.divider:SetShown(db.segmentDividers and i < count or false)
-            if segment.refresh then
-                segment.refresh:SetShown(i <= count and entry and entry.refreshDue and db.refreshCue ~= false or false)
-            end
-        end
-        if items then gateApi.SetPlan(w.plate, items, w.reverse) end
-        local anyDue = false
-        if db.refreshCue ~= false then
-            for _, entry in ipairs(entries) do
-                if entry.refreshDue then anyDue = true break end
-            end
-        end
-        if w.refresh then w.refresh:SetShown(anyDue and not perDot) end
-        w.iconBar:SetMinMaxValues(0, health)
-        w.iconBar:SetValue(ns.lethalDamage and ns.lethalDamage(entries, false) or total)
-        if w.swing then ns.SwingIcon.Draw(w.swing, health, ns.lethalDamage and ns.lethalDamage(entries, unit ~= nil) or total) end
-    end)
+    local ok = pcall(drawPlateBody, w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
     if not ok then
         hideWidgets(w)
         return false
     end
+    w.hidden = false
     local showMarker = db.showMarkers and not iconOnly and not daylightTint
     w.marker:SetShown(showMarker)
     w.displayDamage = showMarker and total or 0
@@ -577,7 +595,7 @@ end
 
 local function refreshPlates()
     local db = ns.db
-    wipe(seenPlates)
+    for k in pairs(seenPlates) do seenPlates[k] = nil end
     if db and previewPlate and previewState then
         seenPlates[previewPlate.plate] = true
         updatePreviewPlate(db)

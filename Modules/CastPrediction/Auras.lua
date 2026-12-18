@@ -168,23 +168,57 @@ local function plainNumber(v)
     return not isSecret(v) and type(v) == "number" and v or nil
 end
 
+local function noteAura(found, mine, id, name, stacks, own)
+    if id then
+        found[id] = stacks
+        if own then mine[id] = true end
+    end
+    if name then
+        found[name] = stacks
+        if own then mine[name] = true end
+    end
+end
+
+local function clearTable(t)
+    for k in pairs(t) do t[k] = nil end
+end
+
+local scanCache = {} -- [unit..":d"|":b"] = { found = {}, mine = {}, unreadable = false, at = nil, ok = true }
+
+function Auras.Invalidate(unit)
+    if not unit then
+        for _, entry in pairs(scanCache) do entry.at = nil end
+        return
+    end
+    local b = scanCache[unit .. ":b"]
+    if b then b.at = nil end
+    local d = scanCache[unit .. ":d"]
+    if d then d.at = nil end
+end
+
 -- { [spellID or name] = stacks } for the unit's buffs (debuff=false) or debuffs, a set of the keys that are
 -- yours (applied by the player or the pet), plus `unreadable` when the client refused to answer (a secret
--- value): the caller then applies nothing.
+-- value): the caller then applies nothing. Cached per (unit, debuff) for the current GetTime() frame and
+-- invalidated by UNIT_AURA / PLAYER_TARGET_CHANGED.
 local function scan(unit, debuff)
-    local found, mine, unreadable = {}, {}, false
+    local cacheKey = unit .. (debuff and ":d" or ":b")
+    local now = type(GetTime) == "function" and GetTime() or nil
+    local slot = scanCache[cacheKey]
+    if slot and now ~= nil and slot.at == now then
+        if not slot.ok then return nil, true end
+        return slot.found, slot.unreadable, slot.mine
+    end
+    if not slot then
+        slot = { found = {}, mine = {}, unreadable = false, at = nil, ok = false }
+        scanCache[cacheKey] = slot
+    else
+        clearTable(slot.found)
+        clearTable(slot.mine)
+        slot.unreadable, slot.ok = false, false
+    end
+    local found, mine, unreadable = slot.found, slot.mine, false
     local modern = C_UnitAuras and (debuff and type(C_UnitAuras.GetDebuffDataByIndex) == "function"
         or type(C_UnitAuras.GetBuffDataByIndex) == "function")
-    local function note(id, name, stacks, own)
-        if id then
-            found[id] = stacks
-            if own then mine[id] = true end
-        end
-        if name then
-            found[name] = stacks
-            if own then mine[name] = true end
-        end
-    end
     for i = 1, 40 do
         if modern then
             local fn = debuff and C_UnitAuras.GetDebuffDataByIndex or C_UnitAuras.GetBuffDataByIndex
@@ -215,14 +249,20 @@ local function scan(unit, debuff)
             local own = (not isSecret(source) and source == "player")
                 or (not isSecret(aura.isFromPlayerOrPlayerPet) and aura.isFromPlayerOrPlayerPet == true)
             if isSecret(source) and not own then unreadable = true end
-            note(id, name, stacks, own)
+            noteAura(found, mine, id, name, stacks, own)
         else
             local fn = debuff and UnitDebuff or UnitBuff
-            if type(fn) ~= "function" then return nil end
+            if type(fn) ~= "function" then
+                slot.at, slot.ok = now, false
+                return nil
+            end
             -- UnitBuff/UnitDebuff: name, icon, count, type, duration, expiration, source,
             -- stealable, nameplateShowPersonal, spellId (pcall adds the ok first).
             local ok, name, _, count, _, _, _, source, _, _, id = pcall(fn, unit, i)
-            if not ok then return nil end
+            if not ok then
+                slot.at, slot.ok = now, false
+                return nil
+            end
             if isSecret(name) then
                 unreadable = true
             elseif name == nil then
@@ -231,11 +271,12 @@ local function scan(unit, debuff)
                 if isSecret(id) or isSecret(count) then unreadable = true end
                 local stacks = plainNumber(count)
                 if stacks == nil or stacks < 1 then stacks = 1 end
-                note(plainNumber(id), type(name) == "string" and name or nil, stacks,
+                noteAura(found, mine, plainNumber(id), type(name) == "string" and name or nil, stacks,
                     not isSecret(source) and source == "player")
             end
         end
     end
+    slot.unreadable, slot.ok, slot.at = unreadable, true, now
     return found, unreadable, mine
 end
 Auras.Scan = scan
@@ -262,8 +303,13 @@ local function namesOf(entry)
     return names
 end
 
+local function lookupStacks(found, mine, own, k)
+    local stacks = found[k]
+    if stacks and (not own or (mine and mine[k])) then return stacks end
+end
+
 -- The stacks of one entry's aura on its unit, or nil when no API answers at all.
-local function stacksOf(entry, cache)
+local function stacksOf(entry)
     if entry.form then
         -- Shapeshift forms are not auras: GetShapeshiftFormID names the active one (SpellShapeshiftForm id:
         -- 1 Cat, 5 Bear, 8 Dire Bear, 31 Moonkin Form); 0 or another form is not this entry.
@@ -272,26 +318,19 @@ local function stacksOf(entry, cache)
         if not ok or isSecret(form) then return nil, true end
         return tonumber(form) == entry.form and 1 or 0, false
     end
-    local key = entry.unit .. (entry.debuff and ":d" or ":b")
-    local found, unreadable, mine
-    local cached = cache[key]
-    if cached then
-        found, unreadable, mine = cached[1], cached[2], cached[3]
-    else
-        found, unreadable, mine = scan(entry.unit, entry.debuff)
-        cache[key] = { found, unreadable, mine }
-    end
+    local found, unreadable, mine = scan(entry.unit, entry.debuff)
     if not found then return nil, true end
-    local function lookup(k)
-        local stacks = found[k]
-        if stacks and (not entry.own or (mine and mine[k])) then return stacks end
+    local own = entry.own
+    local ids = entry.ids
+    if ids then
+        for i = 1, #ids do
+            local stacks = lookupStacks(found, mine, own, ids[i])
+            if stacks then return stacks end
+        end
     end
-    for _, id in ipairs(entry.ids or {}) do
-        local stacks = lookup(id)
-        if stacks then return stacks end
-    end
-    for _, name in ipairs(namesOf(entry)) do
-        local stacks = lookup(name)
+    local names = namesOf(entry)
+    for i = 1, #names do
+        local stacks = lookupStacks(found, mine, own, names[i])
         if stacks then return stacks end
     end
     return 0, unreadable
@@ -330,17 +369,18 @@ function Auras.AppliesHere(entry)
 end
 
 -- Multiplication, not addition: Arcane Power multiplies, a taken-debuff multiplies again.
--- Returns multiplier (1 when nothing applies), percent-ish total for the trace, and a note.
-function Auras.MultiplierFor(name, school, class, spellID)
+-- Returns multiplier (1 when nothing applies), percent-ish total for the trace, and a note (when wantNotes is true).
+function Auras.MultiplierFor(name, school, class, spellID, wantNotes)
     local db = settings()
     if db and db.useAuras == false then return 1, 0 end
     local list = Auras.LIST
-    local mult, notes, unknown = 1, {}, false
-    local cache, usedGroups = {}, {}
+    local mult, notes, unknown = 1, wantNotes and {} or nil, false
+    local usedGroups
     local matchSpell = ns.Talents and ns.Talents.MatchesSpell
-    for _, entry in ipairs(list) do
+    for i = 1, #list do
+        local entry = list[i]
         if not (db and db.auraForce and db.auraForce[entry.key] == "off")
-            and not (entry.group and usedGroups[entry.group]) and Auras.AppliesHere(entry) then
+            and not (entry.group and usedGroups and usedGroups[entry.group]) and Auras.AppliesHere(entry) then
             local applies = false
             if entry.spells or entry.spellIds then
                 if matchSpell then
@@ -355,7 +395,7 @@ function Auras.MultiplierFor(name, school, class, spellID)
             if applies and entry.notSpells and type(name) == "string" and entry.notSpells[name] then applies = false end
             if applies and entry.verify then applies = false end
             if applies then
-                local stacks, unreadable = stacksOf(entry, cache)
+                local stacks, unreadable = stacksOf(entry)
                 if unreadable then unknown = true end
                 if stacks and stacks > 0 then
                     local percent = percentOf(entry, stacks)
@@ -363,15 +403,20 @@ function Auras.MultiplierFor(name, school, class, spellID)
                         unknown = true
                     elseif percent > 0 then
                         mult = mult * (1 + percent)
-                        if entry.group then usedGroups[entry.group] = true end
-                        notes[#notes + 1] = string.format("%s%s +%.0f%%", entry.en,
-                            stacks > 1 and (" x" .. stacks) or "", percent * 100)
+                        if entry.group then
+                            if not usedGroups then usedGroups = {} end
+                            usedGroups[entry.group] = true
+                        end
+                        if notes then
+                            notes[#notes + 1] = string.format("%s%s +%.0f%%", entry.en,
+                                stacks > 1 and (" x" .. stacks) or "", percent * 100)
+                        end
                     end
                 end
             end
         end
     end
-    return mult, mult - 1, table.concat(notes, ", "), unknown
+    return mult, mult - 1, notes and table.concat(notes, ", ") or "", unknown
 end
 
 -- The probe: what is readable right now for each entry (own unit and target), stacks included.
@@ -379,9 +424,9 @@ function Auras.ProbeLines()
     local lines = {}
     lines[#lines + 1] = "auras: " .. (type(C_UnitAuras) == "table" and "C_UnitAuras"
         or (type(UnitBuff) == "function" and "UnitBuff/UnitDebuff") or "no aura API")
-    local cache = {}
+    Auras.Invalidate()
     for _, entry in ipairs(Auras.LIST) do
-        local stacks, unreadable = stacksOf(entry, cache)
+        local stacks, unreadable = stacksOf(entry)
         local db = settings()
         local forced = db and db.auraForce and db.auraForce[entry.key] or "auto"
         local extra = Auras.AppliesHere(entry) and "" or " [not applied on this client]"

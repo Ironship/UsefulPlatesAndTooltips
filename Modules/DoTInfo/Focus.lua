@@ -60,16 +60,27 @@ local SLOW_LAYER_MS = 10
 -- and counting them pulled it out of the focus frame's layer. Edit Mode keeps a hidden selection frame (MEDIUM,
 -- level 1000) under every Blizzard unit frame whose own art is LOW, and the marker followed it into the strata of the
 -- world map, above the map's art.
-local function topLayer(root)
-    local bestStrata, bestLevel, visited, sawSecret = "BACKGROUND", 0, 0, false
-    local function visit(frame, depth)
+local topLayer
+do
+    local bestStrata, bestLevel, visited, sawSecret
+    local visit
+    local function visitChildren(depth, okC, ...)
+        if not okC then return end
+        local n = select("#", ...)
+        for i = 1, n do
+            if visited > MAX_LAYER_FRAMES then break end
+            visit(select(i, ...), depth + 1)
+        end
+    end
+    visit = function(frame, depth)
+        if type(frame) ~= "table" then return end
         visited = visited + 1
         if visited > MAX_LAYER_FRAMES then return end
         if BIT.OwnOverlays and BIT.OwnOverlays[frame] then return end -- our own mark on the bar is not the frame's art
         if depth > 0 then
             -- hidden only when the client says so: an unreadable or secret answer counts as shown
-            local okShown, shown = pcall(frame.IsShown, frame)
-            if okShown and not isSecret(shown) and shown == false then return end
+            local okShown, isShown = pcall(frame.IsShown, frame)
+            if okShown and not isSecret(isShown) and isShown == false then return end
         end
         -- Some of Blizzard's frames report a secret strata/level; note it so updateLayering adds a margin above them.
         local okS, strata = pcall(frame.GetFrameStrata, frame)
@@ -84,18 +95,15 @@ local function topLayer(root)
         else
             sawSecret = true
         end
-        if depth < 6 then
-            local okC, children = pcall(function() return { frame:GetChildren() } end)
-            if okC then
-                for _, child in ipairs(children) do
-                    if visited > MAX_LAYER_FRAMES then break end
-                    visit(child, depth + 1)
-                end
-            end
+        if depth < 6 and type(frame.GetChildren) == "function" then
+            visitChildren(depth, pcall(frame.GetChildren, frame))
         end
     end
-    visit(root, 0)
-    return bestStrata, bestLevel, visited, sawSecret
+    topLayer = function(root)
+        bestStrata, bestLevel, visited, sawSecret = "BACKGROUND", 0, 0, false
+        visit(root, 0)
+        return bestStrata, bestLevel, visited, sawSecret
+    end
 end
 
 -- The frame that holds `bar`: its topmost ancestor below UIParent.
@@ -159,26 +167,25 @@ end
 -- the Forever unit frames. The first DoT on the focus comes in a fight, so the widgets are made and hung on the bar
 -- before that, whenever it is safe (as the target frame's marker is at login). Hidden until there is something to show.
 local function prepare()
-    if InCombatLockdown() then return end
-    local _, bar = BIT.Plate.UnitFrame("focus")
-    if type(bar) ~= "table" then return end
+    local frameHost, bar = BIT.Plate.UnitFrame("focus")
+    if InCombatLockdown() or type(bar) ~= "table" then return frameHost, bar end
     local hang = ns.db.markerParent ~= "screen" and bar or nil
-    if widgets and widgets.healthBar == bar and widgets.hungOn == hang then return end
+    if widgets and widgets.healthBar == bar and widgets.hungOn == hang then return frameHost, bar end
     -- the first call only makes the widgets, the second moves the marker onto the bar
     widgets = ns.barMarker.widgetsFor(host, bar, hang)
     if widgets.hungOn ~= hang then widgets = ns.barMarker.widgetsFor(host, bar, hang) end
     widgets.pinned = true
     hide()
+    return frameHost, bar
 end
 
 local function refresh()
     local db = ns.db
     if not db or not ns.barMarker then return end
     if db.focusMode == "off" then return hide() end
-    prepare()
+    local frameHost, bar = prepare()
     local okExists, exists = pcall(UnitExists, "focus")
     if not okExists or isSecret(exists) or not exists or dead() then return hide() end
-    local frameHost, bar = BIT.Plate.UnitFrame("focus")
     if type(bar) ~= "table" or not shown(bar) then return hide() end
     if BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(frameHost or bar, topStrata) then

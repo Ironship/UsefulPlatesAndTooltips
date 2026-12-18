@@ -86,7 +86,8 @@ local tonumber, floor = tonumber, math.floor
 
 -- Lower case by hand: string.lower and the %a/%d classes follow the process's C locale, and
 -- under a code-page locale they would treat the bytes of UTF-8 letters as letters too.
-local function asciiLower(c) return string.char(c:byte() + 32) end
+local ASCII_LOWER = {}
+for b = 65, 90 do ASCII_LOWER[string.char(b)] = string.char(b + 32) end
 
 -- A number as it looks after normalisation (thousand separators removed, "." as decimal point).
 local NUM = "[0-9]+%.?[0-9]*"
@@ -363,9 +364,11 @@ local function prepare(text, lang)
   t = gsub(t, "|c[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]", "")
   t = gsub(t, "|r", "")
   t = replaceFormulas(t)
-  t = gsub(t, "[A-Z]", asciiLower)
-  for _, code in ipairs(order) do
-    if packs[code].lower then t = packs[code].lower(t) end
+  t = gsub(t, "[A-Z]", ASCII_LOWER)
+  if find(t, "[\128-\255]") then
+    for _, code in ipairs(order) do
+      if packs[code].lower then t = packs[code].lower(t) end
+    end
   end
   if not packs[lang] then lang = detectLanguage(t) end
   local pack = packs[lang]
@@ -386,7 +389,7 @@ function Parser.TextLanguage(text, lang)
   end
   local pack = packs[lang]
   if not pack or lang == BASE or type(text) ~= "string" then return lang end
-  local t = " " .. gsub(gsub(text, "[\r\n]+", " "), "[A-Z]", asciiLower) .. " "
+  local t = " " .. gsub(gsub(text, "[\r\n]+", " "), "[A-Z]", ASCII_LOWER) .. " "
   if hasAny(t, packs[BASE].words) and not hasAny(t, pack.words) then return BASE end
   return lang
 end
@@ -409,10 +412,7 @@ local function drainsMana(raw)
   return false
 end
 
-function Parser.Parse(text, lang)
-  if type(text) ~= "string" or text == "" then return nil, "empty" end
-  local t
-  t, lang = prepare(text, lang)
+local function parsePrepared(t, lang)
   local pack = packs[lang]
   t = gsub(t, NUM .. " ?%%", " pct ")
 
@@ -555,14 +555,16 @@ function Parser.Parse(text, lang)
   return result
 end
 
--- Self-healing based on maximum HP: instantaneous Healthstone or a spell's
--- stated total over time. Missing-health, per-tick and pet healing are not equivalent.
-function Parser.ParseHealthPercent(text, lang)
+function Parser.Parse(text, lang)
   if type(text) ~= "string" or text == "" then return nil, "empty" end
-  -- Forever can mix English descriptions with the German client's units and numbers.
-  text, lang = resolveText(text, lang)
   local t
   t, lang = prepare(text, lang)
+  return parsePrepared(t, lang)
+end
+
+-- Self-healing based on maximum HP: instantaneous Healthstone or a spell's
+-- stated total over time. Missing-health, per-tick and pet healing are not equivalent.
+local function parseHealthPercentPrepared(t, lang)
   local pack = packs[lang]
   -- Healthstone states a fraction of maximum HP, never a flat healing amount.
   local percent, duration, interval, manaPercent, fills = pack.healthPercent(t)
@@ -607,15 +609,20 @@ function Parser.ParseHealthPercent(text, lang)
   return nil
 end
 
+function Parser.ParseHealthPercent(text, lang)
+  if type(text) ~= "string" or text == "" then return nil, "empty" end
+  -- Forever can mix English descriptions with the German client's units and numbers.
+  text, lang = resolveText(text, lang)
+  local t
+  t, lang = prepare(text, lang)
+  return parseHealthPercentPrepared(t, lang)
+end
+
 -- A drink that states a share of maximum mana: { manaPercent = n, duration = seconds } for
 -- the total over a stated time ("Restores 60% mana over 30 sec.", "Restores 4% of your mana
 -- per second for 30 sec."), without a duration for an instant amount. An instant wording
 -- beside any duration word may tick, so it stays unread.
-function Parser.ParseManaPercent(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  text, lang = resolveText(text, lang)
-  local t
-  t, lang = prepare(text, lang)
+local function parseManaPercentPrepared(t, lang)
   local pack = packs[lang]
   if not pack.manaPercent then return nil end
   local percent, duration, interval = pack.manaPercent(t)
@@ -632,6 +639,14 @@ function Parser.ParseManaPercent(text, lang)
     end
   end
   return { manaPercent = percent, duration = duration }
+end
+
+function Parser.ParseManaPercent(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  text, lang = resolveText(text, lang)
+  local t
+  t, lang = prepare(text, lang)
+  return parseManaPercentPrepared(t, lang)
 end
 
 -- A consumable's healing or mana out of its use text ("Use: Restores 70 to 90
@@ -657,15 +672,15 @@ end
 -- exactly as before.
 function Parser.ParseItemHeal(text, lang)
   if type(text) ~= "string" or text == "" then return nil, "empty" end
-  local percent, reason = Parser.ParseHealthPercent(text, lang)
-  if percent then return percent end
-  if reason then return nil, reason end
-  percent, reason = Parser.ParseManaPercent(text, lang)
-  if percent then return percent end
-  if reason then return nil, reason end
   text, lang = resolveText(text, lang)
   local t
   t, lang = prepare(text, lang)
+  local percent, reason = parseHealthPercentPrepared(t, lang)
+  if percent then return percent end
+  if reason then return nil, reason end
+  percent, reason = parseManaPercentPrepared(t, lang)
+  if percent then return percent end
+  if reason then return nil, reason end
   local pack = packs[lang]
   if pack.itemText then t = pack.itemText(t) end
   -- Over-time amounts always come from ONE pattern that spans both the amount
@@ -772,10 +787,7 @@ end
 
 -- ParseReduction(text, lang) returns { amount = n, percent = true|false, stat = "damage" |
 -- "attackpower" } for a spell that lowers the enemy's damage or attack power, or nil.
-function Parser.ParseReduction(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  local t
-  t, lang = prepare(text, lang)
+local function parseReductionPrepared(t, lang)
   local pack = packs[lang]
   local found
   for _, sentence in ipairs(splitSentences(t, pack)) do
@@ -796,6 +808,13 @@ function Parser.ParseReduction(text, lang)
     end
   end
   return found
+end
+
+function Parser.ParseReduction(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  local t
+  t, lang = prepare(text, lang)
+  return parseReductionPrepared(t, lang)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -840,10 +859,7 @@ local function withoutJudgement(t, lang)
   return t
 end
 
-function Parser.ParseWeapon(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  local t
-  t, lang = prepare(text, lang)
+local function parseWeaponPrepared(t, lang)
   local pack = packs[lang]
   t = withoutJudgement((gsub(t, "^ +", "")), lang)
   local w = pack.weapon(t)
@@ -859,6 +875,13 @@ function Parser.ParseWeapon(text, lang)
   return nil
 end
 
+function Parser.ParseWeapon(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  local t
+  t, lang = prepare(text, lang)
+  return parseWeaponPrepared(t, lang)
+end
+
 ---------------------------------------------------------------------------------------------
 -- Seals and Judgement
 ---------------------------------------------------------------------------------------------
@@ -869,10 +892,7 @@ end
 -- "Die Entfesselung der Energie dieses Siegels fügt einem Feind 170 bis 187 Heiligschaden zu."
 -- Seal of Command's "169 to 186 Holy damage, 339 to 373 if the target is stunned" gives the
 -- first range, the one that applies to a target that is not stunned.
-function Parser.ParseJudgement(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  local t
-  t, lang = prepare(text, lang)
+local function parseJudgementPrepared(t, lang)
   local pack = packs[lang]
   local s = find(t, pack.sealEnergy, 1, true)
   if not s then return nil end
@@ -881,25 +901,44 @@ function Parser.ParseJudgement(text, lang)
   return { direct = { min = num(lo), max = num(hi) }, school = school }
 end
 
+function Parser.ParseJudgement(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  local t
+  t, lang = prepare(text, lang)
+  return parseJudgementPrepared(t, lang)
+end
+
 -- Is this Judgement itself? Its description names no damage of its own and points at the seals:
 -- "Unleashes the energy of a Seal spell upon an enemy." / "Entfesselt die Energie eines
 -- Siegelzaubers über einem Feind."
+local function isJudgementPrepared(t, lang)
+  return find(t, packs[lang].judgementSpell, 1, true) ~= nil
+end
+
 function Parser.IsJudgement(text, lang)
   if type(text) ~= "string" or text == "" then return false end
   local t
   t, lang = prepare(text, lang)
-  return find(t, packs[lang].judgementSpell, 1, true) ~= nil
+  return isJudgementPrepared(t, lang)
 end
 
 -- Is this a seal? Every seal ends with what its Judgement does, damage or not.
+local function isSealPrepared(t, lang)
+  return find(t, packs[lang].sealEnergy, 1, true) ~= nil
+end
+
 function Parser.IsSeal(text, lang)
   if type(text) ~= "string" or text == "" then return false end
   local t
   t, lang = prepare(text, lang)
-  return find(t, packs[lang].sealEnergy, 1, true) ~= nil
+  return isSealPrepared(t, lang)
 end
 
 -- How long a seal lasts, in seconds, or nil: "for 30 sec" / "Lasts 30 sec" / "30 Sek. lang".
+local function sealDurationPrepared(t, lang)
+  return num(packs[lang].sealDuration(withoutJudgement(t, lang)))
+end
+
 function Parser.SealDuration(text, lang)
   if type(text) ~= "string" or text == "" then return nil end
   local t
@@ -921,17 +960,18 @@ end
 --   tickOnly = true      with every: one amount per interval and no duration in the text ("Deals 21 Fire damage every 3 sec"),
 --                        read by ParseSpecial from Parse's third return value; shown as written, no bonus added
 -- Each pattern is one family's own wording, from the fixtures, in the pack's language.
-function Parser.ParseSpecial(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  local percent = Parser.ParseHealthPercent(text, lang)
+local function parseSpecialPrepared(t, lang, tick, tickKnown)
+  local percent = parseHealthPercentPrepared(t, lang)
   if percent then return percent end
-  local t
-  t, lang = prepare(text, lang)
+  local origT = t
   t = withoutJudgement(t, lang)
   local special = packs[lang].special(t)
   if special then return special end
   -- one amount per interval and no duration ("Causa 21 de dano de Fogo a cada 3 s", a pulse): shown as that amount, every N sec
-  local _, _, tick = Parser.Parse(text, lang)
+  if not tickKnown then
+    local _, _, parsedTick = parsePrepared(origT, lang)
+    tick = parsedTick
+  end
   if tick then
     local s = { every = tick.every, tickOnly = true }
     if tick.kind == "heal" then
@@ -945,6 +985,13 @@ function Parser.ParseSpecial(text, lang)
   return nil
 end
 
+function Parser.ParseSpecial(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  local t
+  t, lang = prepare(text, lang)
+  return parseSpecialPrepared(t, lang, nil, false)
+end
+
 ---------------------------------------------------------------------------------------------
 -- Finishers
 ---------------------------------------------------------------------------------------------
@@ -953,10 +1000,7 @@ end
 -- Bite) or { total, duration } (Rupture, Rip); nil for anything else, including per-point tables
 -- of seconds or armour (Kidney Shot, Slice and Dice, Expose Armor). The numbers are the
 -- description's own; the attack power the text says it adds is not in them.
-function Parser.ParseFinisher(text, lang)
-  if type(text) ~= "string" or text == "" then return nil end
-  local t
-  t, lang = prepare(text, lang)
+local function parseFinisherPrepared(t, lang)
   local pack = packs[lang]
   t = " " .. t .. " "
   local marker = pack.pointsMarker
@@ -1002,6 +1046,13 @@ function Parser.ParseFinisher(text, lang)
   return { points = points, top = top, kind = kind }
 end
 
+function Parser.ParseFinisher(text, lang)
+  if type(text) ~= "string" or text == "" then return nil end
+  local t
+  t, lang = prepare(text, lang)
+  return parseFinisherPrepared(t, lang)
+end
+
 ---------------------------------------------------------------------------------------------
 -- Chance effects
 ---------------------------------------------------------------------------------------------
@@ -1013,12 +1064,16 @@ end
 -- Treffer besteht eine Chance von 20%", "Bei jedem Schlag besteht eine Chance von 20%", "Bei
 -- jedem Treffer besteht eine Chance,", "jedem Nahkampfangriff eine Chance verleiht", "gewährt
 -- jedem Angriff die Chance", "gewährt ihm die Chance". A seal's Judgement is not looked at.
+local function procChancePrepared(t, lang)
+  t = withoutJudgement(t, lang)
+  return packs[lang].procChance(t)
+end
+
 function Parser.ProcChance(text, lang)
   if type(text) ~= "string" or text == "" then return nil end
   local t
   t, lang = prepare(text, lang)
-  t = withoutJudgement(t, lang)
-  return packs[lang].procChance(t)
+  return procChancePrepared(t, lang)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1055,8 +1110,7 @@ local function anyPack(t, kind)
 end
 
 -- A readable amount is not proof that casting the spell starts a HoT on the selected friendly.
-local function healingInfo(text, lang)
-  local t = prepare(text, lang)
+local function healingInfoPrepared(t)
   local info = {}
   if anyPack(t, "targets") then
     info.targets = 2
@@ -1090,21 +1144,25 @@ end
 -- shown is what one trigger does.
 function Parser.Read(text, lang, noWeapon)
   text, lang = resolveText(text, lang)
-  local parsed, parseReason = Parser.Parse(text, lang)
+  local hasText = type(text) == "string" and text ~= ""
+  local t, pLang
+  if hasText then t, pLang = prepare(text, lang) end
+  local parsed, parseReason, tick
+  if hasText then parsed, parseReason, tick = parsePrepared(t, pLang) else parseReason = "empty" end
   local e = {
     parsed = parsed or false,
-    reduction = Parser.ParseReduction(text, lang) or false,
-    weapon = Parser.ParseWeapon(text, lang) or false,
-    special = Parser.ParseSpecial(text, lang) or false,
-    finisher = Parser.ParseFinisher(text, lang) or false,
-    judgement = Parser.ParseJudgement(text, lang) or false,
-    isSeal = Parser.IsSeal(text, lang),
-    isJudgement = Parser.IsJudgement(text, lang),
-    sealDuration = Parser.SealDuration(text, lang),
-    proc = Parser.ProcChance(text, lang) or false,
+    reduction = hasText and parseReductionPrepared(t, pLang) or false,
+    weapon = hasText and parseWeaponPrepared(t, pLang) or false,
+    special = hasText and parseSpecialPrepared(t, pLang, tick, true) or false,
+    finisher = hasText and parseFinisherPrepared(t, pLang) or false,
+    judgement = hasText and parseJudgementPrepared(t, pLang) or false,
+    isSeal = hasText and isSealPrepared(t, pLang) or false,
+    isJudgement = hasText and isJudgementPrepared(t, pLang) or false,
+    sealDuration = hasText and sealDurationPrepared(t, pLang) or nil,
+    proc = hasText and procChancePrepared(t, pLang) or false,
     lang = lang,
   }
-  e.healing = healingInfo(text, lang)
+  e.healing = healingInfoPrepared(t or "")
   if e.healing.targets then
     if e.parsed then e.parsed.healTargets = e.healing.targets end
     if e.special then e.special.healTargets = e.healing.targets end
@@ -1137,12 +1195,11 @@ function Parser.Read(text, lang, noWeapon)
   -- Empowered spells (Retail Evoker): match standalone empower words so "empowers your next"
   -- is not falsely suppressed; charge level decides the amount, so the base figure would lie.
   if noWeapon and (e.show == "parsed" or e.show == "special") and packs[lang] and packs[lang].empowerWords
-    and hasEmpowerWord(prepare(text, lang), packs[lang].empowerWords) then
+    and hasEmpowerWord(t, packs[lang].empowerWords) then
     e.show = nil
     e.empowered = true
   end
   if not e.show and not e.reduction and not e.isSeal and packs[lang] and packs[lang].unreadKind then
-    local t = prepare(text, lang)
     e.unread = packs[lang].unreadKind(t)
     e.reason = parseReason
   end

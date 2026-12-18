@@ -188,89 +188,93 @@ end
 -- The chosen fill art (FILL_TEXTURES), or "flat" for anything unknown. A saved id the
 -- client would refuse to compare (a secret can never be written there, but a comparison
 -- that raises must still not escape a paint) reads as "flat" too.
+local function findFillEntry(id)
+  for i = 1, #FILL_TEXTURES do
+    if FILL_TEXTURES[i].id == id then return FILL_TEXTURES[i] end
+  end
+end
+
 local function chosenFill()
   local id = currentSettings().fillTexture
   if type(id) == "string" and id:sub(1, 4) == "lsm:" and BIT.Looks then
     return BIT.Looks.Texture(id)
   end
   if type(id) == "string" then
-    local ok, entry = pcall(function()
-      for i = 1, #FILL_TEXTURES do
-        if FILL_TEXTURES[i].id == id then return FILL_TEXTURES[i] end
-      end
-    end)
+    local ok, entry = pcall(findFillEntry, id)
     if ok and type(entry) == "table" then return entry end
   end
   return FILL_TEXTURES[1]
 end
 
+local function setBarFill(bar, entry)
+  bar:SetStatusBarTexture(entry.path)
+  local tex = ask(bar.GetStatusBarTexture, bar)
+  if tex ~= nil and (type(tex) == "table" or type(tex) == "userdata") then
+    if entry.tiled then
+      tex:SetTexture(entry.path, "REPEAT", "REPEAT")
+      tex:SetHorizTile(true)
+      tex:SetVertTile(true)
+    else
+      tex:SetHorizTile(false)
+      tex:SetVertTile(false)
+    end
+  end
+end
+
+local function setBarColor(bar, style, entry)
+  local colors = style.colors
+  local c = type(colors) == "table" and (colors.absorb or colors.text) or nil
+  if type(c) == "table" then
+    local base = type(c[4]) == "number" and c[4] or 1
+    local op = type(style.opacity) == "number" and style.opacity or 1
+    if entry.raw then
+      bar:SetStatusBarColor(1, 1, 1, base * op * overlayAlpha())
+    else
+      bar:SetStatusBarColor(c[1], c[2], c[3], base * op * overlayAlpha())
+    end
+  end
+end
+
+local function setBarTextureFallback(bar, path)
+  bar:SetStatusBarTexture(path)
+end
+
 -- Paints one overlay bar in the shared absorb look. The shield translucency
 -- multiplies on top of the shared style: only the absorb fill turns more
 -- transparent, never the underlying unit bar and never any text. Styling only:
--- every value here is a style number, never the absorb. The live overlays and
--- the settings sample run this same painter, so the sample can only look like
--- the real thing.
-local function paintShield(bar, style)
-  local entry = chosenFill()
-  pcall(function()
-    bar:SetStatusBarTexture(entry.path)
-    -- The tiling is the texture's own: a status bar's fill is one texture region,
-    -- configured here so "stripes" repeats instead of stretching (REPEAT, as in
-    -- DoTInfo/Core.lua:1342-1344).
-    local tex = ask(bar.GetStatusBarTexture, bar)
-    if tex ~= nil and (type(tex) == "table" or type(tex) == "userdata") then
-      pcall(function()
-        if entry.tiled then
-          tex:SetTexture(entry.path, "REPEAT", "REPEAT")
-          tex:SetHorizTile(true)
-          tex:SetVertTile(true)
-        else
-          tex:SetHorizTile(false)
-          tex:SetVertTile(false)
-        end
-      end)
-    end
-  end)
-  pcall(function()
-    local colors = style.colors
-    local c = type(colors) == "table" and (colors.absorb or colors.text) or nil
-    if type(c) == "table" then
-      local base = type(c[4]) == "number" and c[4] or 1
-      local op = type(style.opacity) == "number" and style.opacity or 1
-      if chosenFill().raw then
-        bar:SetStatusBarColor(1, 1, 1, base * op * overlayAlpha()) -- a texture with colours of its own
-      else
-        bar:SetStatusBarColor(c[1], c[2], c[3], base * op * overlayAlpha())
-      end
-    end
-  end)
-  -- The repaint above may have dropped the bar's shape mask: put it back.
+-- every value here is a style number, never the absorb.
+local function paintShield(bar, style, entry)
+  entry = entry or chosenFill()
+  pcall(setBarFill, bar, entry)
+  pcall(setBarColor, bar, style, entry)
   if BIT.UI and BIT.UI.BarMask then pcall(BIT.UI.BarMask.Refresh, bar) end
 end
 
-local function styleOverlay(bar)
-  if type(BIT.Style) == "table" then
-    local ok, style = pcall(BIT.Style.Resolve, "ShieldsInfo")
-    if ok and type(style) == "table" then
-      pcall(BIT.Style.ApplyBar, bar, style, "absorb")
-      paintShield(bar, style)
-      return
-    end
+local function styleOverlay(bar, cachedStyle, cachedEntry)
+  local style = cachedStyle
+  if not style and type(BIT.Style) == "table" then
+    local ok, resolved = pcall(BIT.Style.Resolve, "ShieldsInfo")
+    if ok and type(resolved) == "table" then style = resolved end
   end
-  -- Degraded but visible: the chosen fill, never an error.
-  pcall(function() bar:SetStatusBarTexture(chosenFill().path) end)
+  local entry = cachedEntry or chosenFill()
+  if type(style) == "table" then
+    pcall(BIT.Style.ApplyBar, bar, style, "absorb")
+    paintShield(bar, style, entry)
+    return
+  end
+  pcall(setBarTextureFallback, bar, entry.path)
   if BIT.UI and BIT.UI.BarMask then pcall(BIT.UI.BarMask.Refresh, bar) end
 end
 
 -- Applies the resolved appearance style (font, outline, text color, opacity) and saved numberSize to an absorb label.
 -- Touches styling only, never the text value, so it is safe to run during style callbacks even in combat.
-local function styleNumber(text)
+local function styleNumber(text, cachedStyle)
   if type(text) ~= "table" then return end
   local s = settings or DEFAULTS
   local size = tonumber(s.numberSize) or DEFAULTS.numberSize
   if size ~= size or size < 8 then size = 8 elseif size > 18 then size = 18 end
-  local style
-  if type(BIT.Style) == "table" and type(BIT.Style.Resolve) == "function" then
+  local style = cachedStyle
+  if not style and type(BIT.Style) == "table" and type(BIT.Style.Resolve) == "function" then
     local okStyle, resolved = pcall(BIT.Style.Resolve, "ShieldsInfo")
     if okStyle and type(resolved) == "table" then style = resolved end
   end
@@ -285,18 +289,22 @@ local function styleNumber(text)
   text:SetTextColor(tc[1], tc[2], tc[3], (tc[4] or 1) * op)
 end
 
--- Style writes restyle the live overlays even while the settings are closed. Fully
--- guarded: the subscriber registry calls back without pcall, so nothing here
--- may error into an unrelated settings write.
+-- Style writes restyle the live overlays even while the settings are closed. Resolve style & fill ONCE.
 local styleRev = 0
 local function restyleOverlays()
   styleRev = styleRev + 1
+  local style
+  if type(BIT.Style) == "table" and type(BIT.Style.Resolve) == "function" then
+    local okStyle, resolved = pcall(BIT.Style.Resolve, "ShieldsInfo")
+    if okStyle and type(resolved) == "table" then style = resolved end
+  end
+  local entry = chosenFill()
   for _, o in pairs(overlays) do
     if type(o) == "table" and type(o.bar) == "table" then
-      styleOverlay(o.bar)
+      styleOverlay(o.bar, style, entry)
       if type(o.number) == "table" then
         o.numStyleRev = nil
-        pcall(styleNumber, o.number)
+        pcall(styleNumber, o.number, style)
       end
     end
   end
@@ -588,10 +596,14 @@ end
 -- pairs over the hash activeObjects, frame -> dummy), otherwise the activeObjects
 -- table itself -- an array of frames in fixtures, a hash of frame -> dummy on the
 -- client -- so pairs, never ipairs, and frames may be keys or values.
+local function callEnumerateActive(pool)
+  return pool:EnumerateActive()
+end
+
 local function poolFrames(pool, bars)
   if type(pool) ~= "table" then return end
   if type(pool.EnumerateActive) == "function" then
-    local ok, iter, state, seed = pcall(function() return pool:EnumerateActive() end)
+    local ok, iter, state, seed = pcall(callEnumerateActive, pool)
     if ok and type(iter) == "function" then
       local guard = 0
       for f in iter, state, seed do
@@ -657,8 +669,20 @@ end
 -- raid-style compact members: the same units, whichever representation the player
 -- uses. A lone PartyMemberFrameNHealthBar global (the frame object itself gone)
 -- still draws. One bar is listed once no matter how many owners report it.
+local partyBarsScratch, partyOutScratch, partyDedupScratch = {}, {}, {}
+local plateOutScratch = {}
+local function clearArray(t)
+  for i = #t, 1, -1 do t[i] = nil end
+end
+local function clearMap(t)
+  for k in pairs(t) do t[k] = nil end
+end
+
 local function partyBars()
-  local bars = {}
+  clearArray(partyBarsScratch)
+  clearArray(partyOutScratch)
+  clearMap(partyDedupScratch)
+  local bars = partyBarsScratch
   for i = 1, 4 do
     local name = "PartyMemberFrame" .. i
     local bar = partyBar(_G[name])
@@ -678,7 +702,7 @@ local function partyBars()
   if BIT.Plate and BIT.Plate.CollectGroupFrames then
     BIT.Plate.CollectGroupFrames(bars)
   end
-  local seen, out = {}, {}
+  local seen, out = partyDedupScratch, partyOutScratch
   for _, b in ipairs(bars) do
     if not seen[b.bar] then
       seen[b.bar] = true
@@ -703,7 +727,8 @@ end
 
 -- Every nameplate the client hands out, with its health bar; protected plates are skipped.
 local function nameplateBars()
-  local out = {}
+  local out = plateOutScratch
+  clearArray(out)
   if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlates) ~= "function" then return out end
   local ok, list = pcall(C_NamePlate.GetNamePlates)
   if not ok or type(list) ~= "table" then return out end
@@ -733,6 +758,11 @@ end
 local partySeenScratch, plateSeenScratch = {}, {}
 local function updateAll()
   if not settings then return end
+  if not (settings.player or settings.target or settings.focus or settings.targettarget
+      or settings.party or settings.raid or settings.nameplates) then
+    for _, o in pairs(overlays) do hideOverlay(o) end
+    return
+  end
   for _, o in pairs(overlays) do o.current = false end
   local pBar, tBar, fBar, ttBar = playerBar(), targetBar(), focusBar(), targetTargetBar()
   updateBar("player", pBar, settings.player)
@@ -744,8 +774,8 @@ local function updateAll()
   if type(fBar) == "table" then local o = overlays[fBar]; if o then o.party = false end end
   if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
   local partySeen = partySeenScratch
-  for k in pairs(partySeen) do partySeen[k] = nil end
-  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or next(compactFrames) ~= nil) then
+  clearMap(partySeen)
+  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true)) then
     for _, pb in ipairs(partyBars()) do
       partySeen[pb.bar] = true
       updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
@@ -754,7 +784,7 @@ local function updateAll()
     end
   end
   local seen = plateSeenScratch
-  for k in pairs(seen) do seen[k] = nil end
+  clearMap(seen)
   if settings.nameplates then
     for _, np in ipairs(nameplateBars()) do
       seen[np.bar] = true
@@ -780,21 +810,18 @@ M.Update = updateAll
 ---------------------------------------------------------------------------------------------
 
 local hookedUpdateAll, hookedHealPrediction = false, false
+local dirty = false
+
+local function compactUpdateInner(frame)
+  if isSecret(frame) or type(frame) ~= "table" then return end
+  if plainAsk(frame.IsForbidden, frame) == true then return end
+  if not compactGroup(frame) then return end
+  compactFrames[frame] = true
+  dirty = true
+end
 
 local function compactUpdate(frame)
-  local ok = pcall(function()
-    if isSecret(frame) or type(frame) ~= "table" then return end
-    if plainAsk(frame.IsForbidden, frame) == true then return end
-    if not compactGroup(frame) then return end
-    compactFrames[frame] = true
-    local unit = memberUnit(frame)
-    local bar = partyBarOf(frame)
-    if type(bar) ~= "table" then return end
-    updateBar(unit, bar, groupEnabled(unit))
-    local o = overlays[bar]
-    if o then o.party = true; o.plate = false end
-  end)
-  if not ok and type(frame) == "table" then
+  if not pcall(compactUpdateInner, frame) and type(frame) == "table" then
     local bar = partyBarOf(frame)
     if bar then hideOverlay(overlays[bar]) end
   end
@@ -826,18 +853,18 @@ local function isUnitWatched(unit)
   return WATCHED_UNITS[unit] == true
 end
 
-local UNIT_EVENTS = { UNIT_ABSORB_AMOUNT_CHANGED = true, UNIT_HEALTH = true, UNIT_MAXHEALTH = true }
+local UNIT_EVENTS = { UNIT_ABSORB_AMOUNT_CHANGED = true, UNIT_MAXHEALTH = true }
 
--- A unit event of a watched unit used to run the whole updateAll at once (every nameplate, every group frame): in a
--- fight the target's and the player's health change several times a second, so the full pass ran dozens of times a
--- second. The event now only marks the bars dirty; the driver's next frame at least EVENT_GAP after the last pass runs
--- it, so the bars still follow within a tenth of a second and the pass is at most ten times a second.
+-- Unit and nameplate bursts only mark the bars dirty; the driver's next frame at least
+-- EVENT_GAP after the last pass runs updateAll(), capping refreshes at 10 Hz.
 local EVENT_GAP = 0.1
-local dirty = false
 
 local function onEvent(_, event, arg1)
   if event == "PLAYER_LOGIN" then
     attachCompactHooks()
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    if settings and settings.nameplates then dirty = true end
+    return
   elseif event == "NAME_PLATE_UNIT_REMOVED" then
     -- the client may still answer this unit's plate during the event: never leave a stale
     -- value on it, and do not let this event's own refresh put it back
@@ -850,11 +877,9 @@ local function onEvent(_, event, arg1)
         if o then hideOverlay(o); cleared = true end
       end
     end
-    if cleared then return end
+    if not cleared and settings and settings.nameplates then dirty = true end
+    return
   elseif UNIT_EVENTS[event] then
-    -- the unit events arrive unfiltered (see start()): one about a unit nobody draws on
-    -- never wakes a refresh (arg1 is the event's own unit); one about a watched unit
-    -- is coalesced (EVENT_GAP above)
     if isUnitWatched(arg1) then dirty = true end
     return
   end
@@ -877,7 +902,6 @@ local function start()
   driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   -- The unit events are unfiltered because RegisterUnitEvent takes at most two unit tokens.
   driver:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
-  driver:RegisterEvent("UNIT_HEALTH")
   driver:RegisterEvent("UNIT_MAXHEALTH")
   driver:SetScript("OnEvent", onEvent)
   local since = 0

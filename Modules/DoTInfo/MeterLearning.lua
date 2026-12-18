@@ -255,6 +255,7 @@ function Learn.FromMeter(totals, counted)
         local blended = (((old or 0) * weight) + tick * t.factors) / (weight + t.factors)
         db.ticks[key] = math.floor(blended * 10 + 0.5) / 10
         db.tickWeights[key] = weight + t.factors
+        ns._ticksDirtyVersion = (ns._ticksDirtyVersion or 0) + 1
         if ns.dropSnapshots then ns.dropSnapshots(key) end
         learned = learned + 1
         trace(string.format("LEARN %s: meter %d over %d tick(s)%s%s = %.1f per tick (description %.1f), saved %.1f", name, total,

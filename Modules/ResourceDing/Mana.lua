@@ -56,7 +56,10 @@ end
 -- A new level in the settings: the next reading only takes note, it does not ding.
 function Addon.ResetMana() below, lastMaximum = nil, nil end
 
+local NO_MANA = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, DEMONHUNTER = true }
 local function start()
+  local _, class = UnitClass("player")
+  if type(class) == "string" and NO_MANA[class] then return end
   local events = CreateFrame("Frame")
   for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
     pcall(events.RegisterEvent, events, event)
@@ -64,7 +67,11 @@ local function start()
   for _, event in ipairs({ "UNIT_POWER_UPDATE", "UNIT_MAXPOWER" }) do
     pcall(events.RegisterUnitEvent, events, event, "player")
   end
-  events:SetScript("OnEvent", function(_, event, unit)
+  events:SetScript("OnEvent", function(_, event, unit, powerToken)
+    if (event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER")
+        and not isSecret(powerToken) and type(powerToken) == "string" and powerToken ~= "MANA" then
+      return
+    end
     if event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(unit) or (unit and unit ~= "player")) then return end
     if event == "PLAYER_ENTERING_WORLD" then
       quietUntil = GetTime() + QUIET_AFTER_WORLD

@@ -24,13 +24,8 @@ local SCHOOL_BIT = { physical = 1, holy = 2, fire = 4, nature = 8, frost = 16, s
 
 local isSecret = BIT.IsSecret
 
-local function isRetail()
-  if type(GetBuildInfo) ~= "function" then return false end
-  local ok, version = pcall(GetBuildInfo)
-  if not ok or isSecret(version) or type(version) ~= "string" then return false end
-  local major = tonumber(version:match("^(%d+)"))
-  return major ~= nil and major >= 10
-end
+-- Cached client check via BIT.IsRetail() (Core/Init.lua loads first).
+local isRetail = BIT.IsRetail
 
 local function playerClass()
   if type(UnitClass) ~= "function" then return nil end
@@ -77,8 +72,10 @@ local function maskHas(mask, school)
 end
 
 local answers = {}
+local cachedActiveTalents
 function TM.Invalidate()
   answers = {}
+  cachedActiveTalents = nil
 end
 
 local function rankOf(talent)
@@ -90,17 +87,21 @@ local function rankOf(talent)
 end
 
 -- The talents the player has: { talent, rank } for every listed talent of the class with at least one rank.
+-- Cached until TM.Invalidate() so cold spell lookups share one pass over the talent list.
 local function activeTalents()
+  if cachedActiveTalents then return cachedActiveTalents end
   local class = playerClass()
   local data = BIT.TalentModData and BIT.TalentModData[class]
   if not data then return {} end
   local list = {}
+  local hasProvider = type(TM.RankProvider) == "function"
   for _, talent in ipairs(data) do
     local forced = BIT.TalentModForce and BIT.TalentModForce[talent.id]
     local rank = rankOf(talent)
     if forced == "off" then rank = 0 elseif forced == "max" then rank = talent.max end
     if rank and rank > 0 then list[#list + 1] = { talent = talent, rank = math.min(rank, talent.max) } end
   end
+  if hasProvider then cachedActiveTalents = list end
   return list
 end
 

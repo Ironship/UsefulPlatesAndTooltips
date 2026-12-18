@@ -9,7 +9,11 @@ local _, BIT = ...
 local ns = BIT.Module("DoTInfo")
 
 local BAR_LENGTH = 10000
-local UPDATE_INTERVAL = 0.1
+local UPDATE_INTERVAL = 0.2
+local function clearTable(t)
+    for k in pairs(t) do t[k] = nil end
+end
+local hitCache = {}
 local LEARN_RATIO_MIN, LEARN_RATIO_MAX = 0.5, 3
 local LEARN_WEIGHT_CAP = 10
 local SPELL_CRIT_MULTIPLIER, MELEE_CRIT_MULTIPLIER = 1.5, 2
@@ -204,7 +208,19 @@ local function hitOf(spellID, points)
     if not desc and eff ~= spellID then
         desc = readable("string", C_Spell and C_Spell.GetSpellDescription, spellID)
     end
-    return parseHit(desc, points)
+    local ptsKey = points or 0
+    local byPts = hitCache[eff]
+    local cached = byPts and byPts[ptsKey]
+    if cached and cached.desc == desc then
+        return cached.low, cached.high, cached.perPower
+    end
+    local low, high, perPower = parseHit(desc, points)
+    if not byPts then
+        byPts = {}
+        hitCache[eff] = byPts
+    end
+    byPts[ptsKey] = { desc = desc, low = low, high = high, perPower = perPower }
+    return low, high, perPower
 end
 
 local function extraPower(spellID, info)
@@ -232,9 +248,9 @@ local function learnedRatio(spellID)
     return saved and saved.ratio or 1
 end
 
-local function talentBonus(info)
+local function talentBonus(info, wantNames)
     if not (ns.Talents and ns.Talents.HitFactor) then return 1, "" end
-    return ns.Talents.HitFactor("target", (ability and ability.name) or info.name, info.mask or 1)
+    return ns.Talents.HitFactor("target", (ability and ability.name) or info.name, info.mask or 1, nil, wantNames and true or false)
 end
 
 -- PR #89/#93: rescale previously learned Ferocious Bite ratios once Rend and Tear's real rank is known.
@@ -258,17 +274,25 @@ local function rescaleOldRatios()
     end
 end
 
-local function estimate()
+local function estimate(wantDesc)
     if not ability then return nil end
     local info, points = ability.info, nil
     if info.finisher then
         points = comboPoints()
         if points <= 0 then
-            return nil, string.format(BIT.L("%s: no combo points, so no icon."), ability.name)
+            if wantDesc then
+                return nil, string.format(BIT.L("%s: no combo points, so no icon."), ability.name)
+            end
+            return nil
         end
     end
     local low, _, perPower = hitOf(ability.spellID, points)
     if not low then
+        if not wantDesc then
+            local eff = effectiveSpellID(ability.spellID)
+            if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, eff) end
+            return nil
+        end
         local eff = effectiveSpellID(ability.spellID)
         local okD, raw = C_Spell and C_Spell.GetSpellDescription and pcall(C_Spell.GetSpellDescription, eff)
         local desc = okD and raw or nil
@@ -281,8 +305,9 @@ local function estimate()
     local extra = perPower > 0 and extraPower(ability.spellID, info) or 0
     rescaleOldRatios()
     local ratio = learnedRatio(ability.spellID)
-    local bonus, bonusNames = talentBonus(info)
+    local bonus, bonusNames = talentBonus(info, wantDesc)
     local hit = (low + perPower * (extra or 0)) * ratio * bonus
+    if not wantDesc then return hit end
     return hit, string.format("%s: %s%d%s x %.2f learned%s = %d", ability.name,
         points and string.format("%d point(s) ", points) or "", low,
         perPower > 0 and string.format(" + %d %s x %g", extra or 0, POWER_NAMES[info.power] or "power", perPower)
@@ -472,6 +497,11 @@ local function usable()
     return readable("boolean", C_Spell.IsSpellUsable, ability.spellID) ~= false
 end
 
+local function setBar(barObj, health, val)
+    barObj:SetMinMaxValues(0, health)
+    barObj:SetValue(val)
+end
+
 local lastTraced
 local function update()
     if not ability and GetTime() - lastAbilityTry >= ABILITY_RETRY_SECONDS then updateAbility() end
@@ -495,16 +525,13 @@ local function update()
     if BIT.Frames and BIT.Frames.WorldMapOpen and BIT.Frames.WorldMapOpen() then
         return window:Hide()
     end
-    local hit, how = estimate()
+    local hit, how = estimate(db.debug)
     if not hit or not usable() then return window:Hide() end
-    if how ~= lastTraced then
+    if how and how ~= lastTraced then
         lastTraced = how
         trace("EXEC estimate " .. how)
     end
-    local ok = pcall(function()
-        bar:SetMinMaxValues(0, UnitHealth("target"))
-        bar:SetValue(hit)
-    end)
+    local ok = pcall(setBar, bar, UnitHealth("target"), hit)
     window:SetShown(ok)
 end
 
@@ -513,7 +540,7 @@ end
 ---------------------------------------------------------------------------
 
 local PLATE_LEVEL_ABOVE, FALLBACK_LEVEL = 22, 200
-local plateIcons = {}
+local plateIcons = setmetatable({}, { __mode = "k" })
 local shownHosts = {}
 local spareHosts = {} -- swapped with shownHosts each pass to avoid per-pass table allocation
 local EMPTY_PLATES = {}
@@ -535,7 +562,7 @@ local function plateIconFor(host, plate, healthBar, pooled)
         plateIcons[host] = p
     end
     if p.healthBar ~= healthBar then
-        p.healthBar, p.layoutKey = healthBar, nil
+        p.healthBar, p.layoutDirty = healthBar, true
         local strata = readable("string", healthBar.GetFrameStrata, healthBar)
         if strata then
             p.window:SetFrameStrata(strata)
@@ -550,9 +577,10 @@ local function plateIconFor(host, plate, healthBar, pooled)
     local ox, oy = db.execPlateOffsetX or 0, db.execPlateOffsetY or 0
     local rightPad = pos == "right" and BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function"
         and BIT.Plate.RightEdgeOffset(plate, healthBar) or 4
-    local layoutKey = size .. ":" .. pos .. ":" .. ox .. ":" .. oy .. ":" .. rightPad .. ":" .. tostring(ability.icon)
-    if p.layoutKey ~= layoutKey then
-        p.layoutKey, p.size, p.texture = layoutKey, size, ability.icon
+    if p.layoutDirty or p.size ~= size or p.pos ~= pos or p.ox ~= ox or p.oy ~= oy
+        or p.rightPad ~= rightPad or p.texture ~= ability.icon then
+        p.layoutDirty = false
+        p.size, p.pos, p.ox, p.oy, p.rightPad, p.texture = size, pos, ox, oy, rightPad, ability.icon
         p.window:SetSize(size, size)
         p.bar:SetSize(BAR_LENGTH, size)
         p.icon:SetSize(size, size)
@@ -573,10 +601,7 @@ end
 
 local function drawPlateIcon(host, plate, healthBar, pooled, health, hit)
     local p = plateIconFor(host, plate, healthBar, pooled)
-    local ok = pcall(function()
-        p.bar:SetMinMaxValues(0, health)
-        p.bar:SetValue(hit)
-    end)
+    local ok = pcall(setBar, p.bar, health, hit)
     p.window:SetShown(ok)
     shownHosts[host] = ok or nil
     if ok then
@@ -587,7 +612,7 @@ local function drawPlateIcon(host, plate, healthBar, pooled, health, hit)
     end
 end
 
-local function updatePlate(unit, plate, targetPlate, testing)
+local function updatePlate(unit, plate, targetPlate, testing, sharedHit)
     if readable("boolean", UnitIsDead, unit) == true then return end
     if readable("boolean", UnitCanAttack, "player", unit) == false then return end
     local isTarget = not isSecret(plate) and not isSecret(targetPlate) and targetPlate ~= nil and plate == targetPlate
@@ -596,28 +621,31 @@ local function updatePlate(unit, plate, targetPlate, testing)
     if not healthBar then return end
     local host = BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate) or plate
     if testing then return drawPlateIcon(host, plate, healthBar, host ~= plate, 1, 1) end
-    local hit = estimate()
-    if not hit or (isTarget and not usable()) then return end
-    drawPlateIcon(host, plate, healthBar, host ~= plate, UnitHealth(unit), hit)
+    if not sharedHit or (isTarget and not usable()) then return end
+    drawPlateIcon(host, plate, healthBar, host ~= plate, UnitHealth(unit), sharedHit)
 end
 
 local function updatePlates()
     local previousHosts = shownHosts
-    shownHosts = wipe(spareHosts)
+    clearTable(spareHosts)
+    shownHosts = spareHosts
     spareHosts = previousHosts -- swap upfront so a pcall error below can't alias both tables
     if db.execShow and db.execPlates and ability and ns.plateHealthBar then
         local preview = ns.platePreview and ns.platePreview()
         if preview then drawPlateIcon(preview.plate, preview.plate, preview.healthBar, false, 1, 1) end
         if C_NamePlate and C_NamePlate.GetNamePlateForUnit and db.nameplateMode ~= "off" then
             local testing = testUntil and GetTime() < testUntil
+            local sharedHit = not testing and estimate(false) or nil
             local okTarget, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
             if not okTarget or isSecret(targetPlate) or type(targetPlate) ~= "table" then targetPlate = nil end
-            for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
-                if readable("boolean", UnitExists, unit) == true then
-                    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-                    if not ok or isSecret(plate) or type(plate) ~= "table" then plate = nil end
-                    local forbidden = plate and (readable("boolean", plate.IsForbidden, plate) == true)
-                    if plate and not forbidden then updatePlate(unit, plate, targetPlate, testing) end
+            if testing or sharedHit then
+                for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
+                    if readable("boolean", UnitExists, unit) == true then
+                        local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+                        if not ok or isSecret(plate) or type(plate) ~= "table" then plate = nil end
+                        local forbidden = plate and (readable("boolean", plate.IsForbidden, plate) == true)
+                        if plate and not forbidden then updatePlate(unit, plate, targetPlate, testing, sharedHit) end
+                    end
                 end
             end
         end
@@ -649,7 +677,7 @@ local function hidePlateIcons()
             plateIcons[host].active = false
         end
     end
-    wipe(shownHosts)
+    clearTable(shownHosts)
 end
 
 local events = CreateFrame("Frame")
@@ -730,7 +758,7 @@ function ns.executeCommand()
         ns.print(BIT.L("No execute ability found (Execute, Hammer of Wrath, Shadow Word: Death, Shadowburn, Ferocious Bite or Eviscerate)."))
         return
     end
-    local hit, how = estimate()
+    local hit, how = estimate(true)
     ns.print(how or BIT.L("No estimate."))
     if db and not db.execShow then ns.print(BIT.L("The execute icon is switched off (Kill icon tab).")) end
     testUntil = GetTime() + 5

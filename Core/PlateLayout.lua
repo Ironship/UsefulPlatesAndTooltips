@@ -268,28 +268,34 @@ function Plate.BarInset(bar)
   return top, bottom
 end
 
+local function readBarInsetBody(bar)
+  -- The settings previews' mock bars (Core/Preview.lua) say so themselves: their parent is the whole mock frame, not a
+  -- container with a mask of the bar's width, so the measurement below finds nothing.
+  local declared = bar.uptBarInset
+  if type(declared) == "table" then return declared[1], declared[2] end
+  local container = bar:GetParent()
+  if type(container) ~= "table" or container.HealthBarMask == nil then return 0, 0 end
+  local barTop, barBottom, barLeft, barRight = bar:GetTop(), bar:GetBottom(), bar:GetLeft(), bar:GetRight()
+  local boxTop, boxBottom, boxLeft, boxRight = container:GetTop(), container:GetBottom(), container:GetLeft(), container:GetRight()
+  local sec = type(issecretvalue) == "function" and issecretvalue or nil
+  if type(barTop) ~= "number" or type(barBottom) ~= "number" or type(barLeft) ~= "number" or type(barRight) ~= "number"
+    or type(boxTop) ~= "number" or type(boxBottom) ~= "number" or type(boxLeft) ~= "number" or type(boxRight) ~= "number" then
+    return 0, 0
+  end
+  if sec and (sec(barTop) or sec(barBottom) or sec(barLeft) or sec(barRight)
+    or sec(boxTop) or sec(boxBottom) or sec(boxLeft) or sec(boxRight)) then
+    return 0, 0
+  end
+  local insetTop, insetBottom = barTop - boxTop, boxBottom - barBottom
+  if math.abs(barLeft - boxLeft) > 1 or math.abs(barRight - boxRight) > 1 then return 0, 0 end
+  if insetTop < 0 or insetBottom < 0 or insetTop + insetBottom <= 0 or insetTop + insetBottom >= (barTop - barBottom) then
+    return 0, 0
+  end
+  return insetTop, insetBottom
+end
+
 function Plate.ReadBarInset(bar)
-  local ok, top, bottom = pcall(function()
-    -- The settings previews' mock bars (Core/Preview.lua) say so themselves: their parent is the whole mock frame, not a
-    -- container with a mask of the bar's width, so the measurement below finds nothing.
-    local declared = bar.uptBarInset
-    if type(declared) == "table" then return declared[1], declared[2] end
-    local container = bar:GetParent()
-    if type(container) ~= "table" or container.HealthBarMask == nil then return 0, 0 end
-    local values = { bar:GetTop(), bar:GetBottom(), bar:GetLeft(), bar:GetRight(),
-      container:GetTop(), container:GetBottom(), container:GetLeft(), container:GetRight() }
-    for i = 1, 8 do
-      local v = values[i]
-      if type(v) ~= "number" or (type(issecretvalue) == "function" and issecretvalue(v)) then return 0, 0 end
-    end
-    local barTop, barBottom, barLeft, barRight, boxTop, boxBottom, boxLeft, boxRight = unpack(values)
-    local insetTop, insetBottom = barTop - boxTop, boxBottom - barBottom
-    if math.abs(barLeft - boxLeft) > 1 or math.abs(barRight - boxRight) > 1 then return 0, 0 end
-    if insetTop < 0 or insetBottom < 0 or insetTop + insetBottom <= 0 or insetTop + insetBottom >= (barTop - barBottom) then
-      return 0, 0
-    end
-    return insetTop, insetBottom
-  end)
+  local ok, top, bottom = pcall(readBarInsetBody, bar)
   if ok and type(top) == "number" and type(bottom) == "number" then return top, bottom end
   return 0, 0
 end
@@ -371,6 +377,8 @@ local function collectEllesmereGroupFrames(out)
   addMembers(eui._partyUnitToButton)
 end
 
+local groupSourceScratch = {}
+
 -- Addon group (party/raid) frames shared by HealPrediction, ShieldsInfo and CastPrediction:
 -- EllesmereUI plus every source registered via Plate.RegisterGroupFramesSource (DaylightUI,
 -- public Frames API, ...). Appends normalized { unit, bar, host, kind } entries to `out`.
@@ -378,13 +386,13 @@ function Plate.CollectGroupFrames(out)
   out = out or {}
   collectEllesmereGroupFrames(out)
   for _, entry in ipairs(Plate.groupFrameSources) do
-    local collected = {}
-    local ok, returned = pcall(entry.fn, collected)
+    for k in pairs(groupSourceScratch) do groupSourceScratch[k] = nil end
+    local ok, returned = pcall(entry.fn, groupSourceScratch)
     if ok then
-      if type(returned) == "table" and returned ~= collected then
+      if type(returned) == "table" and returned ~= groupSourceScratch then
         for _, item in ipairs(returned) do appendGroupEntry(out, item) end
       end
-      for _, item in ipairs(collected) do appendGroupEntry(out, item) end
+      for _, item in ipairs(groupSourceScratch) do appendGroupEntry(out, item) end
     end
   end
   return out
@@ -554,18 +562,22 @@ local function platerUnitFrame(plate)
   if onScreen == true or readField(uf, "PlateFrame") == plate then return uf end
 end
 
-local function ellesmereChildFrame(plate)
-  if type(EllesmereNameplates_NS) ~= "table" then return nil end
-  local children = { pcall(plate.GetChildren, plate) }
-  if not children[1] then return nil end
-  for i = 2, #children do
-    local child = children[i]
+local function findEllesmereChild(plate, ok, ...)
+  if not ok then return nil end
+  local n = select("#", ...)
+  for i = 1, n do
+    local child = select(i, ...)
     if not isSecret(child) and type(child) == "table" and safeMethod(child, "IsForbidden") ~= true
       and readField(child, "nameplate") == plate and type(readField(child, "health")) == "table"
       and safeMethod(child, "IsVisible") == true then
       return child
     end
   end
+end
+
+local function ellesmereChildFrame(plate)
+  if type(EllesmereNameplates_NS) ~= "table" then return nil end
+  return findEllesmereChild(plate, pcall(plate.GetChildren, plate))
 end
 
 -- Prefer known integrations (Plater, EllesmereUI), falling back to Blizzard's root nameplate frame.
@@ -602,12 +614,11 @@ local platyDisplays = setmetatable({}, { __mode = "k" })
 local platyLastScan = -math.huge
 local PLATY_RESCAN_INTERVAL = 2
 
-local function addPlatyDisplays(parent)
-  if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return end
-  local children = { pcall(parent.GetChildren, parent) }
-  if not children[1] then return end
-  for i = 2, #children do
-    local child = children[i]
+local function addPlatyChildren(ok, ...)
+  if not ok then return end
+  local n = select("#", ...)
+  for i = 1, n do
+    local child = select(i, ...)
     if type(child) == "table" and not platyDisplays[child]
         and read(child.IsForbidden, child) ~= true
         and type(readField(child, "widgets")) == "table" then
@@ -616,23 +627,40 @@ local function addPlatyDisplays(parent)
   end
 end
 
--- deep: also looks inside UIParent frames named "Platynator...", in case its fixed target display hangs off a
--- container of its own (DoesItDie 6101b81).
-local function scanPlatyDisplays(plate, deep)
-  addPlatyDisplays(UIParent)
-  addPlatyDisplays(plate)
-  if not deep or type(UIParent) ~= "table" or type(UIParent.GetChildren) ~= "function" then return end
-  local children = { pcall(UIParent.GetChildren, UIParent) }
-  if not children[1] then return end
-  for i = 2, #children do
-    local child = children[i]
+local function addPlatyDisplays(parent)
+  if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return end
+  addPlatyChildren(pcall(parent.GetChildren, parent))
+end
+
+local function scanPlatyContainerChildren(ok, ...)
+  if not ok then return end
+  local n = select("#", ...)
+  for i = 1, n do
+    local child = select(i, ...)
     if type(child) == "table" then
+      if not platyDisplays[child] and read(child.IsForbidden, child) ~= true
+          and type(readField(child, "widgets")) == "table" then
+        platyDisplays[child] = true
+      end
       local name = read(child.GetName, child)
       if type(name) == "string" and not isSecret(name) and name:find("^Platynator") then
         addPlatyDisplays(child)
       end
     end
   end
+end
+
+-- deep: also looks inside UIParent frames named "Platynator...", in case its fixed target display hangs off a
+-- container of its own (DoesItDie 6101b81). Calls UIParent:GetChildren() only once.
+local function scanPlatyDisplays(plate, deep)
+  local t0 = BIT.Perf and BIT.Perf.Begin()
+  if deep and type(UIParent) == "table" and type(UIParent.GetChildren) == "function" then
+    scanPlatyContainerChildren(pcall(UIParent.GetChildren, UIParent))
+  else
+    addPlatyDisplays(UIParent)
+  end
+  addPlatyDisplays(plate)
+  if BIT.Perf then BIT.Perf.End("PlateLayout.scanPlaty", t0) end
 end
 
 local function platyOnPlate(display, plate)
@@ -901,9 +929,13 @@ do
       searchCache[plate] = nil
       rightEdgeCache[plate] = nil
       hostCache[plate] = nil
+      local targetPlate = currentTargetPlate()
+      if targetPlate and plate == targetPlate then
+        platyTargetLastScan = -math.huge
+      end
     end
-    platyTargetLastScan = -math.huge
   end)
+  if BIT.Perf then BIT.Perf.Watch(watcher, "OnEvent", "PlateLayout") end
 end
 
 -- Blizzard's own Mouseover Cast (Options > Combat, no macro): with it on and its key held (or none set), a cast
@@ -963,6 +995,49 @@ function Plate.ReadOffsets()
   return hunter, dots, shards
 end
 
+-- Inspect one child/region of a nameplate container inside a single pcall (avoids 5x pcall per SafeMethod).
+local function readCandidateExtra(obj, healthBar, hr, ht, hb)
+  if obj == healthBar or type(obj) ~= "table" then return 0 end
+  local sec = type(issecretvalue) == "function" and issecretvalue or nil
+  if sec and sec(obj) then return 0 end
+  local isForb = obj.IsForbidden
+  if type(isForb) == "function" and isForb(obj) == true then return 0 end
+  local isShown = obj.IsShown
+  if type(isShown) ~= "function" or isShown(obj) ~= true then return 0 end
+  local isVis = obj.IsVisible
+  if type(isVis) == "function" and isVis(obj) == false then return 0 end
+  local l, r, t, b = obj:GetLeft(), obj:GetRight(), obj:GetTop(), obj:GetBottom()
+  if type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(b) ~= "number" then return 0 end
+  if sec and (sec(l) or sec(r) or sec(t) or sec(b)) then return 0 end
+  if r > hr + 6 and l >= hr - 6 and (r - hr) < 60 and (r - l) <= 48 and (t - b) <= 36 then
+    if type(ht) ~= "number" or type(hb) ~= "number" or (t > hb - 4 and b < ht + 4) then
+      return math.floor(r - hr + 0.5)
+    end
+  end
+  return 0
+end
+
+local function scanExtraList(healthBar, hr, ht, hb, maxExtra, ok, ...)
+  if not ok then return maxExtra end
+  local n = select("#", ...)
+  for i = 1, n do
+    local okC, e = pcall(readCandidateExtra, select(i, ...), healthBar, hr, ht, hb)
+    if okC and type(e) == "number" and e > maxExtra then maxExtra = e end
+  end
+  return maxExtra
+end
+
+local function scanExtraContainer(c, healthBar, hr, ht, hb, maxExtra)
+  if type(c) ~= "table" then return maxExtra end
+  if type(c.GetChildren) == "function" then
+    maxExtra = scanExtraList(healthBar, hr, ht, hb, maxExtra, pcall(c.GetChildren, c))
+  end
+  if type(c.GetRegions) == "function" then
+    maxExtra = scanExtraList(healthBar, hr, ht, hb, maxExtra, pcall(c.GetRegions, c))
+  end
+  return maxExtra
+end
+
 -- Horizontal offset past healthBar's RIGHT edge for right-side nameplate icons so they clear
 -- Blizzard's external level badge (e.g. Forever's [12] indicator) while sitting tight (+4) on
 -- wide/custom plates (Plater, ElvUI, Threat Plates) that have no external right-side badge.
@@ -973,17 +1048,18 @@ function Plate.RightEdgeOffset(plate, healthBar)
   if cached and cached.bar == healthBar and (now - cached.at) < INSET_TTL then
     return cached.value
   end
+  local t0 = BIT.Perf and BIT.Perf.Begin()
   local hr = read(healthBar.GetRight, healthBar)
   local badge = plate.uptLevelBadge
-  local uf = not badge and read(function() return plate.UnitFrame end) or nil
+  local uf = not badge and readField(plate, "UnitFrame") or nil
   if type(uf) == "table" and (read(uf.IsForbidden, uf) == true or read(uf.IsVisible, uf) == false) then
     uf = nil
   end
   if not badge and type(uf) == "table" then
-    badge = read(function()
-      return uf.LevelFrame or uf.levelFrame or uf.LevelIndicator or uf.Level or uf.ClassificationFrame
-        or (type(uf.HealthBarsContainer) == "table" and uf.HealthBarsContainer.LevelFrame)
-    end)
+    local hbc = readField(uf, "HealthBarsContainer")
+    badge = readField(uf, "LevelFrame") or readField(uf, "levelFrame") or readField(uf, "LevelIndicator")
+      or readField(uf, "Level") or readField(uf, "ClassificationFrame")
+      or (type(hbc) == "table" and readField(hbc, "LevelFrame"))
   end
   local result
   if type(badge) == "table" and read(badge.IsShown, badge) == true and read(badge.IsVisible, badge) ~= false then
@@ -994,41 +1070,19 @@ function Plate.RightEdgeOffset(plate, healthBar)
     end
     result = result or (cached and cached.bar == healthBar and cached.value) or 36
   elseif type(hr) ~= "number" then
+    if BIT.Perf then BIT.Perf.End("PlateLayout.rightEdge", t0) end
     return (cached and cached.bar == healthBar and cached.value) or 4
   else
     local ht = read(healthBar.GetTop, healthBar)
     local hb = read(healthBar.GetBottom, healthBar)
     local maxExtra = 0
-    local function consider(obj)
-      if isSecret(obj) or type(obj) ~= "table" or obj == healthBar or safeMethod(obj, "IsForbidden") == true
-          or safeMethod(obj, "IsShown") ~= true or safeMethod(obj, "IsVisible") == false then return end
-      local l, r, t, b = safeMethod(obj, "GetLeft"), safeMethod(obj, "GetRight"), safeMethod(obj, "GetTop"), safeMethod(obj, "GetBottom")
-      if type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(b) ~= "number" then return end
-      if r > hr + 6 and l >= hr - 6 and (r - hr) < 60 and (r - l) <= 48 and (t - b) <= 36 then
-        if type(ht) ~= "number" or type(hb) ~= "number" or (t > hb - 4 and b < ht + 4) then
-          local e = math.floor(r - hr + 0.5)
-          if e > maxExtra then maxExtra = e end
-        end
-      end
-    end
-    local function scanContainer(c)
-      if type(c) ~= "table" then return end
-      for _, getter in ipairs({ c.GetChildren, c.GetRegions }) do
-        if type(getter) == "function" then
-          local res = { pcall(getter, c) }
-          if res[1] then
-            for i = 2, #res do consider(res[i]) end
-          end
-        end
-      end
-    end
     if type(uf) == "table" then
-      scanContainer(uf)
-      local hbc = read(function() return uf.HealthBarsContainer end)
-      if type(hbc) == "table" then scanContainer(hbc) end
+      maxExtra = scanExtraContainer(uf, healthBar, hr, ht, hb, maxExtra)
+      local hbc = readField(uf, "HealthBarsContainer")
+      if type(hbc) == "table" then maxExtra = scanExtraContainer(hbc, healthBar, hr, ht, hb, maxExtra) end
       local barParent = read(healthBar.GetParent, healthBar)
       if type(barParent) == "table" and barParent ~= plate and barParent ~= uf and barParent ~= hbc then
-        scanContainer(barParent)
+        maxExtra = scanExtraContainer(barParent, healthBar, hr, ht, hb, maxExtra)
       end
     end
     result = maxExtra > 0 and (maxExtra + 4) or 4
@@ -1038,6 +1092,7 @@ function Plate.RightEdgeOffset(plate, healthBar)
   else
     rightEdgeCache[plate] = { bar = healthBar, value = result, at = now }
   end
+  if BIT.Perf then BIT.Perf.End("PlateLayout.rightEdge", t0) end
   return result
 end
 

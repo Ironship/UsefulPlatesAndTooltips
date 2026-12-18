@@ -150,9 +150,7 @@ end
 
 local function safeNormalize(value)
     if isSecret(value) then return nil end
-    local ok, result = pcall(normalize, value) -- instance secrets cannot be compared
-    if ok then return result end
-    return nil
+    return normalize(value)
 end
 
 local function spellInRange(id)
@@ -224,11 +222,18 @@ local function effectiveSlots()
     return 6
 end
 local function validTarget()
-    local ok, valid = pcall(function()
-        return UnitExists("target") and not UnitIsDeadOrGhost("target")
-            and UnitCanAttack("player", "target") and true or false
-    end)
-    return ok and safeNormalize(valid) == true
+    if type(UnitExists) ~= "function" then return false end
+    local okE, exists = pcall(UnitExists, "target")
+    if not okE or safeNormalize(exists) ~= true then return false end
+    if type(UnitIsDeadOrGhost) == "function" then
+        local okD, dead = pcall(UnitIsDeadOrGhost, "target")
+        if okD and safeNormalize(dead) == true then return false end
+    end
+    if type(UnitCanAttack) == "function" then
+        local okA, attack = pcall(UnitCanAttack, "player", "target")
+        return okA and safeNormalize(attack) == true
+    end
+    return false
 end
 
 -- Cheap guarded target check for driver visibility (no dead/attack probing).
@@ -364,8 +369,10 @@ local function hunterTargetPlate()
     if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlateForUnit) ~= "function" then return nil end
     local okPlate, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
     if not okPlate or type(plate) ~= "table" then return nil end
-    -- The forbidden check itself can throw on a forbidden frame: probe everything.
-    local okF, forbidden = pcall(function() return plate.IsForbidden and plate:IsForbidden() end)
+    local okF, forbidden = true, false
+    if type(plate.IsForbidden) == "function" then
+        okF, forbidden = pcall(plate.IsForbidden, plate)
+    end
     if not okF or forbidden or isSecret(forbidden) then return nil end
     return plate
 end
@@ -476,7 +483,7 @@ end
 -- re-anchored and re-painted, the bar re-filled, the label re-set, icons
 -- shown/hidden. Static by design: no shake, no pulse, no animation state;
 -- reducedMotion changes nothing.
-local function renderScene(frame, style, bandName, scatter)
+local function renderScene(frame, style, bandName, scatter, scatterInRange)
     if type(frame) ~= "table" then return end
     local show = bandName ~= nil and bandName ~= "OOR"
     if not show then
@@ -487,7 +494,7 @@ local function renderScene(frame, style, bandName, scatter)
     end
     frame:Show()
     local active = countByBand[bandName] or 0
-    if bandName == "Y25" and scatter and scatterShotRange() == true then
+    if bandName == "Y25" and scatter and (scatterInRange == true or (scatterInRange == nil and scatterShotRange() == true)) then
         -- Within the 20-25 yd item rung, keep the marked slot on top until Scatter
         -- Shot itself falls out of range (approximately 21 yd).
         active = SCATTER_SLOT
@@ -676,7 +683,17 @@ end
 -- yellow. When its range reaches beyond 15 yd (talents, roughly 21 yd), the chevron turns red:
 -- either the client says its maximum exceeds 15, or it is observed in range past the 15 yd rung.
 local SCATTER_SHOT = 19503
+local scatterKnownCache
+local cachedHunterStyle
+local function resolvedHunterStyle()
+    if not cachedHunterStyle then
+        cachedHunterStyle = BIT.Style.Resolve(M.moduleName, hunterLegacy)
+    end
+    return cachedHunterStyle
+end
+
 local function scatterShotKnown()
+    if scatterKnownCache ~= nil then return scatterKnownCache end
     local known = false
     if IsPlayerSpell then
         local ok, value = pcall(IsPlayerSpell, SCATTER_SHOT)
@@ -686,6 +703,7 @@ local function scatterShotKnown()
         local ok, value = pcall(IsSpellKnown, SCATTER_SHOT)
         known = ok and safeNormalize(value) == true
     end
+    scatterKnownCache = known
     return known
 end
 
@@ -706,9 +724,7 @@ local function scatterShotMaximum()
         end
     end
     if GetSpellInfo then
-        local ok, maximum = pcall(function()
-            return select(6, GetSpellInfo(SCATTER_SHOT))
-        end)
+        local ok, _, _, _, _, _, maximum = pcall(GetSpellInfo, SCATTER_SHOT)
         if ok and not isSecret(maximum) and type(maximum) == "number" and maximum > 0 then
             scatterMaxRange = maximum
             return scatterMaxRange
@@ -723,15 +739,20 @@ end
 local function updateScatterFlag(cur)
     if not scatterShotKnown() then
         scatterExtendedObserved, scatterRed = false, false
-        return false
+        return false, false
     end
-    if (cur == "Y20" or cur == "Y25") and anyInRange(ladder[2]) == false
-        and scatterShotRange() == true then
-        scatterExtendedObserved = true
+    local sRange = nil
+    if cur == "Y20" or cur == "Y25" then
+        if anyInRange(ladder[2]) == false then
+            sRange = scatterShotRange() == true
+            if sRange then scatterExtendedObserved = true end
+        elseif cur == "Y25" then
+            sRange = scatterShotRange() == true
+        end
     end
     local maximum = scatterShotMaximum()
     scatterRed = scatterExtendedObserved or (maximum ~= nil and maximum > 15)
-    return scatterRed and true or false
+    return scatterRed and true or false, sRange == true
 end
 
 -- The poll: measure the band, confirm a fresh target, render the retained scene.
@@ -778,17 +799,17 @@ local function updateDisplay(_, dt)
         hud:Hide()
         return
     end
-    local scatter = updateScatterFlag(band)
+    local scatter, scatterRange = updateScatterFlag(band)
     if not reanchorHunterHud() then
         hideUnseatedHud()
         return
     end
-    local scatterRange = band == "Y25" and scatter and scatterShotRange() == true
+    if band ~= "Y25" or not scatter then scatterRange = false end
     if band == lastRenderedBand and scatter == lastRenderedScatter
         and scatterRange == lastRenderedScatterRange then return end
     lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = band, scatter, scatterRange
     local prevExtra = hud.labelAboveHeight or 0
-    renderScene(hud, BIT.Style.Resolve(M.moduleName, hunterLegacy), band, scatter)
+    renderScene(hud, resolvedHunterStyle(), band, scatter, scatterRange)
     if (hud.labelAboveHeight or 0) ~= prevExtra then reanchorHunterHud() end
 end
 
@@ -880,12 +901,8 @@ local function start()
     driver:RegisterEvent("PLAYER_TARGET_CHANGED")
     driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
     driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-    driver:SetScript("OnEvent", function(_, event)
+    driver:SetScript("OnEvent", function(_, event, unit)
         if event == "PLAYER_TARGET_CHANGED" then
-            -- Hide the previous target immediately, before the next range poll. The drawn-band
-            -- cache clears here, not only in the non-preview branch of updateDisplay: in the
-            -- settings preview the band is the constant "PREVIEW", and without this the rail
-            -- would stay hidden after a target change (the same clear the unlock path does).
             hud:Hide()
             lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = nil, nil, nil
             targetSelectionChanged = true
@@ -895,39 +912,43 @@ local function start()
             elapsed = 0.1
             driver:SetShown(preview or hasTarget())
         elseif band and band ~= "OOR" and not preview then
-            -- Plates recycle between units: re-seat the rail on the new plate.
+            if event == "NAME_PLATE_UNIT_REMOVED" and not isSecret(unit) and type(unit) == "string"
+                and C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+                local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+                if okP and plate ~= reanchorKey then return end
+            end
             if not reanchorHunterHud() then hideUnseatedHud() end
         end
     end)
+    if BIT.Perf then
+        BIT.Perf.Watch(driver, "OnEvent", "HunterRangeFinder")
+        BIT.Perf.Watch(driver, "OnUpdate", "HunterRangeFinder")
+    end
 
     position()
     settings.locked = true
     setPreview(false)
-    -- Live style subscription: appearance edits re-render the real HUD even
-    -- while the settings tab is closed. Pure re-render of the retained scene
-    -- from the cached band (no new unit/target reads beyond the Y25
-    -- Scatter re-check the poll already performs).
     if BIT.Style and BIT.Style.Subscribe then
         pcall(BIT.Style.Subscribe, M.moduleName, function()
+            cachedHunterStyle = nil
             if hud and band and band ~= "OOR" and reanchorHunterHud() then
                 local prevExtra = hud.labelAboveHeight or 0
-                local ok = pcall(renderScene, hud,
-                    BIT.Style.Resolve(M.moduleName, hunterLegacy), band, scatterRed)
+                local ok = pcall(renderScene, hud, resolvedHunterStyle(), band, scatterRed)
                 if ok and (hud.labelAboveHeight or 0) ~= prevExtra then reanchorHunterHud() end
             elseif hud and preview then
-                pcall(renderScene, hud,
-                    BIT.Style.Resolve(M.moduleName, hunterLegacy), "PREVIEW", false)
+                pcall(renderScene, hud, resolvedHunterStyle(), "PREVIEW", false)
             end
         end)
     end
     if BIT.Art and type(BIT.Art.Subscribe) == "function" then
         BIT.Art.Subscribe(function()
+            cachedHunterStyle = nil
             if hud and band and band ~= "OOR" and reanchorHunterHud() then
                 local prevExtra = hud.labelAboveHeight or 0
-                local ok = pcall(renderScene, hud, BIT.Style.Resolve(M.moduleName, hunterLegacy), band, scatterRed)
+                local ok = pcall(renderScene, hud, resolvedHunterStyle(), band, scatterRed)
                 if ok and (hud.labelAboveHeight or 0) ~= prevExtra then reanchorHunterHud() end
             elseif hud and preview then
-                pcall(renderScene, hud, BIT.Style.Resolve(M.moduleName, hunterLegacy), "PREVIEW", false)
+                pcall(renderScene, hud, resolvedHunterStyle(), "PREVIEW", false)
             end
         end)
     end
@@ -977,6 +998,7 @@ loader:RegisterEvent("SPELLS_CHANGED")
 loader:SetScript("OnEvent", function(self, event, name)
     if event == "SPELLS_CHANGED" then
         wipe(spellNames)
+        scatterKnownCache = nil
         scatterMaxRange, scatterExtendedObserved, scatterRed = nil, false, false
         detectLongRange()
         lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = nil, nil, nil

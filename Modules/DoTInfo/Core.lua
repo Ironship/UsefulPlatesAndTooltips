@@ -310,10 +310,35 @@ local function print(msg)
 end
 
 -- Always recorded to SavedVariables (db.log) for diagnosing accuracy; echoed to chat with /dotinfo debug.
+-- Uses a ring cursor (ns._logHead) to avoid O(N) table.remove(log, 1); compacted on PLAYER_LOGOUT.
+function ns._compactLog()
+    local head = ns._logHead
+    if not db or not db.log or not head or head <= 1 then return end
+    local log = db.log
+    local n = #log
+    if head > n then
+        ns._logHead = nil
+        return
+    end
+    local out = {}
+    for i = head, n do out[#out + 1] = log[i] end
+    for i = 1, head - 1 do out[#out + 1] = log[i] end
+    db.log = out
+    ns._logHead = nil
+end
+
 local function trace(msg)
     if not db then return end
-    table.insert(db.log, string.format("%.1f %s", GetTime(), msg))
-    if #db.log > CFG.MAX_TRACE_LINES then table.remove(db.log, 1) end
+    local log = db.log
+    if not log then log = {}; db.log = log end
+    local cap = CFG.MAX_TRACE_LINES
+    if #log < cap then
+        log[#log + 1] = string.format("%.1f %s", GetTime(), msg)
+    else
+        local head = ns._logHead or 1
+        log[head] = string.format("%.1f %s", GetTime(), msg)
+        ns._logHead = head >= cap and 1 or (head + 1)
+    end
     if db.debug then print("|cff888888" .. msg .. "|r") end
 end
 
@@ -346,41 +371,76 @@ for id in pairs(protectionSpells) do
     end
 end
 
+local function readAuraNameAndID(aura)
+    return aura.name, aura.spellId
+end
+
+local shieldCache = {}
+local SHIELD_CACHE_SECONDS = 0.15
+
 -- Only a positively detected absorb or known protection aura hides the kill icon. Secret/unreadable
 -- state (common on Forever in combat) counts as unshielded: hiding on "unknown" hid it on plain mobs.
 function ns.shielded(unit, entries)
     -- Mixed damage and weapon hits cannot safely count their physical portion through BoP.
     local physical = not entries or #entries == 0 or (ns.db and ns.db.swingKill)
-    for _, entry in ipairs(entries or {}) do
-        if isSecret(entry.school) or type(entry.school) ~= "number" or entry.school % 2 == 1 then physical = true break end
+    if not physical then
+        for i = 1, #entries do
+            local school = entries[i].school
+            if isSecret(school) or type(school) ~= "number" or school % 2 == 1 then physical = true; break end
+        end
     end
+    local now = type(GetTime) == "function" and GetTime() or nil
+    if now and unit then
+        local cached = shieldCache[unit]
+        if cached and cached.physical == physical and now - cached.at < SHIELD_CACHE_SECONDS then
+            return cached.value
+        end
+    end
+    local result = false
     if type(UnitGetTotalAbsorbs) == "function" then
         local ok, amount = pcall(UnitGetTotalAbsorbs, unit)
-        if ok and not isSecret(amount) and type(amount) == "number" and amount > 0 then return true end
-    end
-    local getAura = C_UnitAuras and (C_UnitAuras.GetBuffDataByIndex or C_UnitAuras.GetAuraDataByIndex)
-    if type(getAura) ~= "function" and type(UnitBuff) ~= "function" then return false end
-    for i = 1, 40 do
-        local ok, aura, name, id
-        if type(getAura) == "function" then
-            ok, aura = pcall(getAura, unit, i, "HELPFUL")
-            if not ok or (not isSecret(aura) and aura == nil) then return false end
-            if not isSecret(aura) and type(aura) == "table" then
-                ok, name, id = pcall(function() return aura.name, aura.spellId end)
-            end
-        else
-            local icon, count, debuffType, duration, expires, source, stealable, consolidate
-            ok, name, icon, count, debuffType, duration, expires, source, stealable, consolidate, id =
-                pcall(UnitBuff, unit, i)
-            if not ok or (not isSecret(name) and name == nil) then return false end
+        if ok and not isSecret(amount) and type(amount) == "number" and amount > 0 then
+            result = true
         end
-        -- Unreadable entries are skipped so a readable shield further down still counts.
-        if ok and not isSecret(id) and type(id) == "number" and protectionSpells[id]
-            and not (not physical and id == 1022) then return true end
-        if ok and not isSecret(name) and type(name) == "string" and protectionNames[name]
-            and not (not physical and name == bopName) then return true end
     end
-    return false
+    if not result then
+        local getAura = C_UnitAuras and (C_UnitAuras.GetBuffDataByIndex or C_UnitAuras.GetAuraDataByIndex)
+        if type(getAura) == "function" or type(UnitBuff) == "function" then
+            for i = 1, 40 do
+                local ok, aura, name, id
+                if type(getAura) == "function" then
+                    ok, aura = pcall(getAura, unit, i, "HELPFUL")
+                    if not ok or (not isSecret(aura) and aura == nil) then break end
+                    if not isSecret(aura) and type(aura) == "table" then
+                        ok, name, id = pcall(readAuraNameAndID, aura)
+                    end
+                else
+                    local icon, count, debuffType, duration, expires, source, stealable, consolidate
+                    ok, name, icon, count, debuffType, duration, expires, source, stealable, consolidate, id =
+                        pcall(UnitBuff, unit, i)
+                    if not ok or (not isSecret(name) and name == nil) then break end
+                end
+                -- Unreadable entries are skipped so a readable shield further down still counts.
+                if ok and not isSecret(id) and type(id) == "number" and protectionSpells[id]
+                    and not (not physical and id == 1022) then
+                    result = true; break
+                end
+                if ok and not isSecret(name) and type(name) == "string" and protectionNames[name]
+                    and not (not physical and name == bopName) then
+                    result = true; break
+                end
+            end
+        end
+    end
+    if now and unit then
+        local cached = shieldCache[unit]
+        if not cached then
+            cached = {}
+            shieldCache[unit] = cached
+        end
+        cached.at, cached.physical, cached.value = now, physical, result
+    end
+    return result
 end
 end
 
@@ -404,38 +464,70 @@ end
 -- resort (secret GUID, no plate: only the current target is tracked, and target changes drop its DoTs).
 -- The same hit arrives for target, nameplateN and softenemy, and their GUIDs may not all be readable,
 -- so a hidden GUID only affects that one unit token.
+ns._unitKeyMemo = {}
+ns._unitKeyMemoAt = nil
 local function unitKey(unit)
     if ns.Retail then return ns.Retail.UnitKey(unit) end
+    local now = type(GetTime) == "function" and GetTime() or nil
+    if now ~= nil and type(unit) == "string" and not isSecret(unit) then
+        if ns._unitKeyMemoAt ~= now then
+            for k in pairs(ns._unitKeyMemo) do ns._unitKeyMemo[k] = nil end
+            ns._unitKeyMemoAt = now
+        end
+        local cached = ns._unitKeyMemo[unit]
+        if cached ~= nil then return cached or nil end
+    end
     local ok, guid = pcall(UnitGUID, unit)
-    if ok and not isSecret(guid) then return guid end
-    -- A secret action-target GUID can still identify the same mob as a readable nameplate.
-    -- Only trust the game's plain identity answer, then keep that plate's real GUID across switches.
-    -- (A nameplate token is its own plate: the loop could only find itself.)
-    if ok and isSecret(guid) and type(UnitIsUnit) == "function" and not unit:match("^nameplate%d+$") then
-        for i = 1, 40 do
-            local plateUnit = "nameplate" .. i
-            local sameOK, same = pcall(UnitIsUnit, plateUnit, unit)
-            if sameOK and not isSecret(same) and same == true then
-                local guidOK, plateGUID = pcall(UnitGUID, plateUnit)
-                if guidOK and not isSecret(plateGUID) and plateGUID then return plateGUID end
+    local key
+    if ok and not isSecret(guid) then
+        key = guid
+    else
+        -- A secret action-target GUID can still identify the same mob as a readable nameplate.
+        -- Only trust the game's plain identity answer, then keep that plate's real GUID across switches.
+        -- (A nameplate token is its own plate: the loop could only find itself.)
+        if ok and isSecret(guid) and type(UnitIsUnit) == "function" and not unit:match("^nameplate%d+$") then
+            local visible = BIT.Plate and BIT.Plate.VisibleUnits
+            if visible then
+                for plateUnit in pairs(visible) do
+                    local sameOK, same = pcall(UnitIsUnit, plateUnit, unit)
+                    if sameOK and not isSecret(same) and same == true then
+                        local guidOK, plateGUID = pcall(UnitGUID, plateUnit)
+                        if guidOK and not isSecret(plateGUID) and plateGUID then key = plateGUID; break end
+                    end
+                end
+            else
+                for i = 1, 40 do
+                    local plateUnit = "nameplate" .. i
+                    local sameOK, same = pcall(UnitIsUnit, plateUnit, unit)
+                    if sameOK and not isSecret(same) and same == true then
+                        local guidOK, plateGUID = pcall(UnitGUID, plateUnit)
+                        if guidOK and not isSecret(plateGUID) and plateGUID then key = plateGUID; break end
+                    end
+                end
+            end
+        end
+        if not key then
+            local token = ns._plateTokenFor(unit)
+            if token then
+                if warnedSecretGuid ~= "plate" then
+                    warnedSecretGuid = "plate"
+                    trace("Mob GUIDs are secret here (instance?); tracking each mob by its nameplate instead")
+                end
+                key = "plate:" .. token
+            elseif unit == "target" then
+                if warnedSecretGuid ~= "target" then
+                    warnedSecretGuid = "target"
+                    trace("Target GUID is secret and it has no nameplate; tracking DoTs on the current target only"
+                        .. " (turn on enemy nameplates to track several mobs)")
+                end
+                key = "target"
             end
         end
     end
-    local token = ns._plateTokenFor(unit)
-    if token then
-        if warnedSecretGuid ~= "plate" then
-            warnedSecretGuid = "plate"
-            trace("Mob GUIDs are secret here (instance?); tracking each mob by its nameplate instead")
-        end
-        return "plate:" .. token
+    if now ~= nil and type(unit) == "string" and not isSecret(unit) then
+        ns._unitKeyMemo[unit] = key or false
     end
-    if unit ~= "target" then return nil end
-    if warnedSecretGuid ~= "target" then
-        warnedSecretGuid = "target"
-        trace("Target GUID is secret and it has no nameplate; tracking DoTs on the current target only"
-            .. " (turn on enemy nameplates to track several mobs)")
-    end
-    return "target"
+    return key
 end
 
 function ns._selectedEnemyKey()
@@ -694,38 +786,38 @@ local function displayedComboPoints()
     end
 end
 
--- Returns the best plain reading (or nil), a description of what each API returned, and whether
--- a live API answered (rather than the display fallback).
-local function readComboPoints()
+-- Returns the best plain reading (or nil), a description of what each API returned (only when wantLog is true),
+-- and whether a live API answered (rather than the display fallback).
+local function readComboPoints(wantLog)
     if ns.Retail then
         local points = ns.Retail.ComboPoints()
-        if points ~= nil then return points, "UnitPower=" .. points, true end
-        return nil, "UnitPower=unknown", false
+        if points ~= nil then return points, wantLog and ("UnitPower=" .. points) or nil, true end
+        return nil, wantLog and "UnitPower=unknown" or nil, false
     end
-    local best, parts = nil, {}
-    local function consider(label, ok, points)
-        table.insert(parts, label .. "=" .. describeReading(ok, points))
-        -- A plain 0 is a reading. Maxing it with a stale UnitPower or with fading
-        -- highlights would spend a finisher as if the bar were still full.
-        if best == nil and ok and type(points) == "number" and not isSecret(points) then
-            best = points
-        end
-    end
+    local best, parts = nil, wantLog and {} or nil
     -- Forever points belong to the selected target. GetComboPoints wins over UnitPower,
     -- which can still show the previous target's points (same order as ResourceDing).
-    if GetComboPoints then consider("GetComboPoints", pcall(GetComboPoints, "player", "target")) end
+    if GetComboPoints then
+        local ok, points = pcall(GetComboPoints, "player", "target")
+        if parts then parts[#parts + 1] = "GetComboPoints=" .. describeReading(ok, points) end
+        if best == nil and ok and type(points) == "number" and not isSecret(points) then best = points end
+    end
     if UnitPower and Enum and Enum.PowerType and Enum.PowerType.ComboPoints then
-        consider("UnitPower", pcall(UnitPower, "player", Enum.PowerType.ComboPoints))
+        local ok, points = pcall(UnitPower, "player", Enum.PowerType.ComboPoints)
+        if parts then parts[#parts + 1] = "UnitPower=" .. describeReading(ok, points) end
+        if best == nil and ok and type(points) == "number" and not isSecret(points) then best = points end
     end
     local fromApi = best ~= nil
     -- The display is only a fallback for when both APIs are secret. It is read by
     -- appearance, so it must never raise a number the API already gave.
     if best == nil then
-        consider("display", true, displayedComboPoints())
-    else
-        table.insert(parts, "display=not needed")
+        local points = displayedComboPoints()
+        if parts then parts[#parts + 1] = "display=" .. describeReading(true, points) end
+        if type(points) == "number" and not isSecret(points) then best = points end
+    elseif parts then
+        parts[#parts + 1] = "display=not needed"
     end
-    return best, table.concat(parts, " "), fromApi
+    return best, parts and table.concat(parts, " ") or nil, fromApi
 end
 
 local function rememberComboPoints()
@@ -758,12 +850,15 @@ end
 -- attackable unit among target, softenemy, mouseover and focus. Two keys, or a match
 -- whose key can't be read, is unknown. A field on ns: this chunk is at Lua 5.1's
 -- Lua 5.1 local budget (kept on ns for headroom).
+ns._unitsMoLast = { "target", "softenemy", "focus", "mouseover" }
+ns._unitsMoFirst = { "target", "softenemy", "mouseover", "focus" }
 function ns._namedEnemyKey(sentName)
     local matched, hardTarget
     -- targetOverMouseover: the mouseover only counts when nothing else has the name.
     local mouseoverLast = db and db.targetOverMouseover
-    for _, unit in ipairs(mouseoverLast and { "target", "softenemy", "focus", "mouseover" }
-        or { "target", "softenemy", "mouseover", "focus" }) do
+    local units = mouseoverLast and ns._unitsMoLast or ns._unitsMoFirst
+    for i = 1, #units do
+        local unit = units[i]
         if unit == "mouseover" and mouseoverLast and matched then return matched end
         local existsOK, exists = pcall(UnitExists, unit)
         if not (unit == "softenemy" and hardTarget) and existsOK and not isSecret(exists) and exists == true then
@@ -876,7 +971,7 @@ local function onCastSent(spellID, castGUID, targetName)
         end
         return
     end
-    local points, readings = readComboPoints()
+    local points, readings = readComboPoints(true)
     comboAtSend = points
     if ns.Retail then pendingCast.comboPoints = points end
     trace("COMBO at send: " .. readings .. ", counted=" .. countedPoints)
@@ -1117,7 +1212,9 @@ end
 
 function ns.RogueAuraPrevious(unit, familyID)
     local key = unitKey(unit)
-    for name, dot in pairs(key and dotsByTarget[key] or {}) do
+    local dots = key and dotsByTarget[key]
+    if not dots then return end
+    for name, dot in pairs(dots) do
         if dot.familyID == familyID or dot.spellID == familyID then return dot, name end
     end
 end
@@ -1166,8 +1263,9 @@ end
 function ns.RemoveRogueAuras(unit, seen, removed, resetReason)
     local key = unitKey(unit)
     local dots = key and dotsByTarget[key]
+    if not dots then return end
     local now = GetTime()
-    for name, dot in pairs(dots or {}) do
+    for name, dot in pairs(dots) do
         -- Fresh casts/procs can precede the combat flag; explicit aura removals need no grace period.
         local absent = seen and not seen[dot.familyID] and (dot.auraObserved or (resetReason and dot.familyID))
             and (not resetReason or now - dot.appliedAt > CFG.TICK_MATCH_WINDOW)
@@ -1216,9 +1314,14 @@ end
 -- two: the buffed one, or its own when the buff did not reach it. An unflagged DoT keeps its own size alone: ticks
 -- 1.5 times the usual are not allowed to turn it into a buffed one, since other players' DoTs and the next DoT's
 -- ticks pass for such hits now and then.
+ns._boostOne = { 1 }
+ns._boostPair = { 1, 1 }
 function ns._boostChoices(dot)
-    if dot.boost and dot.boost ~= 1 then return { dot.boost, 1 } end
-    return { 1 }
+    if dot.boost and dot.boost ~= 1 then
+        ns._boostPair[1] = dot.boost
+        return ns._boostPair
+    end
+    return ns._boostOne
 end
 
 -- Returns the target key the DoT was applied to, or nil if the cast wasn't a tracked DoT.
@@ -1265,9 +1368,12 @@ local function onPlayerCast(spellID, castGUID)
             comboSource = comboPoints and "read" or "unknown"
         end
     end
+    local dirty = false
     if not ns.Retail and ns.Amps then
         local avoided, avoidedSchool = avoidJustBefore(key, true)
-        ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"), comboPoints)
+        if ns.Amps.OnCast(key, spellID, name, desc, avoided, avoidedSchool, unitKey("target"), comboPoints) then
+            dirty = true
+        end
     end
     local awarded
     local pointsBefore = ns._builderAtSend
@@ -1280,14 +1386,14 @@ local function onPlayerCast(spellID, castGUID)
     if not ns.Retail and ns.DeathMark then
         local avoided = avoidJustBefore(key)
         local handled, markedKey = ns.DeathMark.OnCast(key, spellID, name, desc, comboPoints, comboSource, avoided)
-        if handled then return markedKey end
+        if handled then return markedKey, false, true end
     end
     if IGNORED_SPELLS[name] then
         -- DOT-7: this drop used to be silent (no marker, no log line), which made an ignore or a name
         -- collision look exactly like "the addon does not handle this spell". Record it like every other
         -- decision, so a cast that shows nothing always has its reason in the log.
         trace(string.format("IGNORED %s (id %d): on the ignore list", name, spellID))
-        return
+        return nil, nil, dirty
     end
     local total, school, duration, statedInterval
     if ns.Retail then total, school, duration, statedInterval = ns.Retail.Parse(spellID, desc, comboPoints, parseDot)
@@ -1296,7 +1402,7 @@ local function onPlayerCast(spellID, castGUID)
         if not isSecret(desc) and ns.locale.shouldLogUnread(spellID, desc) then
             trace(string.format("NOT READ %s (id %d): %s", name, spellID, desc))
         end
-        return
+        return nil, nil, dirty
     end
     -- A finisher's tick size depends on the points spent, so learned sizes are kept per point count.
     local tickKey = spellID
@@ -1307,17 +1413,18 @@ local function onPlayerCast(spellID, castGUID)
             (not ns.Retail and tickKey and db.ticks[tickKey] and duration
                 and (db.ticks[tickKey] * math.max(1, math.floor(duration / (statedInterval or KNOWN_TICK_INTERVALS[name] or CFG.DEFAULT_TICK_INTERVAL) + 0.5))))
             or total)
+        dirty = true
     end
 
     -- A trap only arms: the DoT starts when it springs (ProcDots.lua).
     if ns.ProcDots and ns.TRAP_DOTS[name] and ns.ProcDots.ArmTrap(spellID, name, desc, total, school, duration, statedInterval) then
-        return
+        return nil, nil, true
     end
 
     -- Wyvern Sting: the DoT starts when the sleep ends (ProcDots.lua).
     if ns.ProcDots and ns.DELAYED_DOTS[name] then
         ns.ProcDots.ArmDelayed(key, spellID, name, total, school, duration, statedInterval or KNOWN_TICK_INTERVALS[name] or 3)
-        return
+        return nil, nil, true
     end
 
     -- DOT-1: SUCCEEDED names only the spell, so the cast belongs to the mob
@@ -1329,7 +1436,7 @@ local function onPlayerCast(spellID, castGUID)
         -- lines, breaking "always recorded"). Log it and stay silent in chat.
         trace(string.format("CAST %s (id %d): no target, not tracked", name, spellID))
         if ns.Learn then ns.Learn.Untracked(spellID) end -- the damage meter still counts what this cast deals
-        return
+        return nil, nil, dirty
     end
 
     local now = GetTime()
@@ -1391,9 +1498,9 @@ local function onPlayerCast(spellID, castGUID)
     if not ns.Retail then avoided, avoidedSchool = avoidJustBefore(key, true) end
     if avoided and removeAvoidedDot(lastDotCast, avoided, avoidedSchool) then
         lastDotCast = nil
-        return nil
+        return nil, nil, dirty
     end
-    return key, isWaiting(dot)
+    return key, isWaiting(dot), true
 end
 
 -- Pet DoT casts (Scorpid Poison, DoesItDie PR #55). Kept as a field on ns (kept on ns to preserve Lua 5.1 local headroom).
@@ -1581,6 +1688,7 @@ local function saveLearnedTick(dot)
     end
     if dot.tickKey and dot.normalTicks > 0 then
         db.ticks[dot.tickKey] = math.floor(dot.tickSum / dot.normalTicks * 10 + 0.5) / 10
+        ns._ticksDirtyVersion = (ns._ticksDirtyVersion or 0) + 1
         if ns.Learn then ns.Learn.Readable(dot.tickKey) end -- the meter's total then holds ticks the tally didn't count
     end
 end
@@ -1768,34 +1876,55 @@ local combatFrameHits = {}
 -- Forever hides amounts, not schools (DoesItDie #26): match timing without learning damage.
 -- ponytail: foreign hits can consume a hidden tick slot, but physical hits must not move the cast's rhythm.
 -- Field, not local: kept on ns to preserve Lua 5.1 local headroom.
+ns._hitPool = {}
+function ns._resetCombatFrame(now)
+    if combatFrameAt == now then return end
+    combatFrameAt = now
+    local pool = ns._hitPool
+    for k, hit in pairs(combatFrameHits) do
+        for fn in pairs(hit.fed) do hit.fed[fn] = nil end
+        hit.unit = nil
+        pool[#pool + 1] = hit
+        combatFrameHits[k] = nil
+    end
+end
+function ns._getCombatHit(signature, unit)
+    local hit = combatFrameHits[signature]
+    if hit then return hit, true end
+    local pool = ns._hitPool
+    local n = #pool
+    if n > 0 then
+        hit = pool[n]
+        pool[n] = nil
+        hit.unit = unit
+    else
+        hit = { unit = unit, fed = {} }
+    end
+    combatFrameHits[signature] = hit
+    return hit, false
+end
+
 function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
     local dots = dotsByTarget[key]
     local tracked = dots ~= nil
     -- An armed trap needs the hit even where no DoT runs (ProcDots.lua).
     if not dots and not (ns.ProcDots and ns.ProcDots.Wants(false, school)) then return end
-    dots = dots or {}
     local now = GetTime()
-    if combatFrameAt ~= now then
-        combatFrameHits = {}
-        combatFrameAt = now
-    end
+    ns._resetCombatFrame(now)
     -- The same hit on another unit token is a copy; a repeat from the same token feeds another DoT.
     local signature = key .. ":hidden:" .. school
-    local hit = combatFrameHits[signature]
-    if hit then
-        if unit ~= hit.unit then return end
-    else
-        hit = { unit = unit, fed = {} }
-        combatFrameHits[signature] = hit
-    end
+    local hit, existed = ns._getCombatHit(signature, unit)
+    if existed and unit ~= hit.unit then return end
     local best, bestName, bestDistance, bestIndex
-    for name, dot in pairs(dots) do
-        if not dot.predictionOnly and not hit.fed[name] and dot.school == school then
-            local distance, index = distanceToExpectedTick(dot, now)
-            local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
-            local freshSlot = index > (dot.firstTickAt and dot.lastTickIndex or (dot.hiddenSlot or 0))
-            if freshSlot and distance <= window and (not bestDistance or distance < bestDistance) then
-                best, bestName, bestDistance, bestIndex = dot, name, distance, index
+    if dots then
+        for name, dot in pairs(dots) do
+            if not dot.predictionOnly and not hit.fed[name] and dot.school == school then
+                local distance, index = distanceToExpectedTick(dot, now)
+                local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
+                local freshSlot = index > (dot.firstTickAt and dot.lastTickIndex or (dot.hiddenSlot or 0))
+                if freshSlot and distance <= window and (not bestDistance or distance < bestDistance) then
+                    best, bestName, bestDistance, bestIndex = dot, name, distance, index
+                end
             end
         end
     end
@@ -1842,15 +1971,16 @@ local function onUnitCombat(unit, action, flag, amount, school)
     if unit == "player" then
         return ns.ProcDots and ns.ProcDots.OnPlayerHit and ns.ProcDots.OnPlayerHit(action, school) or nil
     end
+    local absorbed = action == "ABSORB"
+    local avoided = AVOIDED_ACTIONS[action]
+    if not avoided and action ~= "WOUND" and not absorbed then return end
     local key = unitKey(unit)
     if not key then return end
     -- DOT-6: an absorbed tick still landed on the mob (the shield ate it),
     -- so it proves the DoT is alive and keeps its rhythm. Treat ABSORB like
     -- WOUND for matching, but never let a 0 feed tickSum/learned sizes.
-    local absorbed = action == "ABSORB"
-    if AVOIDED_ACTIONS[action] then return onTargetAvoided(action, key, school) end
-    if action == "WOUND" or absorbed then onTargetHit(key, school) end
-    if action ~= "WOUND" and not absorbed then return end
+    if avoided then return onTargetAvoided(action, key, school) end
+    onTargetHit(key, school)
     if isSecret(amount) and not isSecret(school) and type(school) == "number" then
         local hiddenCrit
         if not isSecret(flag) then hiddenCrit = (flag == "CRITICAL") end
@@ -1862,7 +1992,6 @@ local function onUnitCombat(unit, action, flag, amount, school)
     local tracked = dots ~= nil -- a mob carrying a DoT of yours: only its unmatched hits are logged
     -- An armed trap or a crit that may light Ignite / Deep Wounds (ProcDots.lua) needs the hit even where no DoT runs.
     if not dots and not (ns.ProcDots and ns.ProcDots.Wants(isCrit, school)) then return end
-    dots = dots or {}
 
     -- The same hit fires for target, nameplateN, softenemy...: handle it once.
     -- F1: two same-school ticks in the same instant share one signature, so
@@ -1871,18 +2000,10 @@ local function onUnitCombat(unit, action, flag, amount, school)
     -- are the same hit seen twice and stay dropped.
     local now = GetTime()
     -- Keep every signature in this frame: another mob's hit can arrive between a hit and its token copy.
-    if combatFrameAt ~= now then
-        combatFrameHits = {}
-        combatFrameAt = now
-    end
+    ns._resetCombatFrame(now)
     local signature = key .. ":" .. amount .. ":" .. school
-    local hit = combatFrameHits[signature]
-    if hit then
-        if unit ~= hit.unit then return end
-    else
-        hit = { unit = unit, fed = {} }
-        combatFrameHits[signature] = hit
-    end
+    local hit, existed = ns._getCombatHit(signature, unit)
+    if existed and unit ~= hit.unit then return end
     local lastCombatFed = hit.fed
 
     local best, bestName, bestDistance, bestIndex
@@ -1891,17 +2012,19 @@ local function onUnitCombat(unit, action, flag, amount, school)
     -- this school is due; zero never reaches tickSum below.
     local zeroAbsorb = absorbed and amount == 0
     local candidates = 0
-    for name, dot in pairs(dots) do
-        if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school
-            and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now), now)) then
-            local distance, index = distanceToExpectedTick(dot, now)
-            local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
-            -- Each tick slot takes one hit: a second hit near an already-matched tick is someone else's.
-            local freshSlot = not dot.firstTickAt or index > dot.lastTickIndex
-            if freshSlot and distance <= window then
-                candidates = candidates + 1
-                if not bestDistance or distance < bestDistance then
-                    best, bestName, bestDistance, bestIndex = dot, name, distance, index
+    if dots then
+        for name, dot in pairs(dots) do
+            if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school
+                and (zeroAbsorb or plausibleTickAmount(dot, amount, isCrit, tickNumberAt(dot, now), now)) then
+                local distance, index = distanceToExpectedTick(dot, now)
+                local window = dot.firstTickAt and CFG.TICK_MATCH_WINDOW_ANCHORED or CFG.TICK_MATCH_WINDOW
+                -- Each tick slot takes one hit: a second hit near an already-matched tick is someone else's.
+                local freshSlot = not dot.firstTickAt or index > dot.lastTickIndex
+                if freshSlot and distance <= window then
+                    candidates = candidates + 1
+                    if not bestDistance or distance < bestDistance then
+                        best, bestName, bestDistance, bestIndex = dot, name, distance, index
+                    end
                 end
             end
         end
@@ -1909,24 +2032,25 @@ local function onUnitCombat(unit, action, flag, amount, school)
     -- No size to tell two same-school DoTs apart, and no candidate to anchor.
     if zeroAbsorb and candidates ~= 1 then
         if candidates == 0 and ns.ProcDots and ns.ProcDots.Wants(false, school) then
-            local now = GetTime()
             if ns.ProcDots.OnUnmatchedHit(key, unit, amount, school, false, now) then return key end
         end
         return
     end
     if not best then
         -- Not a tick as things stand; it may still correct one (same-slot swap, or a wrong learned size).
-        for name, dot in pairs(dots) do
-            if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school then
-                local distance, index = distanceToExpectedTick(dot, now)
-                local wasWaiting = isWaiting(dot)
-                if trySwapSameSlot(dot, name, amount, isCrit, now) then return end
-                if tryRelearn(dot, name, amount, isCrit, index, distance, now) then
-                    return wasWaiting and not isWaiting(dot) and key or nil
-                end
-                if ns.discoverRhythm(dot, name, amount, isCrit, now) then
-                    lastCombatFed[name] = true
-                    return wasWaiting and not isWaiting(dot) and key or nil
+        if dots then
+            for name, dot in pairs(dots) do
+                if not dot.predictionOnly and not lastCombatFed[name] and dot.school == school then
+                    local distance, index = distanceToExpectedTick(dot, now)
+                    local wasWaiting = isWaiting(dot)
+                    if trySwapSameSlot(dot, name, amount, isCrit, now) then return end
+                    if tryRelearn(dot, name, amount, isCrit, index, distance, now) then
+                        return wasWaiting and not isWaiting(dot) and key or nil
+                    end
+                    if ns.discoverRhythm(dot, name, amount, isCrit, now) then
+                        lastCombatFed[name] = true
+                        return wasWaiting and not isWaiting(dot) and key or nil
+                    end
                 end
             end
         end
@@ -1986,13 +2110,26 @@ function ns._unitForKey(key)
     if key == "target" then return "target" end
     local token = type(key) == "string" and key:match("^plate:(nameplate%d+)$")
     if token then return token end
-    for _, unit in ipairs({ "target", "softenemy", "focus", "mouseover" }) do
+    local units = ns._unitsMoFirst
+    for i = 1, #units do
+        local unit = units[i]
         if unitKey(unit) == key then return unit end
     end
-    for i = 1, 40 do
-        local unit = "nameplate" .. i
-        if unitKey(unit) == key then return unit end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for unit in pairs(visible) do
+            if unitKey(unit) == key then return unit end
+        end
+    else
+        for i = 1, 40 do
+            local unit = "nameplate" .. i
+            if unitKey(unit) == key then return unit end
+        end
     end
+end
+
+function ns._readOwnAura(aura)
+    return aura.name, aura.spellId, aura.duration, aura.expirationTime
 end
 
 -- Whether the player's own debuffs on `unit` hold the spell (by ID or by name), and when that debuff started
@@ -2010,9 +2147,7 @@ function ns._ownDebuff(unit, spellID, name)
             if not ok or isSecret(aura) then return nil end
             if aura == nil then break end
             if type(aura) ~= "table" then return nil end
-            ok, auraName, id, duration, expires = pcall(function()
-                return aura.name, aura.spellId, aura.duration, aura.expirationTime
-            end)
+            ok, auraName, id, duration, expires = pcall(ns._readOwnAura, aura)
         else
             local _
             ok, auraName, _, _, _, duration, expires, _, _, _, id = pcall(UnitDebuff, unit, i, "PLAYER")
@@ -2041,16 +2176,19 @@ function ns._verifyAuras(now)
     for key, dots in pairs(dotsByTarget) do
         local unit, looked
         for name, dot in pairs(dots) do
-            if dot.verifyAt and now >= dot.verifyAt then
+            if dot.verifyAt and now >= dot.verifyAt and (not dot.verifyRetryAt or now >= dot.verifyRetryAt) then
                 if not looked then unit, looked = ns._unitForKey(key), true end
                 local found, startedAt
                 if unit then found, startedAt = ns._ownDebuff(unit, dot.spellID, name) end
                 if found == nil then
                     if now - dot.verifyAt > check.giveUp then
-                        dot.verifyAt = nil
+                        dot.verifyAt, dot.verifyRetryAt = nil, nil
                         if not dot.confirmationPending then dot.replaced = nil end
+                    else
+                        dot.verifyRetryAt = now + 0.5
                     end
                 else
+                    dot.verifyRetryAt = nil
                     local replaced = dot.replaced
                     if found then
                         db.auras[name] = true
@@ -2099,7 +2237,7 @@ function ns._resolveComboCheck(now)
         trace("COMBO after " .. cast.name .. "'s " .. check.action .. ": target changed, stays dropped")
         return
     end
-    local points, readings = readComboPoints()
+    local points, readings = readComboPoints(true)
     local had = cast.comboRead or cast.builderRead
     local landed
     if cast.comboRead then
@@ -2264,71 +2402,82 @@ end
 -- Known ticks first, description estimates next, own clocks last. Freeze each visible effect's position
 -- through damage/clock refinements and refreshes; a corrected amount must not reshuffle its neighbours.
 -- DoTs still waiting for their first tick are left out. A cast replaces the DoT it would refresh.
-local function dotBreakdown(key)
-    local function refreshDueFor(name, dot)
-        if ns.Retail then return db and db.refreshCue and ns.Retail.RefreshDue(dot, GetTime()) end
-        if not db or db.refreshCue == false or not ns.refreshNames[name] or type(dot) ~= "table" then return false end
-        local remaining = (tonumber(dot.expiresAt) or 0) - (GetTime() or 0)
-        local duration = dot.duration
-        if type(duration) ~= "number" and type(dot.expiresAt) == "number" and type(dot.appliedAt) == "number" then
-            duration = dot.expiresAt - dot.appliedAt
-        end
-        local plate = BIT.Plate
-        if type(plate) ~= "table" or type(plate.RefreshDue) ~= "function" then return false end
-        return plate.RefreshDue(remaining, duration, dot.interval) and true or false
+ns._emptyList = {}
+function ns._dotSort(a, b)
+    local first, second = a.segmentOrder, b.segmentOrder
+    if first.rank ~= second.rank then return first.rank < second.rank end
+    if first.appliedAt ~= second.appliedAt then return first.appliedAt < second.appliedAt end
+    return a.name < b.name
+end
+function ns._refreshDueFor(name, dot, now)
+    if ns.Retail then return db and db.refreshCue and ns.Retail.RefreshDue(dot, now) end
+    if not db or db.refreshCue == false or not ns.refreshNames[name] or type(dot) ~= "table" then return false end
+    local remaining = (tonumber(dot.expiresAt) or 0) - (now or 0)
+    local duration = dot.duration
+    if type(duration) ~= "number" and type(dot.expiresAt) == "number" and type(dot.appliedAt) == "number" then
+        duration = dot.expiresAt - dot.appliedAt
     end
-    local dots = key and dotsByTarget[key]
-    local cast = key and castInProgress and castInProgress.key == key and castInProgress or nil
+    local plate = BIT.Plate
+    if type(plate) ~= "table" or type(plate.RefreshDue) ~= "function" then return false end
+    return plate.RefreshDue(remaining, duration, dot.interval) and true or false
+end
+
+local function dotBreakdown(key)
+    if not key then return ns._emptyList end
+    local dots = dotsByTarget[key]
+    local cast = castInProgress and castInProgress.key == key and castInProgress or nil
     local castVisible = cast and not isWaiting(cast.dot)
-    local trapPrev = key and not ns.Retail and ns.ProcDots and ns.ProcDots.TrapPreviewFor and ns.ProcDots.TrapPreviewFor(key) or nil
+    local trapPrev = not ns.Retail and ns.ProcDots and ns.ProcDots.TrapPreviewFor and ns.ProcDots.TrapPreviewFor(key) or nil
+    local now = GetTime()
+    local burst = (not ns.Retail and ns.DeathMark and ns.DeathMark.Entry) and ns.DeathMark.Entry(key, now) or nil
+    local hasRemote = ns.party and ns.party.remote and next(ns.party.remote) ~= nil
+    if (not dots or next(dots) == nil) and not castVisible and not trapPrev and not burst and not hasRemote then
+        return ns._emptyList
+    end
     local list = {}
-    for name, dot in pairs(dots or {}) do
-        if dot.confirmationPending and isWaiting(dot) then
-            dot = dot.replaced
-            if dot and GetTime() >= dot.expiresAt then dot = nil end
-        end
-        if dot and not isWaiting(dot) and not (castVisible and name == cast.name) then
-            if not dot.segmentOrder then
-                dot.segmentOrder = { rank = dot.estimatedClock and 2
-                    or ((dot.predictionOnly or (dot.unsure and dot.normalTicks == 0)) and 1 or 0),
-                    appliedAt = dot.appliedAt }
+    if dots then
+        for name, dot in pairs(dots) do
+            if dot.confirmationPending and isWaiting(dot) then
+                dot = dot.replaced
+                if dot and now >= dot.expiresAt then dot = nil end
             end
-            table.insert(list, { name = name, spellID = dot.spellID, school = dot.school, appliedAt = dot.appliedAt,
-                expiresAt = dot.expiresAt, damage = remainingDamage(dot), familyID = dot.familyID, segmentOrder = dot.segmentOrder,
-                refreshDue = refreshDueFor(name, dot), stacks = dot.stacks })
+            if dot and not isWaiting(dot) and not (castVisible and name == cast.name) then
+                if not dot.segmentOrder then
+                    dot.segmentOrder = { rank = dot.estimatedClock and 2
+                        or ((dot.predictionOnly or (dot.unsure and dot.normalTicks == 0)) and 1 or 0),
+                        appliedAt = dot.appliedAt }
+                end
+                list[#list + 1] = { name = name, spellID = dot.spellID, school = dot.school, appliedAt = dot.appliedAt,
+                    expiresAt = dot.expiresAt, damage = remainingDamage(dot), familyID = dot.familyID, segmentOrder = dot.segmentOrder,
+                    refreshDue = ns._refreshDueFor(name, dot, now), stacks = dot.stacks }
+            end
         end
     end
     if castVisible then
         -- `running`: what the DoT this cast would refresh still has to deal. The cast's entry stands in for it
         -- above, so the kill check (KillCheck.lua), which leaves the cast out, counts this instead.
         local refreshed = dots and dots[cast.name]
-        table.insert(list, { name = cast.name, spellID = cast.spellID, school = cast.dot.school, appliedAt = cast.dot.appliedAt,
+        list[#list + 1] = { name = cast.name, spellID = cast.spellID, school = cast.dot.school, appliedAt = cast.dot.appliedAt,
             expiresAt = cast.dot.expiresAt,
             running = refreshed and not isWaiting(refreshed) and remainingDamage(refreshed) or nil,
             segmentOrder = { rank = 3, appliedAt = cast.dot.appliedAt },
-            damage = remainingDamage(cast.dot), familyID = cast.dot.familyID, provisional = true, refreshDue = refreshDueFor(cast.name, cast.dot) })
+            damage = remainingDamage(cast.dot), familyID = cast.dot.familyID, provisional = true,
+            refreshDue = ns._refreshDueFor(cast.name, cast.dot, now) }
     end
     if trapPrev and not isWaiting(trapPrev) and not (dots and dots[trapPrev.name]) then
-        table.insert(list, { name = trapPrev.name or tostring(trapPrev.spellID), spellID = trapPrev.spellID,
+        list[#list + 1] = { name = trapPrev.name or tostring(trapPrev.spellID), spellID = trapPrev.spellID,
             school = trapPrev.school, appliedAt = trapPrev.appliedAt, expiresAt = trapPrev.expiresAt,
             segmentOrder = { rank = 3, appliedAt = trapPrev.appliedAt },
-            damage = remainingDamage(trapPrev), provisional = true })
+            damage = remainingDamage(trapPrev), provisional = true }
     end
     -- Death Mark's predicted burst (DeathMark.lua, DoesItDie PR #91).
-    if not ns.Retail and ns.DeathMark and ns.DeathMark.Entry and key then
-        local burst = ns.DeathMark.Entry(key, GetTime())
-        if burst then table.insert(list, burst) end
-    end
+    if burst then list[#list + 1] = burst end
     -- Party members' DoTs on the same mob (Party.lua, DoesItDie PR #37 + #51), when enabled.
-    if ns.party and key then ns.party.addRemote(key, list) end
-    table.sort(list, function(a, b)
-        local first, second = a.segmentOrder, b.segmentOrder
-        if first.rank ~= second.rank then return first.rank < second.rank end
-        if first.appliedAt ~= second.appliedAt then return first.appliedAt < second.appliedAt end
-        return a.name < b.name
-    end)
+    if hasRemote then ns.party.addRemote(key, list) end
+    if #list > 1 then table.sort(list, ns._dotSort) end
     return list
 end
+ns.dotBreakdownForKey = dotBreakdown
 
 -- Own active DoTs per mob key, for Party.lua to share with party members (never includes remote DoTs).
 function ns.ownDots()
@@ -2862,11 +3011,11 @@ function ns._applyMarkerDirection(reverse)
 end
 
 local function applyAppearance()
-    local daylightTint = false
+    local daylightTint, daylightSkull = false, false
     if not previewHost and healthBar and BIT.Plate and BIT.Plate.DaylightDotDisplay then
-        daylightTint = select(1, BIT.Plate.DaylightDotDisplay("unit", "target", healthBar))
+        daylightTint, daylightSkull = BIT.Plate.DaylightDotDisplay("unit", "target", healthBar)
     end
-    ns._daylightTint = daylightTint
+    ns._daylightTint, ns._daylightSkull = daylightTint, daylightSkull
     local reverse = ns._markerReversed()
     if BIT.SettingsChanged then
         local applied = BIT.SettingsChanged(appliedSignature, db, APPEARANCE_KEYS, reverse, daylightTint)
@@ -3085,8 +3234,10 @@ end
 
 -- Shows and colors one segment per entry ({ name, school, damage }), or hides them all when entries is nil.
 -- Returns the running totals to pass to setMarkerValue.
+ns._cumulative = {}
 local function updateSegments(entries)
-    local cumulative, running = {}, 0
+    local cumulative, running = ns._cumulative, 0
+    for i = 1, CFG.MAX_SEGMENTS do cumulative[i] = nil end
     local count = entries and math.min(#entries, CFG.MAX_SEGMENTS) or 0
     local alpha = db.fillOpacity / 100
     for i, segment in ipairs(segments) do
@@ -3116,9 +3267,9 @@ local function breakdownText(entries)
     local parts = {}
     for _, entry in ipairs(entries) do
         local color = dotColor(entry)
-        local function byte(v) return math.floor(v * 255 + 0.5) end
-        table.insert(parts, string.format("|cff%02x%02x%02x%s %d|r", byte(color[1]), byte(color[2]),
-            byte(color[3]), entry.name, math.floor(entry.damage + 0.5)))
+        table.insert(parts, string.format("|cff%02x%02x%02x%s %d|r",
+            math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5),
+            math.floor(color[3] * 255 + 0.5), entry.name, math.floor(entry.damage + 0.5)))
     end
     return string.format(BIT.L("DoTs: %s"), table.concat(parts, " · "))
 end
@@ -3191,49 +3342,56 @@ local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
 -- layer: Edit Mode keeps a hidden selection frame (MEDIUM, level 1000) under every Blizzard unit frame whose own art
 -- is LOW, and the marker and skull followed it into the strata of the world map, above the map's art. The frame
 -- itself always counts, shown or not. (No new file-level local here: this file is at Lua's limit of 200.)
+ns._layerState = { topStrata = "BACKGROUND", topLevel = 0, visited = 0, sawSecret = false }
+function ns._layerVisitChildren(depth, ok, ...)
+    if not ok then return end
+    local st = ns._layerState
+    local n = select("#", ...)
+    for i = 1, n do
+        if st.visited > 300 then break end
+        ns._layerVisit(select(i, ...), depth + 1)
+    end
+end
+function ns._layerVisit(frame, depth)
+    if type(frame) ~= "table" then return end
+    local st = ns._layerState
+    st.visited = st.visited + 1
+    if st.visited > 300 then return end
+    if BIT.OwnOverlays[frame] then return end
+    if depth > 0 then
+        -- hidden only when the client says so: an unreadable or secret answer counts as shown
+        local okShown, isShown = pcall(frame.IsShown, frame)
+        if okShown and not isSecret(isShown) and isShown == false then return end
+    end
+    if type(frame.IsForbidden) == "function" then
+        local okF, forbidden = pcall(frame.IsForbidden, frame)
+        if not okF or isSecret(forbidden) or forbidden then return end
+    end
+    -- Some of Blizzard's frames report a secret strata/level in Forever; note it so updateLayering adds a margin.
+    local okS, strata = pcall(frame.GetFrameStrata, frame)
+    local okL, level = pcall(frame.GetFrameLevel, frame)
+    if okS and okL and not isSecret(strata) and not isSecret(level) and type(strata) == "string" and type(level) == "number" then
+        local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[st.topStrata] or 0
+        if rank > topRank then
+            st.topStrata, st.topLevel = strata, level
+        elseif rank == topRank and level > st.topLevel then
+            st.topLevel = level
+        end
+    else
+        st.sawSecret = true
+    end
+    if depth < 6 and type(frame.GetChildren) == "function" then
+        ns._layerVisitChildren(depth, pcall(frame.GetChildren, frame))
+    end
+end
 local function targetFrameTopLayer()
     local root = targetHost or healthBar
     -- Hidden custom frames resolve to nil. Never scan the entire UI as a fallback.
     if not root or root == UIParent then return end
-    -- Other addons can hang hundreds or thousands of frames under the target frame over a session;
-    -- stop after 300 so a walk never stalls a frame (Does It Die PR #40).
-    local maxFrames = 300
-    local topStrata, topLevel, visited, sawSecret = "BACKGROUND", 0, 0, false
-    local function visit(frame, depth)
-        visited = visited + 1
-        if visited > maxFrames then return end
-        if BIT.OwnOverlays[frame] then return end
-        if depth > 0 then
-            -- hidden only when the client says so: an unreadable or secret answer counts as shown
-            local okShown, shown = pcall(frame.IsShown, frame)
-            if okShown and not isSecret(shown) and shown == false then return end
-        end
-        local ok, forbidden = pcall(function() return frame.IsForbidden and frame:IsForbidden() end)
-        if not ok or isSecret(forbidden) or forbidden then return end
-        -- Some of Blizzard's frames report a secret strata/level in Forever; note it so updateLayering adds a margin.
-        local readOK, strata, level = pcall(function() return frame:GetFrameStrata(), frame:GetFrameLevel() end)
-        if readOK and not isSecret(strata) and not isSecret(level) and type(strata) == "string" and type(level) == "number" then
-            local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[topStrata] or 0
-            if rank > topRank then
-                topStrata, topLevel = strata, level
-            elseif rank == topRank and level > topLevel then
-                topLevel = level
-            end
-        else
-            sawSecret = true
-        end
-        if depth < 6 then
-            local children = { pcall(frame.GetChildren, frame) }
-            if children[1] then
-                for i = 2, #children do
-                    if visited > maxFrames then break end
-                    visit(children[i], depth + 1)
-                end
-            end
-        end
-    end
-    visit(root, 0)
-    return topStrata, topLevel, visited, sawSecret
+    local st = ns._layerState
+    st.topStrata, st.topLevel, st.visited, st.sawSecret = "BACKGROUND", 0, 0, false
+    ns._layerVisit(root, 0)
+    return st.topStrata, st.topLevel, st.visited, st.sawSecret
 end
 
 -- Keeps our marker and skull above everything on the target frame. Checked while displaying (throttled)
@@ -3254,6 +3412,7 @@ function ns.applyMarkerParent()
     if ns._markerParented ~= want and pcall(remainingBar.SetParent, remainingBar, want) then
         ns._markerParented = want
         layerCheckedAt = 0 -- the new parent may bring its own level: place the marker again at once
+        ns._layerDirty = true
         trace("PARENT the marker now hangs on " .. (want == UIParent and "the screen" or "the health bar"))
     end
 end
@@ -3333,20 +3492,30 @@ local function updateLayering(now)
     end
     -- CastPrediction's frames sit on the same bar and are left out of the scan (BIT.OwnOverlays), at up to 7 above the top
     -- it found: ours go above them, as they did when each saw the other's frames.
-    for i, frame in ipairs({ remainingBar, fillLayer, clipLayer, fx.spanClip, outlineLayer, fx.sparkLayer, skullWindow, skullBar }) do
-        frame:SetFrameStrata(strata)
-        frame:SetFrameLevel(math.min(level + 8 + i, 9999))
-    end
-    if strata ~= lastStrata or level ~= lastLevel then
-        lastStrata, lastLevel = strata, level
-        trace(string.format("LAYER target frame top is %s/%d%s; marker and skull placed above it", strata, level,
-            sawSecret and " (secret layer margin)" or ""))
+    if strata ~= lastStrata or level ~= lastLevel or ns._layerDirty then
+        ns._layerDirty = false
+        local frames = ns._layerFrames
+        if not frames then
+            frames = { remainingBar, fillLayer, clipLayer, fx.spanClip, outlineLayer, fx.sparkLayer, skullWindow, skullBar }
+            ns._layerFrames = frames
+        end
+        for i = 1, #frames do
+            local f = frames[i]
+            f:SetFrameStrata(strata)
+            f:SetFrameLevel(math.min(level + 8 + i, 9999))
+        end
+        if strata ~= lastStrata or level ~= lastLevel then
+            lastStrata, lastLevel = strata, level
+            trace(string.format("LAYER target frame top is %s/%d%s; marker and skull placed above it", strata, level,
+                sawSecret and " (secret layer margin)" or ""))
+        end
     end
 end
 
 local function hideMarkers()
     remainingBar:Hide()
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
+    ns._poisonOffsetPending = false
     fillLayer.refreshMark:Hide()
     markerScale = nil -- grow in again next time it appears
 end
@@ -3469,14 +3638,30 @@ end
 
 local updateErrorShown = false
 local lastTracedDamage
-local function refresh()
-    local function anyRefreshDue(entries)
-        if not entries or not db or db.refreshCue == false then return false end
-        for _, entry in ipairs(entries) do
-            if entry.refreshDue then return true end
-        end
-        return false
+function ns._anyRefreshDue(entries)
+    if not entries or not db or db.refreshCue == false then return false end
+    for i = 1, #entries do
+        if entries[i].refreshDue then return true end
     end
+    return false
+end
+
+function ns._drawTargetBars(breakdown, damage, perDot)
+    local targetHP = UnitHealth("target")
+    local lethal = ns.lethalDamage(breakdown, false)
+    skullBar:SetMinMaxValues(0, targetHP)
+    skullBar:SetValue(lethal)
+    if ns.swing and db.swingKill then
+        ns.SwingIcon.Draw(ns.swing, targetHP, ns.lethalDamage(breakdown, true))
+    end
+    if healthBar then
+        setMarkerScale(UnitHealthMax("target"))
+        setMarkerValue(damage, unitKey("target"), updateSegments(perDot and breakdown or nil))
+        fillLayer.refreshMark:SetShown((not perDot) and ns._anyRefreshDue(breakdown))
+    end
+end
+
+local function refresh()
     local now = GetTime()
     if not previewHost and BIT.Plate and BIT.Plate.UnitFrame then
         local host, bar, portrait = BIT.Plate.UnitFrame("target")
@@ -3510,17 +3695,24 @@ local function refresh()
         if total <= 0 or (previewState.health or 1) <= 0 then return hideAll() end
         -- UI-4: a dead mock shows "Target died", not a kill skull on a corpse.
         updateLayering(now)
+        local lethal = ns.lethalDamage(entries)
         skullBar:SetMinMaxValues(0, math.max(previewState.health, 0.01))
-        skullBar:SetValue(ns.lethalDamage(entries))
+        skullBar:SetValue(lethal)
         -- the sample swing is 8% of the mock mob's health
-        if ns.swing then ns.SwingIcon.Draw(ns.swing, math.max(previewState.health, 0.01), ns.lethalDamage(entries) + (db.swingKill and 8 or 0)) end
+        if ns.swing and db.swingKill then ns.SwingIcon.Draw(ns.swing, math.max(previewState.health, 0.01), lethal + 8) end
         skullWindow:SetShown(db.showSkull)
         setMarkerScale(100)
         local perDot = db.dotColors ~= "single"
         setMarkerValue(total, "preview", updateSegments(perDot and entries or nil))
-        fillLayer.refreshMark:SetShown((not perDot) and anyRefreshDue(entries))
-        label:SetText(perDot and breakdownText(entries)
-            or string.format(BIT.L("DoTs: %d"), math.floor(total + 0.5)))
+        fillLayer.refreshMark:SetShown((not perDot) and ns._anyRefreshDue(entries))
+        if db.showLabel then
+            local text = perDot and breakdownText(entries)
+                or string.format(BIT.L("DoTs: %d"), math.floor(total + 0.5))
+            if text ~= ns._lastLabelText then
+                ns._lastLabelText = text
+                label:SetText(text)
+            end
+        end
         showMarkers()
         return
     end
@@ -3539,16 +3731,7 @@ local function refresh()
     if count == 0 then return hideAll() end
 
     local perDot = db.dotColors ~= "single"
-    local ok, err = pcall(function()
-        skullBar:SetMinMaxValues(0, UnitHealth("target"))
-        skullBar:SetValue(ns.lethalDamage(breakdown))
-        if ns.swing then ns.SwingIcon.Draw(ns.swing, UnitHealth("target"), ns.lethalDamage(breakdown, true)) end
-        if healthBar then
-            setMarkerScale(UnitHealthMax("target"))
-            setMarkerValue(damage, unitKey("target"), updateSegments(perDot and breakdown or nil))
-            fillLayer.refreshMark:SetShown((not perDot) and anyRefreshDue(breakdown))
-        end
-    end)
+    local ok, err = pcall(ns._drawTargetBars, breakdown, damage, perDot)
     if not ok then
         if not updateErrorShown then
             updateErrorShown = true
@@ -3564,13 +3747,18 @@ local function refresh()
         and BIT.Frames.CoveredByWorldMap(targetHost or healthBar, lastStrata) then
         return hideAll()
     end
-    local daylightTint, daylightSkull = false, false
-    if not previewHost and healthBar and BIT.Plate and BIT.Plate.DaylightDotDisplay then
-        daylightTint, daylightSkull = BIT.Plate.DaylightDotDisplay("unit", "target", healthBar)
-    end
+    local daylightTint = ns._daylightTint == true
+    local daylightSkull = ns._daylightSkull == true
     skullWindow:SetShown(db.showSkull and not daylightSkull and not ns.shielded("target", breakdown))
     if healthBar then
-        label:SetText(perDot and breakdownText(breakdown) or string.format(BIT.L("DoTs: %d"), damage))
+        if db.showLabel then
+            local text = perDot and breakdownText(breakdown) or string.format(BIT.L("DoTs: %d"), damage)
+            if text ~= ns._lastLabelText then
+                ns._lastLabelText = text
+                label:SetText(text)
+            end
+        end
+        ns._poisonOffsetPending = true
         showMarkers(daylightTint)
     else
         hideMarkers()
@@ -3580,30 +3768,33 @@ end
 -- Runs refresh and reports a Lua error once (log and chat) instead of failing silently every 0.1s: WoW hides
 -- Lua errors by default, so a broken display would otherwise just not draw.
 local reportedErrors = {}
-local function safeRefresh()
-    local function reportError(prefix, label, err, logOnly)
-        local key = (not isSecret(err) and (type(err) == "string" or type(err) == "number")) and err or "restricted"
-        if not reportedErrors[key] then
-            reportedErrors[key] = true
-            local text = tostring(key)
-            trace(prefix .. ": " .. text)
-            if not logOnly then print(label .. ": " .. text) end
-        end
+function ns._reportError(prefix, labelText, err, logOnly)
+    local key = (not isSecret(err) and (type(err) == "string" or type(err) == "number")) and err or "restricted"
+    if not reportedErrors[key] then
+        reportedErrors[key] = true
+        local text = tostring(key)
+        trace(prefix .. ": " .. text)
+        if not logOnly then print(labelText .. ": " .. text) end
     end
+end
+local function safeRefresh()
+    ns._poisonOffsetPending = false
     -- Native aura containers render their own protected timers; keep an unavailable host
     -- or API from interrupting the separate cast-based damage estimate.
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdateRogueAuras then
         local ok, err = pcall((ns.Retail or ns.RogueNative).UpdateRogueAuras)
-        if not ok then reportError("ERROR in rogue aura update", "Aura display error (logged)", err) end
+        if not ok then ns._reportError("ERROR in rogue aura update", "Aura display error (logged)", err) end
     end
     local ok, err = pcall(refresh)
-    if not ok then reportError("ERROR in display update", "Display error (logged)", err) end
+    if not ok then ns._reportError("ERROR in display update", "Display error (logged)", err) end
     -- API.lua: tells other addons which units' numbers changed.
     if ns.afterRefresh then
         local apiOk, apiErr = pcall(ns.afterRefresh)
-        if not apiOk then reportError("ERROR in API update", "", apiErr, true) end
+        if not apiOk then ns._reportError("ERROR in API update", "", apiErr, true) end
     end
-    if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
+    if ns._poisonOffsetPending and (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then
+        (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame)
+    end
 end
 
 ----------------------------------------------------------------------------- Settings, and what the options window (Options.lua) needs
@@ -3709,6 +3900,7 @@ function ns.ensureDB()
     db.auras = db.auras or {} -- spell names whose debuff has been read on a mob (ns._verifyAuras)
     db.immune = db.immune or {} -- per-NPC-ID immunity drop counts (Modifiers.lua)
     db.log = db.log or {}
+    ns._logHead = nil
     -- Migrate pre-PR-#91 boolean deathMark setting to mode string ("dots" / "cap" / "off").
     if db.deathMark == true then db.deathMark = "dots"
     elseif db.deathMark == false then db.deathMark = "off" end
@@ -3917,6 +4109,7 @@ end
 function ns.resetLearnedTicks()
     wipe(db.ticks)
     if db.tickWeights then wipe(db.tickWeights) end
+    ns._ticksDirtyVersion = (ns._ticksDirtyVersion or 0) + 1
     if ns.Crit then ns.Crit.Reset() end
     if ns.Immune then ns.Immune.Reset() end
     if ns.forgetExecuteLearning then ns.forgetExecuteLearning() end
@@ -3927,6 +4120,7 @@ end
 function ns.forgetLearnedTick(key)
     db.ticks[key] = nil
     if db.tickWeights then db.tickWeights[key] = nil end
+    ns._ticksDirtyVersion = (ns._ticksDirtyVersion or 0) + 1
     ns.dropSnapshots(key)
     trace("FORGET learned tick size for " .. tostring(key))
 end
@@ -4015,6 +4209,7 @@ frame:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")   -- keeps a recent com
 if not ns.Retail then frame:RegisterUnitEvent("UNIT_AURA", "target") end -- Immolation Trap early preview (PR #38)
 frame:RegisterEvent("UNIT_COMBAT")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("PLAYER_LOGOUT")
 -- Plate tokens stand in for secret GUIDs (Forever's instances, see ns._plateTokenFor), and Retail keys by plate.
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
@@ -4072,7 +4267,14 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif not db then
         return
 
+    elseif event == "PLAYER_LOGOUT" then
+        ns._compactLog()
+
+    elseif event == "PLAYER_FOCUS_CHANGED" then
+        ns._unitKeyMemoAt = nil
+
     elseif event == "PLAYER_ENTERING_WORLD" then
+        ns._unitKeyMemoAt = nil
         ns.bindTicks() -- the player's GUID may not have been readable when the addon loaded
         wipe(dotsByTarget)
         if ns._absorbedAt then wipe(ns._absorbedAt) end
@@ -4093,6 +4295,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         safeRefresh()
 
     elseif ns.Retail and (event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED") then
+        ns._unitKeyMemoAt = nil
         if ns.apiIdentityChanged then ns.apiIdentityChanged(...) end
         local old
         if event == "NAME_PLATE_UNIT_ADDED" then old = ns.Retail.AddPlate(...)
@@ -4106,6 +4309,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         safeRefresh()
 
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+        ns._unitKeyMemoAt = nil
         if ns.apiIdentityChanged then ns.apiIdentityChanged(...) end
         -- Forever: a plate token goes to the next mob that gets a plate, so DoTs keyed by it ("plate:nameplateN",
         -- used while mob GUIDs are secret) belonged to the mob it showed before.
@@ -4126,6 +4330,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
 
     elseif event == "PLAYER_TARGET_CHANGED" then
+        ns._unitKeyMemoAt = nil
         if ns.apiIdentityChanged then ns.apiIdentityChanged("target") end
         if ns.Retail then
             local old = ns.Retail.TargetChanged()
@@ -4144,7 +4349,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         forgetPendingOutcomes()
         dropCastInProgress("target changed")
         lastTracedDamage = nil
-        trace("TARGET changed to " .. (unitKey("target") or "none"))
+        local tKey = unitKey("target")
+        trace("TARGET changed to " .. (tKey or "none"))
         safeRefresh()
 
     elseif event == "UNIT_SPELLCAST_SENT" then
@@ -4171,9 +4377,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local _, castGUID, spellID = ...
         if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         onCastSucceeded(castGUID, spellID)
-        local appliedTo, waiting = onPlayerCast(spellID, castGUID)
+        local appliedTo, waiting, dirty = onPlayerCast(spellID, castGUID)
         if appliedTo and ns.RogueEffects then ns.RogueEffects.AfterCast(appliedTo, spellID, unitKey) end
-        safeRefresh()
+        if appliedTo or dirty then safeRefresh() end
         -- A DoT waiting for its first tick isn't drawn yet; it flashes when that tick lands instead.
         if appliedTo and not waiting and appliedTo == unitKey("target") then playFlash() end
 
@@ -4196,7 +4402,13 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     if db then
         if animateMarker(elapsed) then
             local rn = ns.Retail or ns.RogueNative
-            if rn and rn.UpdatePoisonOffset then rn.UpdatePoisonOffset(TargetFrame) end
+            if rn and rn.UpdatePoisonOffset then
+                local now = GetTime()
+                if not ns._poisonAnimAt or now - ns._poisonAnimAt >= 0.05 then
+                    ns._poisonAnimAt = now
+                    rn.UpdatePoisonOffset(TargetFrame)
+                end
+            end
         end
     end
     sinceUpdate = sinceUpdate + elapsed
@@ -4212,6 +4424,11 @@ do
     local IDLE_GRACE = 2
     local idle = { drivers = {}, asleep = false, busyAt = GetTime(), awakeUntil = 0 }
     ns._idle = idle
+    local function safeBool(fn, arg)
+        if type(fn) ~= "function" then return nil end
+        local ok, v = pcall(fn, arg)
+        if ok and not isSecret(v) then return v end
+    end
 
     function ns.addDriver(driverFrame)
         idle.drivers[#idle.drivers + 1] = driverFrame
@@ -4233,9 +4450,9 @@ do
         if ns._previewing or ns._platePreviewing then return "options preview" end
         if castInProgress or ns._comboCheck then return "a cast" end
         if ns.ProcDots and ns.ProcDots.HasActive and ns.ProcDots.HasActive(now) then return "a trap" end
-        if BIT.SafeCall(UnitAffectingCombat, "player") == true then return "combat" end
-        if BIT.SafeCall(UnitExists, "target") == true then return "a target" end
-        if BIT.SafeCall(UnitExists, "focus") == true then return "a focus" end
+        if safeBool(UnitAffectingCombat, "player") == true then return "combat" end
+        if safeBool(UnitExists, "target") == true then return "a target" end
+        if safeBool(UnitExists, "focus") == true then return "a focus" end
         for _, dots in pairs(dotsByTarget) do
             if next(dots) then return "DoTs" end
         end

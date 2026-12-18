@@ -81,6 +81,7 @@ local active = false -- the badge part is running (module on, setting on AND the
 -- defined earlier (Lua locals are captured by reference, so these forward declarations
 -- keep the closures bound to the real functions, not to nil globals).
 local scheduleRefresh, requestBaganatorRefresh
+local pendingBump, pendingBaganator = false, false
 -- /upt bagprobe reads these while it is defined before them, same capture rule.
 local widgetProbes, baganatorRegistered, padBagRegistered, moduleOn
 
@@ -131,6 +132,10 @@ end
 -- the client; the id needs no cached data to parse).
 local function itemIDOf(link)
   if type(link) ~= "string" or isSecret(link) then return nil end
+  if M.ItemIDOf then
+    local id = M.ItemIDOf(link)
+    if id then return id end
+  end
   local id = ask(C_Item and C_Item.GetItemInfoInstant, link)
   if isSecret(id) then return nil end
   if type(id) == "number" then return id end
@@ -251,17 +256,21 @@ local function onItemDataArrived(id)
     -- Only an id this module asked for (or already saw) repaints anything: other addons load
     -- items while a tooltip is hovered, and every one of those events used to recompute every
     -- bag button's corner widget (issue #75).
+    pendingBaganator = true
     scheduleRefresh()
-    requestBaganatorRefresh()
   end
 end
 
 -- Stat keys the model prices for this class (any spec, any measure, nonzero):
 -- only their losses can veto an arrow. An unmodelled loss (3 armor the class
 -- never converts) still prints its line, but never blocks an upgrade alone.
+local modelledCache = {}
 local function modelledKeys()
   local _, class = ask(UnitClass, "player")
-  local specs = type(class) == "string" and not isSecret(class) and M.SPECS and M.SPECS[class]
+  if type(class) ~= "string" or isSecret(class) then return {} end
+  local hit = modelledCache[class]
+  if hit then return hit end
+  local specs = M.SPECS and M.SPECS[class]
   local set = {}
   if specs then for _, spec in ipairs(specs) do
     for _, mname in ipairs({ "damage", "survival", "threat", "healing" }) do
@@ -276,6 +285,7 @@ local function modelledKeys()
       end
     end
   end end
+  if specs then modelledCache[class] = set end
   return set
 end
 
@@ -402,13 +412,7 @@ local function rememberVerdict(link, verdict)
   verdictMemoCount = verdictMemoCount + 1
 end
 
-function M.BagVerdictState(link)
-  if type(link) ~= "string" or isSecret(link) then return "dead" end
-  -- Only remembered while the marker subsystem runs: its invalidation events (the revision
-  -- bumps) are registered with it, while world/quest markers call this function even when
-  -- the bags themselves are off -- a hit from a stale revision would freeze their arrows.
-  local hit = active and verdictMemo[link]
-  if hit then return "ok", hit end
+local function bagVerdictStateBody(link)
   local r = itemReadiness(link)
   if r ~= "ok" then return r end
   if levelGate(link) ~= "ok" then return "dead" end -- above the player's level: never a badge
@@ -458,6 +462,17 @@ function M.BagVerdictState(link)
   end
   if active then rememberVerdict(link, answer) end
   return "ok", answer
+end
+
+function M.BagVerdictState(link)
+  if type(link) ~= "string" or isSecret(link) then return "dead" end
+  -- Only remembered while the marker subsystem runs: its invalidation events (the revision
+  -- bumps) are registered with it, while world/quest markers call this function even when
+  -- the bags themselves are off -- a hit from a stale revision would freeze their arrows.
+  local hit = active and verdictMemo[link]
+  if hit then return "ok", hit end
+  if M.WithMemo then return M.WithMemo(bagVerdictStateBody, link) end
+  return bagVerdictStateBody(link)
 end
 
 -- The R1-compatible single answer: nil unless the item can be classified right now.
@@ -717,7 +732,9 @@ end
 local function clearContents(container)
   if not container then return end
   if container.arrow then container.arrow:Hide() end
-  for _, t in ipairs(container.arrowPieces or {}) do t:Hide() end
+  if container.arrowPieces then
+    for _, t in ipairs(container.arrowPieces) do t:Hide() end
+  end
   if container.icon then container.icon:Hide() end
   if container.plusN then container.plusN:SetText("") end
   if container.tilde then container.tilde:SetText("") end
@@ -745,9 +762,13 @@ local function paintContents(container, verdict, nativeUp)
   decideArrowMode(container.arrow)
   if nativeUp then
     container.arrow:Hide()
-    for _, t in ipairs(container.arrowPieces or {}) do t:Hide() end
+    if container.arrowPieces then
+      for _, t in ipairs(container.arrowPieces) do t:Hide() end
+    end
   elseif arrowMode == "blizzard" then
-    for _, t in ipairs(container.arrowPieces or {}) do t:Hide() end
+    if container.arrowPieces then
+      for _, t in ipairs(container.arrowPieces) do t:Hide() end
+    end
     local t = container.arrow
     local upTex, downTex, flipUp = arrowTextures()
     t:SetTexture(up and upTex or downTex)
@@ -888,16 +909,19 @@ baganatorRegistered = false
 -- CategoryViews/BagLayout.lua:50-54) and no arrow could ever show. The live
 -- itemLocation IS the context: bags and the character bank are the player's own, an
 -- account/warband bank tab is a shared context and is never marked.
+local accountBankTabs
 local function ownSlot(loc)
   local bag = loc.bagID
   -- {equipmentSlotIndex} and any other shape is not a container slot: never marked
   if type(bag) ~= "number" or isSecret(bag) then return false end
-  if type(Enum) == "table" and type(Enum.BagIndex) == "table" then
+  if not accountBankTabs and type(Enum) == "table" and type(Enum.BagIndex) == "table" then
+    accountBankTabs = {}
     for i = 1, 9 do
       local tab = Enum.BagIndex["AccountBankTab_" .. i]
-      if tab ~= nil and bag == tab then return false end -- the shared warband bank
+      if tab ~= nil then accountBankTabs[tab] = true end -- the shared warband bank
     end
   end
+  if accountBankTabs and accountBankTabs[bag] then return false end
   return true
 end
 
@@ -1033,20 +1057,25 @@ local function baganatorOnUpdate(widget, details)
   end
   paintContents(widget, verdict)
   widget:Show()
-  noteWidget(details.itemID, verdict.verdict,
-    { guidType = type(details.guid), liveGuidType = type(ask(C_Item and C_Item.GetItemGUID, loc)) })
+  noteWidget(details.itemID, verdict.verdict)
   return true
 end
 
 -- Ask Baganator to re-run the corner callbacks (ItemWidgets only: no search reflow).
 -- Never called from onUpdate itself; the loader's events and the item-data arrivals
 -- drive it, and the API coalesces the actual RefreshStateChange.
+local baganatorReasons, baganatorReasonVal
 requestBaganatorRefresh = function()
   if not baganatorRegistered then return end
+  local reason = Baganator and Baganator.Constants and Baganator.Constants.RefreshReason
+    and Baganator.Constants.RefreshReason.ItemWidgets
   if not (Baganator and Baganator.API and type(Baganator.API.RequestItemButtonsRefresh) == "function"
-      and Baganator.Constants and Baganator.Constants.RefreshReason
-      and Baganator.Constants.RefreshReason.ItemWidgets) then return end
-  Baganator.API.RequestItemButtonsRefresh({ Baganator.Constants.RefreshReason.ItemWidgets })
+      and reason) then return end
+  if baganatorReasonVal ~= reason then
+    baganatorReasonVal = reason
+    baganatorReasons = { reason }
+  end
+  Baganator.API.RequestItemButtonsRefresh(baganatorReasons)
 end
 
 local function registerBaganator()
@@ -1121,23 +1150,29 @@ local function eachButtonOf(frame, cb)
   end
 end
 
+local activeButtonCB
+local function visitVisibleButton(button)
+  -- SLOT FIRST, BAG SECOND (native). A button without the native accessor takes the
+  -- legacy GetBagID/GetID pair; one whose bag neither names is skipped, never guessed.
+  if type(button.GetSlotAndBagID) == "function" then
+    local slot, bag = button:GetSlotAndBagID()
+    activeButtonCB(button, bag, slot)
+  else
+    local bag = type(button.GetBagID) == "function" and button:GetBagID() or nil
+    if bag ~= nil then activeButtonCB(button, bag, button:GetID()) end
+  end
+end
+
 local function eachVisibleButton(cb)
+  local prev = activeButtonCB
+  activeButtonCB = cb
   for _, frame in ipairs(nativeFrames()) do
     ensureFrameHook(frame) -- instance methods, old and pooled frames alike
     if not (type(frame.IsShown) == "function" and not frame:IsShown()) then
-      eachButtonOf(frame, function(button)
-        -- SLOT FIRST, BAG SECOND (native). A button without the native accessor takes the
-        -- legacy GetBagID/GetID pair; one whose bag neither names is skipped, never guessed.
-        if type(button.GetSlotAndBagID) == "function" then
-          local slot, bag = button:GetSlotAndBagID()
-          cb(button, bag, slot)
-        else
-          local bag = type(button.GetBagID) == "function" and button:GetBagID() or nil
-          if bag ~= nil then cb(button, bag, button:GetID()) end
-        end
-      end)
+      eachButtonOf(frame, visitVisibleButton)
     end
   end
+  activeButtonCB = prev
 end
 
 -- One slot's hyperlink and stack count: the one the native code itself reads at UpdateItems
@@ -1166,15 +1201,25 @@ local euiSlots = setmetatable({}, { __mode = "k" })
 local euiRegistered
 local function paintEUI(button, record)
   local marker = record.marker
-  local link, count = linkOf(record.bag, record.slot)
-  local verdict
-  if active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo") and type(record.link) == "string"
-      and ask(button.IsVisible, button) == true and link == record.link and count ~= 0 then
-    local state, answer = M.BagVerdictState(link)
-    if state == "ok" then verdict = answer end
+  if not (active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo")
+      and type(record.link) == "string" and ask(button.IsVisible, button) == true) then
+    if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh, record.paintedLink = nil, nil
+    return
   end
+  local link, count = linkOf(record.bag, record.slot)
+  if link ~= record.link or count == 0 then
+    if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh, record.paintedLink = nil, nil
+    return
+  end
+  if record.refresh == refreshCounter and record.paintedLink == link then return end
+  local state, answer = M.BagVerdictState(link)
+  local verdict = state == "ok" and answer or nil
   if not verdict or verdict.verdict == "none" then
     if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh = state == "ok" and refreshCounter or nil
+    record.paintedLink = state == "ok" and link or nil
     return
   end
   if not marker then
@@ -1188,6 +1233,7 @@ local function paintEUI(button, record)
   end
   M.SeatMarker(marker, record.host)
   M.PaintVerdictMarker(marker, verdict)
+  record.refresh, record.paintedLink = refreshCounter, link
 end
 
 local function euiOnUpdate(button, data)
@@ -1233,15 +1279,25 @@ end
 local padBagSlots = setmetatable({}, { __mode = "k" })
 local function paintPadBag(button, record)
   local marker = record.marker
-  local link, count = linkOf(record.bag, record.slot)
-  local verdict
-  if active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo") and type(record.link) == "string"
-      and ask(button.IsVisible, button) == true and link == record.link and count ~= 0 then
-    local state, answer = M.BagVerdictState(link)
-    if state == "ok" then verdict = answer end
+  if not (active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo")
+      and type(record.link) == "string" and ask(button.IsVisible, button) == true) then
+    if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh, record.paintedLink = nil, nil
+    return
   end
+  local link, count = linkOf(record.bag, record.slot)
+  if link ~= record.link or count == 0 then
+    if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh, record.paintedLink = nil, nil
+    return
+  end
+  if record.refresh == refreshCounter and record.paintedLink == link then return end
+  local state, answer = M.BagVerdictState(link)
+  local verdict = state == "ok" and answer or nil
   if not verdict or verdict.verdict == "none" then
     if marker then M.PaintVerdictMarker(marker, nil) end
+    record.refresh = state == "ok" and refreshCounter or nil
+    record.paintedLink = state == "ok" and link or nil
     return
   end
   if not marker then
@@ -1259,6 +1315,7 @@ local function paintPadBag(button, record)
   ask(marker.SetFrameLevel, marker, (ask(record.host.GetFrameLevel, record.host) or 1) + 1)
   M.SeatMarker(marker, record.host)
   M.PaintVerdictMarker(marker, verdict)
+  record.refresh, record.paintedLink = refreshCounter, link
 end
 
 local function padBagOnUpdate(button, data)
@@ -1353,7 +1410,11 @@ local function evaluate(button, bag, slot)
     return
   end
   applyMarker(button, verdict)
-  checked[button] = { refresh = refreshCounter, link = link }
+  if not last then
+    last = {}
+    checked[button] = last
+  end
+  last.refresh, last.link = refreshCounter, link
 end
 
 -- The live module switch (Core/Settings.lua writes BIT.SetSwitchedOn): the reload-scoped
@@ -1447,18 +1508,27 @@ local installedHooks = false
 local hookedSwitch = false
 local scheduled = false
 
+local function flushRefresh()
+  scheduled = false
+  if pendingBump then
+    pendingBump = false
+    bumpRevision()
+  end
+  refreshVisible()
+  if pendingBaganator then
+    pendingBaganator = false
+    requestBaganatorRefresh()
+  end
+end
+
 scheduleRefresh = function()
   if not active then return end
   if scheduled then return end
   scheduled = true
-  local function flush()
-    scheduled = false
-    refreshVisible()
-  end
   if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-    C_Timer.After(0.05, flush) -- coalesces the BAG_UPDATE storms; no OnUpdate polling
+    C_Timer.After(0.05, flushRefresh) -- coalesces the BAG_UPDATE storms; no OnUpdate polling
   else
-    flush()
+    flushRefresh()
   end
 end
 
@@ -1556,11 +1626,11 @@ function M.EnableBagMarkers()
   registerEUI()
   registerPadBag()
   M.RefreshBags(true)
-  requestBaganatorRefresh()
 end
 
 function M.DisableBagMarkers()
   active = false
+  pendingBump, pendingBaganator = false, false
   unregisterEUI()
   unregisterPadBag()
   clearEvents()
@@ -1569,7 +1639,6 @@ function M.DisableBagMarkers()
     for k in pairs(map) do map[k] = nil end
   end
   M.RefreshBags(true) -- hides whatever is out there
-  requestBaganatorRefresh() -- the corner widgets clear through onUpdate (active is off)
 end
 
 loader:RegisterEvent("ADDON_LOADED")
@@ -1603,7 +1672,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     -- Ids this module never requested are ignored (a secret id is not used as a key at all).
     if type(arg1) == "number" and not isSecret(arg1)
         and (outstanding[arg1] or wanted[arg1] or arrived[arg1]) then
-      bumpRevision() -- an unchanged link may now include stats or an enchant absent on the last pass
+      pendingBump = true -- an unchanged link may now include stats or an enchant absent on the last pass
       onItemDataArrived(arg1)
     end
     return
@@ -1639,14 +1708,14 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     -- (slot, link) pair can answer differently now, so the memo must not skip this pass
     bumpRevision()
   end
+  pendingBaganator = true
   scheduleRefresh()
-  requestBaganatorRefresh() -- the corner widgets follow the same events (never from onUpdate)
 end)
+if BIT.Perf then BIT.Perf.Watch(loader, "OnEvent", "StatsInfo.bags") end
 
 if BIT.Art and type(BIT.Art.Subscribe) == "function" then
   BIT.Art.Subscribe(function()
     if not active then return end
     if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
-    requestBaganatorRefresh()
   end)
 end

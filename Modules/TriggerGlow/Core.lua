@@ -51,13 +51,28 @@ ns.DEFAULTS = DEFAULTS
 
 local settings
 local MAX_LOG = 150
+local logCursor, logCount = 0, 0
+
+local function compactLog()
+  if not settings or type(settings.log) ~= "table" or logCount == 0 or logCursor == logCount then return end
+  local old, ordered = settings.log, {}
+  local start = (logCount >= MAX_LOG) and ((logCursor % MAX_LOG) + 1) or 1
+  for i = 0, logCount - 1 do
+    local idx = ((start - 1 + i) % MAX_LOG) + 1
+    ordered[i + 1] = old[idx]
+  end
+  settings.log = ordered
+  logCursor, logCount = #ordered, #ordered
+end
 
 local function trace(msg)
   if not settings then return end
   local log = settings.log
-  if type(log) ~= "table" then log = {}; settings.log = log end
-  log[#log + 1] = string.format("%.1f %s", GetTime and GetTime() or 0, msg)
-  if #log > MAX_LOG then table.remove(log, 1) end
+  if type(log) ~= "table" then log = {}; settings.log = log; logCursor, logCount = 0, 0 end
+  if logCount == 0 and #log > 0 then logCount = #log; logCursor = logCount % MAX_LOG end
+  logCursor = (logCursor % MAX_LOG) + 1
+  log[logCursor] = string.format("%.1f %s", GetTime and GetTime() or 0, msg)
+  if logCount < MAX_LOG then logCount = logCount + 1 end
   if settings.debug then
     if BIT.SayModule then
       BIT.SayModule("TriggerGlow", "|cff888888" .. tostring(msg) .. "|r", "ffbb33")
@@ -158,10 +173,14 @@ local function rulePct(rule)
   return clampNumber(c.executePct, 5, 60, 20)
 end
 
+local groupColorKey
 local function colorOf(groupId)
-  local group
-  for _, g in ipairs(ns.GROUPS) do if g.id == groupId then group = g end end
-  local id = group and cfg()[group.colorKey]
+  if not groupColorKey and type(ns.GROUPS) == "table" then
+    groupColorKey = {}
+    for _, g in ipairs(ns.GROUPS) do groupColorKey[g.id] = g.colorKey end
+  end
+  local key = groupColorKey and groupColorKey[groupId]
+  local id = key and cfg()[key]
   local rgb = id and id ~= "native" and BIT.Looks and BIT.Looks.Rgb and BIT.Looks.Rgb(id)
   return rgb or nil
 end
@@ -197,7 +216,7 @@ end
 
 -- The client's name of every rule's spells, for a rank the data does not list.
 local nameRules = {}
-local nameRulesBuilt = 0
+local nameRulesBuilt, nameRulesDone, nameRulesBackoff = 0, false, 30
 local function buildNameRules()
   local missing = 0
   for _, rule in ipairs(ns.RULES) do
@@ -207,6 +226,11 @@ local function buildNameRules()
     end
   end
   nameRulesBuilt = (GetTime and GetTime() or 0)
+  if missing == 0 then
+    nameRulesDone = true
+  else
+    nameRulesBackoff = math.min(300, nameRulesBackoff * 2)
+  end
   return missing
 end
 
@@ -219,7 +243,9 @@ local function ruleFor(spellID)
       return ns.ById[base]
     end
   end
-  if next(nameRules) == nil or (GetTime and GetTime() - nameRulesBuilt > 30) then buildNameRules() end
+  if not nameRulesDone and (next(nameRules) == nil or (GetTime and GetTime() - nameRulesBuilt > nameRulesBackoff)) then
+    buildNameRules()
+  end
   local name = nameOf(spellID)
   return name and nameRules[name] or nil
 end
@@ -238,7 +264,7 @@ local BAR_PREFIXES = {
 local buttons, seenButton = {}, {}
 local gamepadButtons, euiButtons, labButtons, autoBarButtons, sourceSlots = {}, {}, {}, {}, {}
 local labHooked, labOwner, gamepadHosts, autoBarHooked = {}, {}, {}, {}
-local scheduleRescan
+local scheduleRescan, scheduleContentScan
 
 if type(BIT.Plate) == "table" and type(BIT.Plate.OnActionButtonSourcesChanged) == "function" then
   BIT.Plate.OnActionButtonSourcesChanged(function()
@@ -246,18 +272,32 @@ if type(BIT.Plate) == "table" and type(BIT.Plate.OnActionButtonSourcesChanged) =
   end)
 end
 
+local cachedLabLibs
+local function invalidateLabLibraries() cachedLabLibs = nil end
 local function labLibraries()
+  if cachedLabLibs then return cachedLabLibs end
   local libs = {}
-  if type(LibStub) ~= "table" or type(LibStub.IterateLibraries) ~= "function" then return libs end
+  if type(LibStub) ~= "table" or type(LibStub.IterateLibraries) ~= "function" then
+    cachedLabLibs = libs
+    return libs
+  end
   local ok, iter, state, key = pcall(LibStub.IterateLibraries, LibStub)
-  if not ok or type(iter) ~= "function" then return libs end
+  if not ok or type(iter) ~= "function" then
+    cachedLabLibs = libs
+    return libs
+  end
   for name, lib in iter, state, key do
     if type(name) == "string" and name:find("^LibActionButton%-1%.0") and type(lib) == "table" then
       libs[#libs + 1] = lib
     end
   end
+  cachedLabLibs = libs
   return libs
 end
+
+local function onLabCreated() if scheduleRescan then scheduleRescan() end end
+local function onLabContentsChanged() if scheduleContentScan then scheduleContentScan() end end
+local function onGamepadRescan() if scheduleRescan then scheduleRescan() end end
 
 local function addButton(b)
   if type(b) == "table" and not seenButton[b] and type(b.GetObjectType) == "function" then
@@ -266,7 +306,40 @@ local function addButton(b)
   end
 end
 
-local function collectButtons()
+local function addAutoBarFrame(f)
+  if type(f) ~= "table" then return end
+  if type(f.IsForbidden) == "function" then
+    local okF, forb = pcall(f.IsForbidden, f)
+    if okF and forb then return end
+  end
+  if type(f.GetAttribute) ~= "function" then return end
+  autoBarButtons[f] = true
+  addButton(f)
+end
+
+local function addAutoBarBtn(btn)
+  if type(btn) ~= "table" then return end
+  local f = rawget(btn, "frame")
+  addAutoBarFrame(f)
+  local header = type(f) == "table" and rawget(f, "popupHeader") or nil
+  local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
+  if type(popups) == "table" then
+    for _, popup in pairs(popups) do
+      if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame")) end
+    end
+  end
+end
+
+local function onPlateCollect(b, getSlot)
+  if type(b) == "table" then
+    sourceSlots[b] = type(getSlot) == "function" and getSlot or nil
+    addButton(b)
+  end
+end
+
+local allPrefixes
+local function barPrefixes()
+  if allPrefixes then return allPrefixes end
   local prefixes, seenPrefix = {}, {}
   local function addPrefix(p)
     if type(p) == "string" and not seenPrefix[p] then
@@ -278,7 +351,12 @@ local function collectButtons()
     for _, p in ipairs(ActionButtonUtil.ActionBarButtonNames) do addPrefix(p) end
   end
   for _, p in ipairs(BAR_PREFIXES) do addPrefix(p) end
-  for _, prefix in ipairs(prefixes) do
+  allPrefixes = prefixes
+  return prefixes
+end
+
+local function collectButtons()
+  for _, prefix in ipairs(barPrefixes()) do
     for i = 1, 12 do addButton(_G[prefix .. i]) end
   end
   if type(EllesmereUI) == "table" or type(EABButton1) == "table" then
@@ -288,12 +366,7 @@ local function collectButtons()
     end
   end
   if type(BIT.Plate) == "table" and type(BIT.Plate.CollectActionButtons) == "function" then
-    BIT.Plate.CollectActionButtons(function(b, getSlot)
-      if type(b) == "table" then
-        sourceSlots[b] = type(getSlot) == "function" and getSlot or nil
-        addButton(b)
-      end
-    end)
+    BIT.Plate.CollectActionButtons(onPlateCollect)
   end
   for _, lib in ipairs(labLibraries()) do
     local found
@@ -314,8 +387,8 @@ local function collectButtons()
     end
     if not labHooked[lib] and type(lib.RegisterCallback) == "function" then
       labHooked[lib] = true
-      pcall(lib.RegisterCallback, labOwner, "OnButtonCreated", function() scheduleRescan() end)
-      pcall(lib.RegisterCallback, labOwner, "OnButtonContentsChanged", function() scheduleRescan() end)
+      pcall(lib.RegisterCallback, labOwner, "OnButtonCreated", onLabCreated)
+      pcall(lib.RegisterCallback, labOwner, "OnButtonContentsChanged", onLabContentsChanged)
     end
   end
   -- Forever's native crossbar keeps its buttons in page units, outside ActionButton1..12.
@@ -337,36 +410,14 @@ local function collectButtons()
       gamepadHosts[host] = true
       -- hooksecurefunc keeps our callback out of Blizzard's page-change table; the work waits for the timer.
       if type(hooksecurefunc) == "function" and type(page.OnPageChange) == "function" then
-        pcall(hooksecurefunc, page, "OnPageChange", function() scheduleRescan() end)
+        pcall(hooksecurefunc, page, "OnPageChange", onGamepadRescan)
       end
-      if type(host.HookScript) == "function" then pcall(host.HookScript, host, "OnShow", function() scheduleRescan() end) end
+      if type(host.HookScript) == "function" then pcall(host.HookScript, host, "OnShow", onGamepadRescan) end
     end
   end
   -- AutoBar: anchor and popup buttons that hold spells or spell macros.
   local ab = _G.AutoBar
   if type(ab) == "table" then
-    local function addAutoBarFrame(f)
-      if type(f) ~= "table" then return end
-      if type(f.IsForbidden) == "function" then
-        local okF, forb = pcall(f.IsForbidden, f)
-        if okF and forb then return end
-      end
-      if type(f.GetAttribute) ~= "function" then return end
-      autoBarButtons[f] = true
-      addButton(f)
-    end
-    local function addAutoBarBtn(btn)
-      if type(btn) ~= "table" then return end
-      local f = rawget(btn, "frame")
-      addAutoBarFrame(f)
-      local header = type(f) == "table" and rawget(f, "popupHeader") or nil
-      local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
-      if type(popups) == "table" then
-        for _, popup in pairs(popups) do
-          if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame")) end
-        end
-      end
-    end
     if type(ab.buttonList) == "table" then
       for _, btn in pairs(ab.buttonList) do addAutoBarBtn(btn) end
     end
@@ -378,12 +429,11 @@ local function collectButtons()
       end
     end
     if type(hooksecurefunc) == "function" then
-      local function rescanSoon() if scheduleRescan then scheduleRescan() end end
       local abBtn = _G.AutoBarButton
       if type(abBtn) == "table" and not autoBarHooked[abBtn] then
         autoBarHooked[abBtn] = true
-        if type(abBtn.SetupButton) == "function" then pcall(hooksecurefunc, abBtn, "SetupButton", rescanSoon) end
-        if type(abBtn.SetupPopups) == "function" then pcall(hooksecurefunc, abBtn, "SetupPopups", rescanSoon) end
+        if type(abBtn.SetupButton) == "function" then pcall(hooksecurefunc, abBtn, "SetupButton", onGamepadRescan) end
+        if type(abBtn.SetupPopups) == "function" then pcall(hooksecurefunc, abBtn, "SetupPopups", onGamepadRescan) end
       end
     end
   end
@@ -392,25 +442,35 @@ end
 -- ClassicConsoleGamepadUI hides Blizzard's bars and draws its own slots (children of ClassicConsoleGamepadUIBar), each
 -- mirroring one native button in its `source` field. A glow on the native button would be invisible, so the slot
 -- hosts the glow as well.
-local mirrorKids = nil -- the frames under ClassicConsoleGamepadUIBar, listed once per collect
-local function mirrorSlots()
-  local list = {}
-  local root = _G.ClassicConsoleGamepadUIBar
-  if type(root) ~= "table" or type(root.GetChildren) ~= "function" then mirrorKids = nil return list end
-  if not mirrorKids then
-    local ok, children = pcall(function() return { root:GetChildren() } end)
-    mirrorKids = {}
-    if ok and type(children) == "table" then
-      for _, child in ipairs(children) do
-        if type(child) == "table" and type(child.GetObjectType) == "function" then mirrorKids[#mirrorKids + 1] = child end
-      end
+local mirrorKids, mirrorList = nil, {} -- the frames under ClassicConsoleGamepadUIBar, listed once per collect
+local function collectMirrorChildren(list, ...)
+  for i = 1, select("#", ...) do
+    local child = select(i, ...)
+    if type(child) == "table" and type(child.GetObjectType) == "function" then
+      list[#list + 1] = child
     end
   end
-  for _, child in ipairs(mirrorKids) do
-    local source = child.source
-    if type(source) == "table" and not isSecret(source) then list[#list + 1] = { slot = child, source = source } end
+end
+local function mirrorSlots()
+  for i = #mirrorList, 1, -1 do mirrorList[i] = nil end
+  local root = _G.ClassicConsoleGamepadUIBar
+  if type(root) ~= "table" or type(root.GetChildren) ~= "function" then mirrorKids = nil return mirrorList end
+  if not mirrorKids then
+    mirrorKids = {}
+    pcall(function() collectMirrorChildren(mirrorKids, root:GetChildren()) end)
   end
-  return list
+  local n = 0
+  for i = 1, #mirrorKids do
+    local child = mirrorKids[i]
+    local source = child.source
+    if type(source) == "table" and not isSecret(source) then
+      n = n + 1
+      mirrorList[n] = child
+      n = n + 1
+      mirrorList[n] = source
+    end
+  end
+  return mirrorList
 end
 
 local function slotOf(button)
@@ -451,70 +511,93 @@ local function labSpell(button)
   return nil, false
 end
 
+local spellIdByName, spellIdByNameCount = {}, 0
+local SPELL_ID_CACHE_MAX = 256
+local function clearSpellIdCache()
+  for k in pairs(spellIdByName) do spellIdByName[k] = nil end
+  spellIdByNameCount = 0
+end
+local function rememberSpellId(name, id)
+  if spellIdByName[name] == nil then
+    if spellIdByNameCount >= SPELL_ID_CACHE_MAX then clearSpellIdCache() end
+    spellIdByNameCount = spellIdByNameCount + 1
+  end
+  spellIdByName[name] = id
+  return id
+end
+
+local function abReadAttr(button, key)
+  local ok, v = pcall(button.GetAttribute, button, key)
+  if ok and not isSecret(v) then return v end
+  return nil
+end
+
+local function abResolveSpell(button, v)
+  if type(v) == "number" and v > 0 then return v end
+  if type(v) == "string" and v ~= "" then
+    local num = tonumber(v)
+    if num and num > 0 then return num end
+    local cached = spellIdByName[v]
+    if cached then return cached end
+    if type(C_Spell) == "table" then
+      if type(C_Spell.GetSpellInfo) == "function" then
+        local ok, info = pcall(C_Spell.GetSpellInfo, v)
+        if ok and not isSecret(info) and type(info) == "table"
+          and not isSecret(info.spellID) and type(info.spellID) == "number" and info.spellID > 0 then
+          return rememberSpellId(v, info.spellID)
+        end
+      end
+      if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
+        local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
+        if ok and not isSecret(id) and type(id) == "number" and id > 0 then
+          return rememberSpellId(v, id)
+        end
+      end
+    end
+    if type(GetSpellInfo) == "function" then
+      local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
+      if ok and not isSecret(id) and type(id) == "number" and id > 0 then
+        return rememberSpellId(v, id)
+      end
+    end
+  end
+  local link = abReadAttr(button, "itemLink")
+  if type(link) == "string" then
+    local id = tonumber(link:match("spell:(%d+)"))
+    if id and id > 0 then return id end
+  end
+  return nil
+end
+
 local function autoBarSpell(button)
   local ab = _G.AutoBar
   if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
   if type(button.GetAttribute) ~= "function" then return nil end
-  local function readAttr(key)
-    local ok, v = pcall(button.GetAttribute, button, key)
-    if ok and not isSecret(v) then return v end
-    return nil
-  end
-  local kind = readAttr("type") or readAttr("type1")
+  local kind = abReadAttr(button, "type") or abReadAttr(button, "type1")
   if type(kind) ~= "string" or kind == "" then return nil end
-  if readAttr("itemId") == nil and readAttr("AutoBarGUID") == nil and readAttr("macroId") == nil and kind ~= "action" then
+  if abReadAttr(button, "itemId") == nil and abReadAttr(button, "AutoBarGUID") == nil and abReadAttr(button, "macroId") == nil and kind ~= "action" then
     return nil
   end
   if kind == "action" then
-    local slot = tonumber(readAttr("action") or readAttr("action1"))
+    local slot = tonumber(abReadAttr(button, "action") or abReadAttr(button, "action1"))
     if slot and slot > 0 then return spellOnSlot(slot) end
     return nil
   end
-  local function resolveSpell(v)
-    if type(v) == "number" and v > 0 then return v end
-    if type(v) == "string" and v ~= "" then
-      local num = tonumber(v)
-      if num and num > 0 then return num end
-      if type(C_Spell) == "table" then
-        if type(C_Spell.GetSpellInfo) == "function" then
-          local ok, info = pcall(C_Spell.GetSpellInfo, v)
-          if ok and not isSecret(info) and type(info) == "table"
-            and not isSecret(info.spellID) and type(info.spellID) == "number" and info.spellID > 0 then
-            return info.spellID
-          end
-        end
-        if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
-          local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
-          if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
-        end
-      end
-      if type(GetSpellInfo) == "function" then
-        local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
-        if ok and not isSecret(id) and type(id) == "number" and id > 0 then return id end
-      end
-    end
-    local link = readAttr("itemLink")
-    if type(link) == "string" then
-      local id = tonumber(link:match("spell:(%d+)"))
-      if id and id > 0 then return id end
-    end
-    return nil
-  end
   if kind == "spell" then
-    return resolveSpell(readAttr("spell") or readAttr("spell1"))
+    return abResolveSpell(button, abReadAttr(button, "spell") or abReadAttr(button, "spell1"))
   elseif kind == "macro" then
-    local macro = readAttr("macro")
+    local macro = abReadAttr(button, "macro")
     if macro ~= nil and type(GetMacroSpell) == "function" then
       local okm, id = pcall(GetMacroSpell, macro)
       if okm and not isSecret(id) and type(id) == "number" and id > 0 then return id end
     end
-    local link = readAttr("itemLink")
+    local link = abReadAttr(button, "itemLink")
     if type(link) == "string" then
       local id = tonumber(link:match("spell:(%d+)"))
       if id and id > 0 then return id end
     end
-    local target = readAttr("macro_action")
-    if type(target) == "string" and target ~= "" then return resolveSpell(target) end
+    local target = abReadAttr(button, "macro_action")
+    if type(target) == "string" and target ~= "" then return abResolveSpell(button, target) end
   end
   return nil
 end
@@ -628,12 +711,16 @@ end
 -- Size and tint, applied when the glow is shown and whenever a setting changed. `place` (the lethal glow's own placing)
 -- is called as place(glow, width, height, detector, button).
 local function styleGlow(f, button, groupId, place, detector)
+  if f.styleKey and f.styleGroup == groupId then return end
   local w, h = buttonSize(button)
   local scale = clampNumber(cfg().size, 100, 250, 140) / 100
   local rgb = groupId and colorOf(groupId)
   local cr, cg, cb = rgb and rgb[1] or -1, rgb and rgb[2] or -1, rgb and rgb[3] or -1
-  if f.styleKey and f.sw == w and f.sh == h and f.ss == scale and f.sr == cr and f.sg == cg and f.sb == cb then return end
-  f.styleKey = true
+  if f.styleKey and f.sw == w and f.sh == h and f.ss == scale and f.sr == cr and f.sg == cg and f.sb == cb then
+    f.styleGroup = groupId
+    return
+  end
+  f.styleKey, f.styleGroup = true, groupId
   f.sw, f.sh, f.ss, f.sr, f.sg, f.sb = w, h, scale, cr, cg, cb
   local gw, gh = w * scale, h * scale
   if f.glowKind ~= "blizzard" then gw, gh = gw * 1.35, gh * 1.35 end
@@ -719,8 +806,8 @@ end
 local curves = {}
 local function curveFor(pct, level)
   if type(C_CurveUtil) ~= "table" or type(C_CurveUtil.CreateCurve) ~= "function" then return nil end
-  local key = string.format("%.3f/%.3f", pct, level)
-  local curve = curves[key]
+  local byPct = curves[pct]
+  local curve = byPct and byPct[level]
   if curve then return curve end
   local ok, c = pcall(C_CurveUtil.CreateCurve)
   if not ok or isSecret(c) or (type(c) ~= "table" and type(c) ~= "userdata") then return nil end
@@ -732,7 +819,8 @@ local function curveFor(pct, level)
   pcall(c.AddPoint, c, edge, level)
   pcall(c.AddPoint, c, math.min(1, edge + 0.003), 0)
   if edge + 0.003 < 1 then pcall(c.AddPoint, c, 1, 0) end
-  curves[key] = c
+  if not byPct then byPct = {}; curves[pct] = byPct end
+  byPct[level] = c
   return c
 end
 
@@ -755,10 +843,19 @@ end
 
 -- One update pass asks the client about the target, about combat and about the target's health once, however many
 -- buttons carry a spell (ClassicConsoleGamepadUI's bars and the mirrored native bars make it a dozen or more).
-local pass = nil
+local passBuf = { alphaHas = {}, alphaVal = {} }
+local passReady = false
+local function resetPass()
+  passReady = true
+  passBuf.exists, passBuf.dead, passBuf.canAttack, passBuf.canAssist, passBuf.isSelf = nil, nil, nil, nil, nil
+  passBuf.combatRead, passBuf.combat = nil, nil
+  passBuf.healthRead, passBuf.healthOk, passBuf.health = nil, nil, nil
+  for k in pairs(passBuf.alphaHas) do passBuf.alphaHas[k] = nil end
+  for k in pairs(passBuf.alphaVal) do passBuf.alphaVal[k] = nil end
+end
 local function passState()
-  if not pass then pass = { alphaHas = {}, alphaVal = {} } end
-  return pass
+  if not passReady then resetPass() end
+  return passBuf
 end
 
 local function targetInfo()
@@ -838,31 +935,59 @@ local ENEMY = { target = "enemy" }
 -- The key of a spell's lethal switch: its English name when Spells.lua lists it (a rank missing from the ids is found
 -- by the client's name of a listed one), "~" and the client's name for a priced spell the list does not know, nil
 -- for a spell that is not a cast of damage at all (Spells.lua LETHAL_SKIP).
-local lethalNames, lethalNamesAt = nil, 0
+local lethalNames, lethalNamesAt, lethalNamesDone, lethalNamesBackoff = nil, 0, false, 30
+local lethalKeyCache = {}
 local function buildLethalNames()
   lethalNames, lethalNamesAt = {}, (GetTime and GetTime() or 0)
+  for k in pairs(lethalKeyCache) do lethalKeyCache[k] = nil end
+  local missing = 0
   for _, class in ipairs(ns.LETHAL_CLASSES) do
     for _, rec in ipairs(ns.LETHAL[class]) do
       local name = nameOf(rec.ids[1])
-      if name then lethalNames[name] = rec end
+      if name then lethalNames[name] = rec else missing = missing + 1 end
     end
   end
   for _, id in ipairs(ns.LETHAL_SKIP.ids) do
     local name = nameOf(id)
-    if name and not lethalNames[name] then lethalNames[name] = "skip" end
+    if name then
+      if not lethalNames[name] then lethalNames[name] = "skip" end
+    else
+      missing = missing + 1
+    end
+  end
+  if missing == 0 then
+    lethalNamesDone = true
+  else
+    lethalNamesBackoff = math.min(300, lethalNamesBackoff * 2)
   end
 end
 
 local function lethalKey(spellID)
-  if ns.LethalSkipId[spellID] then return nil end
+  local cached = lethalKeyCache[spellID]
+  if cached ~= nil then return cached or nil end
+  if ns.LethalSkipId[spellID] then
+    lethalKeyCache[spellID] = false
+    return nil
+  end
   local rec = ns.LethalById[spellID]
-  if rec then return rec.name end
+  if rec then
+    lethalKeyCache[spellID] = rec.name
+    return rec.name
+  end
   local name = nameOf(spellID)
   if not name then return nil end
-  if not lethalNames or (GetTime and GetTime() or 0) - lethalNamesAt > 30 then buildLethalNames() end
+  if not lethalNames or (not lethalNamesDone and (GetTime and GetTime() or 0) - lethalNamesAt > lethalNamesBackoff) then
+    buildLethalNames()
+  end
   local hit = lethalNames[name]
-  if hit == "skip" then return nil end
-  if hit then return hit.name end
+  if hit == "skip" then
+    lethalKeyCache[spellID] = false
+    return nil
+  end
+  if hit then
+    lethalKeyCache[spellID] = hit.name
+    return hit.name
+  end
   local key = "~" .. tostring(spellID)
   -- a switch saved under the old name key ("~Aimed Shot") follows the spell when it is seen on a bar
   if settings then
@@ -870,6 +995,7 @@ local function lethalKey(spellID)
     moveKey(settings.lethalOff, legacy, key)
     moveKey(settings.lethalOther, legacy, key)
   end
+  lethalKeyCache[spellID] = key
   return key
 end
 ns.LethalKey = lethalKey
@@ -900,23 +1026,63 @@ end
 -- 8 for "no price" (a description the client had not loaded yet). The refresh is spread over scans: one scan
 -- spends about PRICE_SLICE_MS on it and asks for another at once when spells are left, so no single frame pays for
 -- the whole bar (reading every bar spell in one scan took about 9 ms).
-local PRICE_TTL, PRICE_TTL_NONE, PRICE_SLICE_MS = 20, 8, 1.5
-local priceCache = {} -- spell -> { pred (a table or false), at }
-function ns._pricesExpire() priceCache = {} end -- for a check that changes the prices by hand
+local PRICE_TTL, PRICE_TTL_NONE, PRICE_SLICE_MS = 60, 8, 1.5
+local priceCache = {} -- spell -> { pred (a table or false), at, stale }
+local pendingPriceQueue, pendingPriceHead, pendingPriceTail, pendingPriceSet = {}, 1, 0, {}
+local dirtyScan = false -- also set by the events below
+function ns._pricesExpire()
+  for _, c in pairs(priceCache) do c.stale = true end
+end -- for a check that changes the prices by hand
 local clock = debugprofilestop or function() return (GetTime and GetTime() or 0) * 1000 end
+
+local function enqueuePrice(spell)
+  if pendingPriceSet[spell] then return end
+  pendingPriceSet[spell] = true
+  pendingPriceTail = pendingPriceTail + 1
+  pendingPriceQueue[pendingPriceTail] = spell
+end
+
+local function drainPriceQueue()
+  if pendingPriceHead > pendingPriceTail then return end
+  local now = GetTime and GetTime() or 0
+  local spent, changed = 0, false
+  while pendingPriceHead <= pendingPriceTail and spent < PRICE_SLICE_MS do
+    local spell = pendingPriceQueue[pendingPriceHead]
+    pendingPriceQueue[pendingPriceHead] = nil
+    pendingPriceHead = pendingPriceHead + 1
+    pendingPriceSet[spell] = nil
+    local c = priceCache[spell]
+    local prev = c and c.pred or false
+    local t0 = clock()
+    local pred = predictDirect(spell) or false
+    spent = spent + (clock() - t0)
+    if c then
+      c.pred, c.at, c.stale = pred, now, nil
+    else
+      priceCache[spell] = { pred = pred, at = now }
+    end
+    local same = (prev == pred) or (type(prev) == "table" and type(pred) == "table"
+      and prev.min == pred.min and prev.max == pred.max and prev.value == pred.value)
+    if not same then changed = true end
+  end
+  if pendingPriceHead > pendingPriceTail then
+    pendingPriceQueue, pendingPriceHead, pendingPriceTail = {}, 1, 0
+  end
+  if changed then dirtyScan = true end
+end
 
 local function priceOf(spell, scan)
   local c = priceCache[spell]
-  if c and scan.now - c.at < (c.pred and PRICE_TTL or PRICE_TTL_NONE) then return c.pred end
+  if c and not c.stale and scan.now - c.at < (c.pred and PRICE_TTL or PRICE_TTL_NONE) then return c.pred end
   if scan.spent >= PRICE_SLICE_MS then
-    scan.more = true
+    enqueuePrice(spell)
     return c and c.pred or false
   end
   local t0 = clock()
   local pred = predictDirect(spell) or false
   scan.spent = scan.spent + (clock() - t0)
   if c then
-    c.pred, c.at = pred, scan.now
+    c.pred, c.at, c.stale = pred, scan.now, nil
   else
     priceCache[spell] = { pred = pred, at = scan.now }
   end
@@ -970,9 +1136,12 @@ local function detectorFor(button)
   return d
 end
 
+local healthGen = 0
+
 local function hideDetector(d)
   if not d.on then return end
   d.on = false
+  d.healthGen, d.lastDmg = nil, nil
   for _, g in pairs(d.glows) do hideGlow(g) end
   d.clip:Hide()
 end
@@ -1040,22 +1209,28 @@ local function updateKill(entry, testing)
   styleGlow(g, button, "kill", placeKill, d)
   local alpha = opacity()
   if testing then
-    d.bar:SetMinMaxValues(0, 1)
-    d.bar:SetValue(1)
+    if d.healthGen ~= -1 or d.lastDmg ~= 1 then
+      d.bar:SetMinMaxValues(0, 1)
+      d.bar:SetValue(1)
+      d.healthGen, d.lastDmg = -1, 1
+    end
   else
     -- (0, health) with the damage as the value: the fill is the damage's share of the health, full when it kills.
     -- The health may be a secret value; it only goes into the bar.
-    local t = passState()
-    if t.healthRead == nil then
-      t.healthRead = true
-      t.healthOk, t.health = pcall(UnitHealth, "target", false)
+    if d.healthGen ~= healthGen or d.lastDmg ~= damage or not d.on then
+      local t = passState()
+      if t.healthRead == nil then
+        t.healthRead = true
+        t.healthOk, t.health = pcall(UnitHealth, "target", false)
+      end
+      local okSet = t.healthOk and pcall(d.bar.SetMinMaxValues, d.bar, 0, t.health)
+      if not okSet then
+        if d.on then hideDetector(d) end
+        return
+      end
+      d.bar:SetValue(damage)
+      d.healthGen, d.lastDmg = healthGen, damage
     end
-    local okSet = t.healthOk and pcall(d.bar.SetMinMaxValues, d.bar, 0, t.health)
-    if not okSet then
-      if d.on then hideDetector(d) end
-      return
-    end
-    d.bar:SetValue(damage)
     -- At full health the share cannot be told from a weak target's (its maximum is hidden too): such a target
     -- is left alone, whatever the damage, when the setting says so.
     if cfg().killSkipTrivial ~= false then
@@ -1087,21 +1262,12 @@ local lastState = setmetatable({}, { __mode = "k" })
 -- while one matches; the glow is a child of that button, so it appears and disappears with the aura and nothing
 -- is ever read. One container per side (a friendly target's harmful effects, an enemy's beneficial ones) per
 -- button, shown only while the target is on that side, so Dispel Magic does not glow for an enemy's debuffs.
-local dispelBank = setmetatable({}, { __mode = "k" }) -- [host button] = { sig, rule, friend = side, enemy = side, failedAt }
+local dispelBank = setmetatable({}, { __mode = "k" }) -- [host button] = { rule, friend = side, enemy = side, failedAt, styleDirty }
+local dispelPool = {} -- [rule.key .. side] = { side, ... }
+local DISPEL_SIDES = { "friend", "enemy" }
 local DISPEL_RETRY = 5
 local DISPEL_FILTER = { friend = "HARMFUL", enemy = "HELPFUL" }
 local targetStamp = 0
-
-local function dispelMatches(bank, button, rule)
-  if not bank or bank.rule ~= rule then return false end
-  local w, h = buttonSize(button)
-  local scale = clampNumber(cfg().size, 100, 250, 140)
-  local op = clampNumber(cfg().opacity, 10, 100, 100)
-  local rgb = colorOf("dispel")
-  local cr, cg, cb = rgb and rgb[1] or -1, rgb and rgb[2] or -1, rgb and rgb[3] or -1
-  return bank.dw == w and bank.dh == h and bank.dScale == scale and bank.dOp == op
-    and bank.dr == cr and bank.dg == cg and bank.db == cb
-end
 
 local function stampDispel(bank, button)
   local w, h = buttonSize(button)
@@ -1110,11 +1276,51 @@ local function stampDispel(bank, button)
   bank.dScale = clampNumber(cfg().size, 100, 250, 140)
   bank.dOp = clampNumber(cfg().opacity, 10, 100, 100)
   bank.dr, bank.dg, bank.db = rgb and rgb[1] or -1, rgb and rgb[2] or -1, rgb and rgb[3] or -1
+  bank.styleDirty = false
+end
+
+local function restyleDispelSide(side, button)
+  if not side or not side.glow then return end
+  local w, h = buttonSize(button)
+  local scale = clampNumber(cfg().size, 100, 250, 140) / 100 * 1.35
+  local r, g, b = 1, 0.82, 0.3
+  local rgb = colorOf("dispel")
+  if rgb then r, g, b = rgb[1], rgb[2], rgb[3] end
+  local alpha = opacity()
+  local okStrata, strata = pcall(button.GetFrameStrata, button)
+  if not okStrata or isSecret(strata) then strata = nil end
+  local level = readNumber(button, "GetFrameLevel")
+  pcall(function()
+    if type(strata) == "string" then side.glow:SetFrameStrata(strata) end
+    if level then side.glow:SetFrameLevel(level + 6) end
+    side.glow:ClearAllPoints()
+    side.glow:SetPoint("CENTER", button, "CENTER", 0, 0)
+    side.glow:SetSize(w * scale, h * scale)
+    side.glow:SetAlpha(alpha)
+    if side.tex then side.tex:SetVertexColor(r, g, b) end
+  end)
+end
+
+local function restyleDispel(bank, button)
+  for i = 1, #DISPEL_SIDES do
+    local s = bank[DISPEL_SIDES[i]]
+    if s then restyleDispelSide(s, button) end
+  end
+  stampDispel(bank, button)
 end
 
 local function makeDispelSide(button, rule, side)
   local types = rule.dispel[side]
   if type(types) ~= "table" then return nil end
+  local poolKey = rule.key .. side
+  local bucket = dispelPool[poolKey]
+  if bucket and #bucket > 0 then
+    local reused = table.remove(bucket)
+    restyleDispelSide(reused, button)
+    reused.shown = false
+    reused.targetStamp = nil
+    return reused
+  end
   local set = {}
   for _, name in ipairs(types) do set[name] = true end
   local w, h = buttonSize(button)
@@ -1126,7 +1332,7 @@ local function makeDispelSide(button, rule, side)
   local okStrata, strata = pcall(button.GetFrameStrata, button)
   if not okStrata or isSecret(strata) then strata = nil end
   local level = readNumber(button, "GetFrameLevel")
-  local container, ready, failure
+  local container, glowRef, texRef, auraRef, ready, failure
   local ok, err = pcall(function()
     if C_AddOns and ask(C_AddOns.IsAddOnLoaded, "Blizzard_AuraContainer") ~= true
       and type(C_AddOns.LoadAddOn) == "function" then
@@ -1143,18 +1349,21 @@ local function makeDispelSide(button, rule, side)
         ready, failure = pcall(function()
           -- Keep the AuraButton itself 1x1 off the action button and mouse-disabled: AuraButton is a <Button>
           -- with OnEnter/OnClick handlers, so covering `button` with it would swallow clicks and tooltips.
+          auraRef = aura
           aura:SetSize(1, 1)
           aura:SetPoint("TOPLEFT", container, "TOPLEFT")
           pcall(aura.EnableMouse, aura, false)
           pcall(aura.SetMouseClickEnabled, aura, false)
           pcall(aura.SetMouseMotionEnabled, aura, false)
           local glow = CreateFrame("Frame", nil, aura, "DisableUntrustedLayoutScriptsTemplate")
+          glowRef = glow
           if type(strata) == "string" then glow:SetFrameStrata(strata) end
           if level then glow:SetFrameLevel(level + 6) end
           glow:SetPoint("CENTER", button, "CENTER", 0, 0)
           glow:SetSize(w * scale, h * scale)
           glow:SetAlpha(alpha)
           local tex = glow:CreateTexture(nil, "OVERLAY")
+          texRef = tex
           tex:SetAllPoints()
           tex:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
           tex:SetBlendMode("ADD")
@@ -1182,15 +1391,23 @@ local function makeDispelSide(button, rule, side)
       type(err) == "string" and not isSecret(err) and err or "restricted"))
     return nil, true
   end
-  return { container = container, shown = false }
+  return { container = container, glow = glowRef, tex = texRef, aura = auraRef, shown = false, poolKey = poolKey }
 end
 
 local function retireDispel(bank)
-  for _, name in ipairs({ "friend", "enemy" }) do
+  for i = 1, #DISPEL_SIDES do
+    local name = DISPEL_SIDES[i]
     local s = bank[name]
     if s and s.container then
       pcall(s.container.SetEnabled, s.container, false)
       pcall(s.container.Hide, s.container)
+      s.shown = false
+      s.targetStamp = nil
+      if s.poolKey then
+        local bucket = dispelPool[s.poolKey]
+        if not bucket then bucket = {}; dispelPool[s.poolKey] = bucket end
+        bucket[#bucket + 1] = s
+      end
     end
     bank[name] = nil
   end
@@ -1224,7 +1441,7 @@ local function updateDispel(entry, testing)
   local lockdown = ask(InCombatLockdown) == true
   local enabled = ruleEnabled(rule)
   if enabled and not lockdown then
-    if bank and not dispelMatches(bank, button, rule) then
+    if bank and bank.rule ~= rule then
       retireDispel(bank)
       bank = nil
     end
@@ -1232,11 +1449,14 @@ local function updateDispel(entry, testing)
       bank = { rule = rule }
       stampDispel(bank, button)
       dispelBank[button] = bank
+    elseif bank.styleDirty and bank.built then
+      restyleDispel(bank, button)
     end
     -- a build that failed is tried again after DISPEL_RETRY seconds, not on every update
     if not bank.built and (not bank.failedAt or now - bank.failedAt >= DISPEL_RETRY) then
       local failed = false
-      for _, name in ipairs({ "friend", "enemy" }) do
+      for i = 1, #DISPEL_SIDES do
+        local name = DISPEL_SIDES[i]
         local side, didFail = makeDispelSide(button, rule, name)
         if didFail then failed = true end
         bank[name] = side
@@ -1305,7 +1525,7 @@ local function updateEntry(entry, testing)
 end
 
 local function updateAll()
-  pass = nil
+  resetPass()
   local testing = testUntil > (GetTime and GetTime() or 0)
   for _, entry in ipairs(active) do updateEntry(entry, testing) end
 end
@@ -1315,8 +1535,8 @@ ns.Update = updateAll
 -- LibActionButton libraries and the children of ClassicConsoleGamepadUI's bar do not change by themselves); what
 -- each known button holds is read on every scan.
 local collectDue, lastCollect = true, -100
-local COLLECT_EVERY = 10
-local dirtyScan = false -- also set by the events below
+local COLLECT_EVERY = 60
+local hasReactive = false
 
 local function rescan()
   local now = GetTime and GetTime() or 0
@@ -1360,10 +1580,16 @@ local function rescan()
     end
   end
   for _, b in ipairs(buttons) do consider(b, buttonSpell(b), b, false) end
-  for _, m in ipairs(mirrorSlots()) do
-    if not by[m.slot] then consider(m.slot, buttonSpell(m.source), m.source, true) end
+  local mirrors = mirrorSlots()
+  for i = 1, #mirrors, 2 do
+    local slot, source = mirrors[i], mirrors[i + 1]
+    if not by[slot] then consider(slot, buttonSpell(source), source, true) end
   end
-  if scan.more then dirtyScan = true end -- spells left to price: the next frame takes the next slice
+  hasReactive = false
+  for i = 1, #list do
+    local r = list[i].rule
+    if r and not r.target and not r.dispel then hasReactive = true; break end
+  end
   -- a button that no longer carries one of the spells loses its glow
   for b, set in pairs(glows) do
     if not by[b] then
@@ -1407,19 +1633,30 @@ ns.Rescan = rescan
 local frame = CreateFrame("Frame")
 local dirtyUpdate = false
 local sinceUpdate, sinceScan = 0, 0
-local UPDATE_EVERY, SCAN_EVERY = 0.1, 30
+local UPDATE_EVERY, IDLE_UPDATE_EVERY, SCAN_EVERY = 0.1, 0.3, 30
+local targetExists, playerInCombat = false, false
 -- A pass that an event asked for (the target's health, a usable change, a shapeshift, ...) waits until this long after the last
 -- pass, capping event-driven passes at 20 a second (as ShieldsInfo's EVENT_GAP does); the glows still follow within a
 -- twentieth of a second, and at once when no pass ran in the last 50 ms.
 local EVENT_GAP = 0.05
 
 scheduleRescan = function() dirtyScan, collectDue = true, true end
+scheduleContentScan = function() dirtyScan = true end
 
 local EVENTS = {
   "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
   "UPDATE_SHAPESHIFT_FORM", "UPDATE_OVERRIDE_ACTIONBAR", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE",
   "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED",
   "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "UPDATE_BINDINGS",
+}
+local EVENT_SET = {}
+for _, e in ipairs(EVENTS) do EVENT_SET[e] = true end
+local COLLECT_EVENTS = {
+  PLAYER_ENTERING_WORLD = true, UPDATE_BINDINGS = true,
+}
+local SPELL_CACHE_EVENTS = {
+  SPELLS_CHANGED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_TALENT_GROUP_CHANGED = true,
+  TRAIT_CONFIG_UPDATED = true, PLAYER_SPECIALIZATION_CHANGED = true, PLAYER_LEVEL_UP = true,
 }
 local BAR_SWAP_EVENTS = {
   PLAYER_ENTERING_WORLD = true, ACTIONBAR_PAGE_CHANGED = true, UPDATE_BONUS_ACTIONBAR = true,
@@ -1443,6 +1680,7 @@ end
 
 local function onUpdate(_, elapsed)
   if not settings then return end
+  if pendingPriceHead <= pendingPriceTail then drainPriceQueue() end
   sinceUpdate = sinceUpdate + elapsed
   sinceScan = sinceScan + elapsed
   if dirtyScan or sinceScan >= SCAN_EVERY then
@@ -1452,7 +1690,8 @@ local function onUpdate(_, elapsed)
     sinceUpdate = 0
     return
   end
-  if sinceUpdate >= UPDATE_EVERY or (dirtyUpdate and sinceUpdate >= EVENT_GAP) then
+  local pollEvery = (playerInCombat or targetExists or hasReactive) and UPDATE_EVERY or IDLE_UPDATE_EVERY
+  if sinceUpdate >= pollEvery or (dirtyUpdate and sinceUpdate >= EVENT_GAP) then
     dirtyUpdate, sinceUpdate = false, 0
     if #active > 0 then updateAll() end
   end
@@ -1461,8 +1700,8 @@ end
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(self, event, arg1)
   if event == "ADDON_LOADED" then
-    if arg1 ~= ADDON_NAME then return end
-    self:UnregisterEvent("ADDON_LOADED")
+    invalidateLabLibraries()
+    if arg1 ~= ADDON_NAME or settings then return end
     if BIT.ShouldRun and not BIT.ShouldRun("TriggerGlow") then
       ns.off = true
       self:UnregisterAllEvents()
@@ -1471,30 +1710,51 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     prepareSettings()
     for _, e in ipairs(EVENTS) do register(e) end
     for _, e in ipairs(UPDATE_EVENTS) do register(e) end
+    register("PLAYER_LOGOUT")
     -- the target's health: only the target's, not every unit's
     if not pcall(self.RegisterUnitEvent, self, "UNIT_HEALTH", "target") then register("UNIT_HEALTH") end
     pcall(self.RegisterUnitEvent, self, "UNIT_MAXHEALTH", "target")
     self:SetScript("OnUpdate", onUpdate)
     if BIT.Perf then BIT.Perf.Watch(self, "OnUpdate", "TriggerGlow") end
     dirtyScan = true
+    targetExists = ask(UnitExists, "target") == true
+    playerInCombat = ask(UnitAffectingCombat, "player") == true
     trace(string.format("start: IsSpellUsable %s, UnitHealthPercent %s, curves %s",
       (type(C_Spell) == "table" and type(C_Spell.IsSpellUsable) == "function") and "yes" or "no",
       type(UnitHealthPercent) == "function" and "yes" or "no",
       (type(C_CurveUtil) == "table" and type(C_CurveUtil.CreateCurve) == "function") and "yes" or "no"))
     return
   end
+  if event == "PLAYER_LOGOUT" then
+    compactLog()
+    return
+  end
   if not settings then return end
   if event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(arg1) or (arg1 ~= nil and arg1 ~= "player")) then return end
-  if BAR_SWAP_EVENTS[event] then wipe(lastSpell) end
+  if BAR_SWAP_EVENTS[event] then
+    for k in pairs(lastSpell) do lastSpell[k] = nil end
+  end
+  if SPELL_CACHE_EVENTS[event] then clearSpellIdCache() end
   if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
     targetStamp = targetStamp + 1
+    healthGen = healthGen + 1
+    targetExists = ask(UnitExists, "target") == true
+  elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+    healthGen = healthGen + 1
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    playerInCombat = true
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    playerInCombat = false
   end
   if PRICE_EVENTS[event] and ns._pricesExpire then ns._pricesExpire() end
-  for _, e in ipairs(EVENTS) do
-    if event == e then dirtyScan, collectDue = true, true return end
+  if EVENT_SET[event] then
+    dirtyScan = true
+    if COLLECT_EVENTS[event] then collectDue = true end
+    return
   end
   dirtyUpdate = true
 end)
+if BIT.Perf then BIT.Perf.Watch(frame, "OnEvent", "TriggerGlow") end
 
 ---------------------------------------------------------------------------------------------
 -- Settings shared with the options tab
@@ -1505,11 +1765,19 @@ ns._defaults = function() return DEFAULTS end
 
 -- A setting changed: styles, curves and glows are drawn again.
 function ns.Apply()
-  curves = {}
+  for k in pairs(curves) do curves[k] = nil end
+  healthGen = healthGen + 1
   for _, store in ipairs({ glows, sampleGlows }) do
     for _, set in pairs(store) do
       for _, f in pairs(set) do f.styleKey = nil end
     end
+  end
+  for _, d in pairs(detectors) do
+    for _, g in pairs(d.glows) do g.styleKey = nil end
+    d.healthGen = nil
+  end
+  for _, bank in pairs(dispelBank) do
+    bank.styleDirty = true
   end
   if settings then
     dirtyUpdate = true
@@ -1555,21 +1823,23 @@ local function shown(v)
   return tostring(v)
 end
 
+local probeAlert, probeAlertTried
 function ns.Probe()
   local lines = {}
   local function add(s) lines[#lines + 1] = s end
   if not settings then add("TriggerGlow is switched off (/reload after switching it on).") return lines end
   collectDue = true
   rescan()
+  if not probeAlertTried then
+    probeAlertTried = true
+    local ok, f = pcall(CreateFrame, "Frame", nil, UIParent, "ActionButtonSpellAlertTemplate")
+    if ok and f then f:Hide(); probeAlert = f end
+  end
   add(string.format("API: C_Spell.IsSpellUsable %s, UnitHealthPercent %s, C_CurveUtil %s, ActionButtonSpellAlertTemplate frame %s",
     (type(C_Spell) == "table" and type(C_Spell.IsSpellUsable) == "function") and "yes" or "no",
     type(UnitHealthPercent) == "function" and "yes" or "no",
     (type(C_CurveUtil) == "table" and type(C_CurveUtil.CreateCurve) == "function") and "yes" or "no",
-    (function()
-      local ok, f = pcall(CreateFrame, "Frame", nil, UIParent, "ActionButtonSpellAlertTemplate")
-      if ok and f then f:Hide(); return f.ProcLoop and "yes" or "frame without ProcLoop" end
-      return "no"
-    end)()))
+    probeAlert and (probeAlert.ProcLoop and "yes" or "frame without ProcLoop") or "no"))
   add(string.format("style %s, size %s%%, opacity %s%%; target exists %s, can attack %s",
     currentStyle(), shown(cfg().size), shown(cfg().opacity),
     shown(ask(UnitExists, "target")), shown(ask(UnitCanAttack, "player", "target"))))

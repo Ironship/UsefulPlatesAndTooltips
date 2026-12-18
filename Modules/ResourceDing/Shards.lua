@@ -171,6 +171,18 @@ local function hide()
   if not row then return end
   row:Hide()
   if row:GetParent() ~= UIParent then row:SetParent(UIParent) end
+  row._host, row._bar = nil, nil
+end
+
+local cachedShardStyle
+local shardStyleRev = 0
+local function shardStyle()
+  if cachedShardStyle then return cachedShardStyle end
+  if BIT and BIT.Style and type(BIT.Style.Resolve) == "function" then
+    local ok, resolved = pcall(BIT.Style.Resolve, "ResourceDing")
+    if ok and type(resolved) == "table" then cachedShardStyle = resolved; return resolved end
+  end
+  return nil
 end
 
 function Addon.RefreshShards()
@@ -190,41 +202,49 @@ function Addon.RefreshShards()
   if size < 8 then size = 8 elseif size > 24 then size = 24 end
   local shown = math.min(count, MAX_DIAMONDS)
   local step = Addon.ShardStep(size)
-  local style
-  if BIT and BIT.Style and type(BIT.Style.Resolve) == "function" then
-    local ok, resolved = pcall(BIT.Style.Resolve, "ResourceDing")
-    if ok and type(resolved) == "table" then style = resolved end
-  end
-  for i = 1, MAX_DIAMONDS do
-    local d = diamonds[i]
-    if i <= shown then
-      if not d then
-        d = Addon.CreateShard(row)
-        diamonds[i] = d
+  local artStyle = BIT and BIT.Art and type(BIT.Art.Get) == "function" and BIT.Art.Get() or "2d"
+  local needLayout = row._shown ~= shown or row._count ~= count or row._size ~= size
+    or row._styleRev ~= shardStyleRev or row._art ~= artStyle
+  if needLayout then
+    local style = shardStyle()
+    for i = 1, MAX_DIAMONDS do
+      local d = diamonds[i]
+      if i <= shown then
+        if not d then
+          d = Addon.CreateShard(row)
+          diamonds[i] = d
+        end
+        Addon.LayoutShard(d, size)
+        Addon.PaintShard(d, style, i == shown)
+        d:ClearAllPoints()
+        d:SetPoint("LEFT", row, "LEFT", (i - 1) * step, 0)
+        d:Show()
+      elseif d then
+        d:Hide()
       end
-      Addon.LayoutShard(d, size)
-      Addon.PaintShard(d, style, i == shown)
-      d:ClearAllPoints()
-      d:SetPoint("LEFT", row, "LEFT", (i - 1) * step, 0)
-      d:Show()
-    elseif d then
-      d:Hide()
     end
+    local span = shown > 0 and ((shown - 1) * step + size) or size
+    more:SetText(count > MAX_DIAMONDS and ("+" .. (count - MAX_DIAMONDS)) or "")
+    more:ClearAllPoints()
+    more:SetPoint("LEFT", row, "LEFT", span + 4, 0)
+    row:SetSize(span, size)
+    row._shown, row._count, row._size, row._styleRev, row._art = shown, count, size, shardStyleRev, artStyle
   end
-  local span = shown > 0 and ((shown - 1) * step + size) or size
-  more:SetText(count > MAX_DIAMONDS and ("+" .. (count - MAX_DIAMONDS)) or "")
-  more:ClearAllPoints()
-  more:SetPoint("LEFT", row, "LEFT", span + 4, 0)
-  row:SetSize(span, size)
   local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
-  row:SetParent(host)
-  row:ClearAllPoints()
   local shardOffset = tonumber(Addon.db.shardOffset) or -52
   if shardOffset ~= shardOffset then shardOffset = -52 end
   if shardOffset < -140 then shardOffset = -140 elseif shardOffset > 80 then shardOffset = 80 end
   local healthBar = healthBarOf(plate)
   if not healthBar then row:Hide(); return end
-  row:SetPoint("TOP", healthBar, "BOTTOM", 0, -shardOffset)
+  if row._host ~= host then
+    row:SetParent(host)
+    row._host, row._bar = host, nil
+  end
+  if row._bar ~= healthBar or row._offset ~= shardOffset then
+    row:ClearAllPoints()
+    row:SetPoint("TOP", healthBar, "BOTTOM", 0, -shardOffset)
+    row._bar, row._offset = healthBar, shardOffset
+  end
   row:Show()
 end
 
@@ -232,15 +252,11 @@ function Addon.CheckShards(silent)
   if not (Addon.db and forWarlock()) then return end
   local n, maximum = shardCount()
   if n == nil then
-    -- An unreadable interval proves no gain and must not leave stale diamonds, so the row
-    -- hides; the count itself is kept, like CheckPower's latch on an unknown reading, so a
-    -- gain made while the count was secret still dings when it becomes readable again.
-    -- The unreadable flag keeps later RefreshShards calls (target switch, plate events,
-    -- restyle) from re-showing the stale count while it stays secret.
     unreadable = true
     hide()
     return
   end
+  local wasUnreadable = unreadable
   unreadable = false
   local before = count
   if lastMaximum ~= maximum then before = nil end
@@ -250,7 +266,9 @@ function Addon.CheckShards(silent)
       and canSound and GetTime() >= quietUntil then
     Addon.PlaySoundKey(Addon.db.sound)
   end
-  Addon.RefreshShards()
+  if wasUnreadable or n ~= before or before == nil then
+    Addon.RefreshShards()
+  end
 end
 
 function Addon.ResetShards()
@@ -268,7 +286,6 @@ local function start()
     pcall(events.RegisterEvent, events, event)
   end
   if Addon.IsClassic() then
-    pcall(events.RegisterEvent, events, "BAG_UPDATE")
     pcall(events.RegisterEvent, events, "BAG_UPDATE_DELAYED")
   else
     for _, event in ipairs({ "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT" }) do
@@ -276,11 +293,15 @@ local function start()
     end
     pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
   end
-  events:SetScript("OnEvent", function(_, event)
+  events:SetScript("OnEvent", function(_, event, _, powerToken)
+    if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT")
+        and not isSecret(powerToken) and type(powerToken) == "string" and powerToken ~= "SOUL_SHARDS" then
+      return
+    end
     if event == "PLAYER_ENTERING_WORLD" then
       quietUntil = GetTime() + QUIET_AFTER_WORLD
       Addon.ResetShards()
-    elseif event == "BAG_UPDATE" or event == "BAG_UPDATE_DELAYED"
+    elseif event == "BAG_UPDATE_DELAYED"
         or event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT"
         or event == "PLAYER_REGEN_ENABLED" then
       Addon.CheckShards()
@@ -288,11 +309,19 @@ local function start()
       Addon.RefreshShards()
     end
   end)
+  if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "ResourceDing.Shards") end
   if BIT and BIT.Style and type(BIT.Style.Subscribe) == "function" then
-    BIT.Style.Subscribe("ResourceDing", Addon.RefreshShards)
+    BIT.Style.Subscribe("ResourceDing", function()
+      cachedShardStyle = nil
+      shardStyleRev = shardStyleRev + 1
+      Addon.RefreshShards()
+    end)
   end
   if BIT and BIT.Art and type(BIT.Art.Subscribe) == "function" then
-    BIT.Art.Subscribe(Addon.RefreshShards)
+    BIT.Art.Subscribe(function()
+      shardStyleRev = shardStyleRev + 1
+      Addon.RefreshShards()
+    end)
   end
   quietUntil = GetTime() + QUIET_AFTER_WORLD
   Addon.CheckShards()

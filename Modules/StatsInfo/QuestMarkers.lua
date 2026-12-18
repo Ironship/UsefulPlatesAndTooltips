@@ -100,8 +100,12 @@ local function hideOverlays()
   for _, o in pairs(overlays) do
     if o.arrow then o.arrow:Hide() end
     if o.bestArrow then o.bestArrow:Hide() end
-    for _, t in ipairs(o.pieces or {}) do t:Hide() end
-    for _, t in ipairs(o.bestPieces or {}) do t:Hide() end
+    if o.pieces then
+      for _, t in ipairs(o.pieces) do t:Hide() end
+    end
+    if o.bestPieces then
+      for _, t in ipairs(o.bestPieces) do t:Hide() end
+    end
     if o.coin then o.coin:Hide() end
     o.mode = nil
   end
@@ -130,8 +134,12 @@ local function overlayFor(index, button)
     -- the reward button pool moved this index to another button: the same textures move too
     o.button = button
     local kids = { o.arrow, o.bestArrow, o.coin }
-    for _, t in ipairs(o.pieces or {}) do kids[#kids + 1] = t end
-    for _, t in ipairs(o.bestPieces or {}) do kids[#kids + 1] = t end
+    if o.pieces then
+      for _, t in ipairs(o.pieces) do kids[#kids + 1] = t end
+    end
+    if o.bestPieces then
+      for _, t in ipairs(o.bestPieces) do kids[#kids + 1] = t end
+    end
     for _, t in ipairs(kids) do
       if type(t) == "table" and type(t.SetParent) == "function" then t:SetParent(button) end
     end
@@ -153,8 +161,12 @@ end
 local function drawUpgrade(o, button, best)
   decideArrowMode(o.arrow)
   if arrowMode == "blizzard" then
-    for _, t in ipairs(o.pieces or {}) do t:Hide() end
-    for _, t in ipairs(o.bestPieces or {}) do t:Hide() end
+    if o.pieces then
+      for _, t in ipairs(o.pieces) do t:Hide() end
+    end
+    if o.bestPieces then
+      for _, t in ipairs(o.bestPieces) do t:Hide() end
+    end
     local upTex, flipUp = questUpTexture()
     local function draw(t, size, dx, dy)
       t:SetTexture(upTex)
@@ -191,7 +203,9 @@ local function drawUpgrade(o, button, best)
     if best then
       draw(fallbackPieces(o, button, true), SECOND_ARROW_SIZE, SECOND_ARROW_DX, SECOND_ARROW_DY)
     else
-      for _, t in ipairs(o.bestPieces or {}) do t:Hide() end
+      if o.bestPieces then
+        for _, t in ipairs(o.bestPieces) do t:Hide() end
+      end
     end
   end
   if o.coin then o.coin:Hide() end
@@ -201,8 +215,12 @@ end
 local function drawCoin(o, button)
   if o.arrow then o.arrow:Hide() end
   if o.bestArrow then o.bestArrow:Hide() end
-  for _, t in ipairs(o.pieces or {}) do t:Hide() end
-  for _, t in ipairs(o.bestPieces or {}) do t:Hide() end
+  if o.pieces then
+    for _, t in ipairs(o.pieces) do t:Hide() end
+  end
+  if o.bestPieces then
+    for _, t in ipairs(o.bestPieces) do t:Hide() end
+  end
   o.coin:SetTexture(COIN)
   o.coin:SetSize(COIN_SIZE, COIN_SIZE)
   o.coin:ClearAllPoints()
@@ -330,9 +348,8 @@ end
 local function sellPriceOf(link)
   if type(link) ~= "string" or isSecret(link) then return nil end
   if not (C_Item and type(C_Item.GetItemInfo) == "function") then return nil end
-  local r = { pcall(C_Item.GetItemInfo, link) }
-  if not r[1] then return nil end
-  local price = r[12] -- pcall's own true is [1]; the sell price is GetItemInfo's 11th return
+  local ok, _, _, _, _, _, _, _, _, _, _, price = pcall(C_Item.GetItemInfo, link)
+  if not ok then return nil end
   if type(price) ~= "number" or isSecret(price) or price ~= price or price == math.huge or price <= 0 then return nil end
   return price
 end
@@ -349,10 +366,42 @@ end
 
 -- An upgrade by THIS module's own evaluator (never another addon's weights): the same
 -- tri-state the bag badges use, against what the character wears in the item's slot.
+local pendingIds, lastRewardIds = {}, {}
+
+local function rewardItemID(link)
+  if M.ItemIDOf then return M.ItemIDOf(link) end
+  if type(link) ~= "string" or isSecret(link) then return nil end
+  return tonumber(link:match("item:(%d+)"))
+end
+
 local function isUpgrade(entry)
   if not usableNow(entry) then return false end
   local state, verdict = M.BagVerdictState(entry.link)
+  if state == "wait" then
+    local id = rewardItemID(entry.link)
+    if type(id) == "number" and not isSecret(id) then pendingIds[id] = true end
+  end
   return state == "ok" and type(verdict) == "table" and verdict.verdict == "up"
+end
+
+local function evalRewards(rewards)
+  for _, r in ipairs(rewards) do
+    local id = rewardItemID(r.link)
+    if type(id) == "number" and not isSecret(id) then lastRewardIds[id] = true end
+    if isUpgrade(r) then
+      r.upgrade = true
+      if type(M.BestUpgradePercent) == "function" then
+        r.bestPercent = M.BestUpgradePercent(r.link)
+      end
+    end
+  end
+end
+
+local function frameVisible(f)
+  if type(f) ~= "table" or type(f.IsVisible) ~= "function" then return true end
+  local ok, v = pcall(f.IsVisible, f)
+  if not ok or isSecret(v) then return true end
+  return v ~= false
 end
 
 local function selectUpgradeRewards(rewards)
@@ -381,14 +430,17 @@ local function updateQuestRewards()
   if not (M.settings and M.settings.questMarkers == true) then return end
   if not (BIT.IsRunning("StatsInfo") and BIT.IsSwitchedOn("StatsInfo")) then return end
   if type(QuestInfoFrame) ~= "table" then return end
+  if not frameVisible(QuestInfoFrame) then return end
   local rewardsFrame = QuestInfoFrame.rewardsFrame
-  if rewardsFrame == nil then return end
+  if rewardsFrame == nil or not frameVisible(rewardsFrame) then return end
   local questLog = QuestInfoFrame.questLog == true
   local questID = ask(C_QuestLog and C_QuestLog.GetSelectedQuest)
   if type(questID) ~= "number" or isSecret(questID) then questID = nil end
   local nChoices = numRewards(questLog, questID, true)
   local nFixed = numRewards(questLog, questID, false)
   if nChoices + nFixed <= 0 then return end
+  for k in pairs(pendingIds) do pendingIds[k] = nil end
+  for k in pairs(lastRewardIds) do lastRewardIds[k] = nil end
   local rewards = {}
   for i = 1, nChoices do
     rewards[#rewards + 1] = rewardEntry("choice", i, i, questLog, questID)
@@ -397,14 +449,7 @@ local function updateQuestRewards()
     -- the fixed rewards sit after the choices on the button row (the quest UI's own numbering)
     rewards[#rewards + 1] = rewardEntry("reward", i, i + nChoices, questLog, questID)
   end
-  for _, r in ipairs(rewards) do
-    if isUpgrade(r) then
-      r.upgrade = true
-      if type(M.BestUpgradePercent) == "function" then
-        r.bestPercent = M.BestUpgradePercent(r.link)
-      end
-    end
-  end
+  if M.WithMemo then M.WithMemo(evalRewards, rewards) else evalRewards(rewards) end
   local upgrades, bestUpgrade = selectUpgradeRewards(rewards)
   if #upgrades > 0 then
     for _, reward in ipairs(upgrades) do
@@ -455,18 +500,19 @@ loader.questMarkersLoader = true -- the tests identify the loader by this
 
 local installedHooks, hookedSwitch, scheduled = false, false, false
 
+local function flushRefresh()
+  scheduled = false
+  updateQuestRewards()
+end
+
 local function scheduleRefresh()
   if not active then return end
   if scheduled then return end
   scheduled = true
-  local function flush()
-    scheduled = false
-    updateQuestRewards()
-  end
   if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-    C_Timer.After(0.05, flush) -- coalesces the quest events; no OnUpdate polling
+    C_Timer.After(0.05, flushRefresh) -- coalesces the quest events; no OnUpdate polling
   else
-    flush()
+    flushRefresh()
   end
 end
 
@@ -551,8 +597,13 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     return
   end
   if not active then return end
+  if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+    if type(arg1) ~= "number" or isSecret(arg1) or not (pendingIds[arg1] or lastRewardIds[arg1]) then return end
+    pendingIds[arg1] = nil
+  end
   scheduleRefresh()
 end)
+if BIT.Perf then BIT.Perf.Watch(loader, "OnEvent", "StatsInfo.quests") end
 
 if BIT.Art and type(BIT.Art.Subscribe) == "function" then
   BIT.Art.Subscribe(function()

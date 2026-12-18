@@ -98,42 +98,57 @@ local function unitExists(unit)
     return ok and not isSecret(exists) and exists == true
 end
 
+local lastDirect, lastHot, lastMana, extraScratch = {}, {}, {}, {}
+
+local function inGroup()
+    return type(IsInGroup) ~= "function" or (select(2, pcall(IsInGroup)) == true)
+end
+
+local function inRaid()
+    return type(IsInRaid) == "function" and (select(2, pcall(IsInRaid)) == true)
+end
+
 function ns.afterRefresh()
     if not bus.HasListeners(EVENT) then
         if next(lastSeen) then clearTable(lastSeen) end
+        if next(lastDirect) then clearTable(lastDirect) end
+        if next(lastHot) then clearTable(lastHot) end
+        if next(lastMana) then clearTable(lastMana) end
         if next(dirtyUnits) then clearTable(dirtyUnits) end
         return
     end
     local db = ns._settings and ns._settings()
     local allHealers = db and db.allHealers == true or false
+    local grouped, raided = inGroup(), inRaid()
     for _, unit in ipairs(WATCHED) do
-        local state
-        if unitExists(unit) then
+        local skip = (not grouped and unit:sub(1, 5) == "party") or (not raided and unit:sub(1, 4) == "raid")
+        local directTag, hot, mana
+        if not skip and unitExists(unit) then
             local direct = ns.ReadIncoming and ns.ReadIncoming(unit, allHealers) or nil
-            local directTag = "0"
+            directTag = 0
             if direct ~= nil then
                 if isSecret(direct) then
                     directTag = "S"
                 elseif type(direct) == "number" and direct > 0 then
-                    directTag = tostring(math.floor(direct + 0.5))
+                    directTag = math.floor(direct + 0.5)
                 end
             end
-            local hot = api.GetHotAmount(unit)
-            local mana = unit == "player" and api.GetManaAmount() or 0
-            state = directTag .. "|" .. hot .. "|" .. mana
+            hot = api.GetHotAmount(unit)
+            mana = unit == "player" and api.GetManaAmount() or 0
         end
         local forced = dirtyUnits[unit]
         dirtyUnits[unit] = nil
-        if state ~= lastSeen[unit] or forced then
-            lastSeen[unit] = state
+        if directTag ~= lastDirect[unit] or hot ~= lastHot[unit] or mana ~= lastMana[unit] or forced then
+            lastDirect[unit], lastHot[unit], lastMana[unit] = directTag, hot, mana
+            lastSeen[unit] = directTag ~= nil and true or nil
             bus.Fire(EVENT, unit)
         end
     end
     if next(dirtyUnits) then
-        local extra = {}
-        for unit in pairs(dirtyUnits) do extra[#extra + 1] = unit end
+        for i = #extraScratch, 1, -1 do extraScratch[i] = nil end
+        for unit in pairs(dirtyUnits) do extraScratch[#extraScratch + 1] = unit end
         clearTable(dirtyUnits)
-        for _, unit in ipairs(extra) do bus.Fire(EVENT, unit) end
+        for i = 1, #extraScratch do bus.Fire(EVENT, extraScratch[i]) end
     end
 end
 

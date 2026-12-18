@@ -8,6 +8,12 @@ local _, BIT = ...
 local M = BIT.Module("StatsInfo")
 
 local markers = {}
+local lastPainted = setmetatable({}, { __mode = "k" }) -- [button] = { rev, link }
+local pendingIds, pendingCount = {}, 0
+local revision = 0
+local scheduled, wantLoot, wantRolls, wantMerchant = false, false, false, false
+local hooksInstalled = false
+local driver
 
 local isSecret = BIT.IsSecret
 
@@ -15,6 +21,30 @@ local inCombat = BIT.InCombat
 
 local function allowed()
   return M.settings and M.settings.worldMarkers ~= false and BIT.IsRunning and BIT.IsRunning("StatsInfo")
+end
+
+local function isVisible(frame)
+  if type(frame) ~= "table" then return false end
+  if type(frame.IsVisible) ~= "function" then return true end
+  local ok, v = pcall(frame.IsVisible, frame)
+  return ok and not isSecret(v) and v == true
+end
+
+local function itemIDOf(link)
+  if M.ItemIDOf then return M.ItemIDOf(link) end
+  if type(link) ~= "string" or isSecret(link) then return nil end
+  return tonumber(link:match("item:(%d+)"))
+end
+
+local function notePending(link)
+  local id = itemIDOf(link)
+  if type(id) ~= "number" or isSecret(id) or pendingIds[id] then return end
+  if pendingCount >= 256 then
+    for k in pairs(pendingIds) do pendingIds[k] = nil end
+    pendingCount = 0
+  end
+  pendingIds[id] = true
+  pendingCount = pendingCount + 1
 end
 
 local function ensure(button)
@@ -34,17 +64,40 @@ local function ensure(button)
   return marker
 end
 
+local function hideButton(button)
+  lastPainted[button] = nil
+  local marker = markers[button]
+  if marker and type(marker.Hide) == "function" then marker:Hide() end
+end
+
 local function paintButton(button, link)
   if type(button) ~= "table" then return end
   if not allowed() or type(link) ~= "string" or isSecret(link) or link == "" then
-    local marker = markers[button]
-    if marker and type(marker.Hide) == "function" then marker:Hide() end
+    hideButton(button)
     return
   end
+  local last = lastPainted[button]
+  if last and last.rev == revision and last.link == link then return end
   local marker = ensure(button)
-  if not marker or type(M.PaintVerdictMarker) ~= "function" or type(M.BagVerdict) ~= "function" then return end
+  if not marker or type(M.PaintVerdictMarker) ~= "function" then return end
+  local verdict
+  if type(M.BagVerdictState) == "function" then
+    local state, answer = M.BagVerdictState(link)
+    if state == "wait" then notePending(link) end
+    if state == "ok" then verdict = answer end
+  elseif type(M.BagVerdict) == "function" then
+    verdict = M.BagVerdict(link)
+    if verdict == nil then notePending(link) end
+  else
+    return
+  end
   if type(M.SeatMarker) == "function" then M.SeatMarker(marker, button) end -- the corner chosen for the arrows
-  M.PaintVerdictMarker(marker, M.BagVerdict(link))
+  M.PaintVerdictMarker(marker, verdict)
+  if not last then
+    last = {}
+    lastPainted[button] = last
+  end
+  last.rev, last.link = revision, link
 end
 
 local function slotLink(reader, slot)
@@ -64,6 +117,14 @@ end
 local function paintLoot()
   local n = _G.LOOTFRAME_NUMBUTTONS
   if type(n) ~= "number" or n < 1 or n > 20 then n = 4 end
+  local lootFrame = _G.LootFrame
+  if type(lootFrame) == "table" and not isVisible(lootFrame) then
+    for i = 1, n do
+      local button = _G["LootButton" .. i]
+      if type(button) == "table" then hideButton(button) end
+    end
+    return
+  end
   for i = 1, n do
     local button = _G["LootButton" .. i]
     if type(button) == "table" then
@@ -80,9 +141,14 @@ local function paintRolls()
   for i = 1, NUM_GROUP_LOOT_FRAMES or 4 do
     local frame = _G["GroupLootFrame" .. i]
     if type(frame) == "table" then
-      local rollID = frame.rollID
-      local link = slotLink(GetLootRollItemLink, rollID)
-      paintButton(frame.IconFrame or frame, link)
+      local host = frame.IconFrame or frame
+      if not isVisible(frame) then
+        hideButton(host)
+      else
+        local rollID = frame.rollID
+        local link = slotLink(GetLootRollItemLink, rollID)
+        paintButton(host, link)
+      end
     end
   end
 end
@@ -109,6 +175,13 @@ local function paintMerchant()
   local n
   if buyback then n = _G.BUYBACK_ITEMS_PER_PAGE else n = _G.MERCHANT_ITEMS_PER_PAGE end
   if type(n) ~= "number" or n < 1 or n > 20 then n = buyback and 12 or 10 end
+  if type(frame) == "table" and not isVisible(frame) then
+    for i = 1, n do
+      local button = _G["MerchantItem" .. i .. "ItemButton"]
+      if type(button) == "table" then hideButton(button) end
+    end
+    return
+  end
   for i = 1, n do
     local button = _G["MerchantItem" .. i .. "ItemButton"]
     local link = shownButton(button) and merchantLink(button, i) or nil
@@ -123,47 +196,113 @@ local function refresh()
   paintMerchant()
 end
 
+local function flushRefresh()
+  scheduled = false
+  local l, r, m = wantLoot, wantRolls, wantMerchant
+  wantLoot, wantRolls, wantMerchant = false, false, false
+  if inCombat() then return end
+  if l then paintLoot() end
+  if r then paintRolls() end
+  if m then paintMerchant() end
+end
+
+local function scheduleRefresh(l, r, m)
+  if l then wantLoot = true end
+  if r then wantRolls = true end
+  if m then wantMerchant = true end
+  if scheduled then return end
+  scheduled = true
+  if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+    C_Timer.After(0.05, flushRefresh)
+  else
+    flushRefresh()
+  end
+end
+
+local function scheduleLoot() scheduleRefresh(true, false, false) end
+local function scheduleRolls() scheduleRefresh(false, true, false) end
+local function scheduleMerchant() scheduleRefresh(false, false, true) end
+
+local WORLD_EVENTS = {
+  "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "START_LOOT_ROLL",
+  "MERCHANT_SHOW", "MERCHANT_UPDATE", "PLAYER_REGEN_ENABLED",
+  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "GET_ITEM_INFO_RECEIVED",
+}
+
+local function registerEvents()
+  for _, e in ipairs(WORLD_EVENTS) do driver:RegisterEvent(e) end
+  pcall(driver.RegisterEvent, driver, "ITEM_DATA_LOAD_RESULT")
+end
+
+local function installHooks()
+  if hooksInstalled then return end
+  hooksInstalled = true
+  if type(hooksecurefunc) == "function" then
+    if type(LootFrame_Update) == "function" then hooksecurefunc("LootFrame_Update", scheduleLoot) end
+    if type(MerchantFrame_Update) == "function" then hooksecurefunc("MerchantFrame_Update", scheduleMerchant) end
+    if type(GroupLootFrame_OpenNewFrame) == "function" then
+      hooksecurefunc("GroupLootFrame_OpenNewFrame", scheduleRolls)
+    end
+  end
+end
+
 function M.EnableWorldMarkers()
   if not (BIT.IsRunning and BIT.IsRunning("StatsInfo")) then return end
+  revision = revision + 1
+  installHooks()
+  registerEvents()
   refresh()
 end
 
 function M.DisableWorldMarkers()
+  driver:UnregisterAllEvents()
+  scheduled, wantLoot, wantRolls, wantMerchant = false, false, false, false
+  for k in pairs(pendingIds) do pendingIds[k] = nil end
+  pendingCount = 0
+  for k in pairs(lastPainted) do lastPainted[k] = nil end
   for _, marker in pairs(markers) do
     if type(marker) == "table" and type(marker.Hide) == "function" then marker:Hide() end
   end
 end
 
-local driver = CreateFrame("Frame")
+driver = CreateFrame("Frame")
 driver:RegisterEvent("PLAYER_LOGIN")
-driver:SetScript("OnEvent", function(self, event)
+driver:SetScript("OnEvent", function(self, event, arg1)
   if event == "PLAYER_LOGIN" then
     self:UnregisterEvent("PLAYER_LOGIN")
     if not (BIT.IsRunning and BIT.IsRunning("StatsInfo")) then return end
-    if type(hooksecurefunc) == "function" then
-      if type(LootFrame_Update) == "function" then hooksecurefunc("LootFrame_Update", paintLoot) end
-      if type(MerchantFrame_Update) == "function" then hooksecurefunc("MerchantFrame_Update", paintMerchant) end
-      if type(GroupLootFrame_OpenNewFrame) == "function" then
-        hooksecurefunc("GroupLootFrame_OpenNewFrame", paintRolls)
-      end
-    end
-    self:RegisterEvent("LOOT_OPENED")
-    self:RegisterEvent("LOOT_SLOT_CLEARED")
-    self:RegisterEvent("LOOT_CLOSED")
-    self:RegisterEvent("START_LOOT_ROLL")
-    self:RegisterEvent("MERCHANT_SHOW")
-    self:RegisterEvent("MERCHANT_UPDATE")
-    self:RegisterEvent("PLAYER_REGEN_ENABLED")
-    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-    self:RegisterEvent("PLAYER_LEVEL_UP")
-    self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    pcall(self.RegisterEvent, self, "ITEM_DATA_LOAD_RESULT")
+    if not allowed() then return end
+    installHooks()
+    registerEvents()
     refresh()
     return
   end
+  if not allowed() then return end
   if event == "LOOT_CLOSED" then
     paintLoot()
     return
   end
-  refresh()
+  if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+    if type(arg1) ~= "number" or isSecret(arg1) or not pendingIds[arg1] then return end
+    pendingIds[arg1] = nil
+    if pendingCount > 0 then pendingCount = pendingCount - 1 end
+    revision = revision + 1
+    scheduleRefresh(true, true, true)
+    return
+  end
+  if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" then
+    revision = revision + 1
+    scheduleRefresh(true, true, true)
+    return
+  end
+  if event == "LOOT_OPENED" or event == "LOOT_SLOT_CLEARED" then
+    scheduleLoot()
+  elseif event == "START_LOOT_ROLL" then
+    scheduleRolls()
+  elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+    scheduleMerchant()
+  else
+    scheduleRefresh(true, true, true)
+  end
 end)
+if BIT.Perf then BIT.Perf.Watch(driver, "OnEvent", "StatsInfo.world") end

@@ -37,14 +37,25 @@ end
 -- Core.lua's check (absorbs, known protection auras) plus what the combat log taught us: an ABSORB on one of our
 -- ticks (ns._absorbedAt[mob key], set in onUnitCombat) is readable proof of a shield even when auras are secret.
 local baseShielded = ns.shielded
+local lastAbsorbSweep = 0
 function ns.shielded(unit, entries)
     local absorbedAt = ns._absorbedAt
     if absorbedAt and next(absorbedAt) then
-        local now, key = GetTime(), ns.Internals.unitKey(unit)
-        for other, at in pairs(absorbedAt) do
-            if now - at >= ABSORB_SECONDS then absorbedAt[other] = nil end
+        local now = GetTime()
+        if now - lastAbsorbSweep >= 1 then
+            lastAbsorbSweep = now
+            for other, at in pairs(absorbedAt) do
+                if now - at >= ABSORB_SECONDS then absorbedAt[other] = nil end
+            end
         end
-        if key and absorbedAt[key] then return true end
+        if next(absorbedAt) then
+            local key = ns.Internals.unitKey(unit)
+            local at = key and absorbedAt[key]
+            if at then
+                if now - at < ABSORB_SECONDS then return true end
+                absorbedAt[key] = nil
+            end
+        end
     end
     return baseShielded(unit, entries)
 end

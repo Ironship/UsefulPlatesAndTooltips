@@ -31,13 +31,14 @@ local RATINGS, TEXT_MEMO_MAX = core.RATINGS, core.TEXT_MEMO_MAX
 -- kept: the base for GetItemStats; a link without the field is returned as it is),
 -- memoized per link (the same handful of links is rewritten on every hover), bounded like
 -- the other memos: a plain gsub allocated a fresh string per link per hover.
+local PLAIN_MEMO_MAX = 1024
 local plainMemo, plainCount = {}, 0
 function M.WithoutEnchant(link)
   if type(link) ~= "string" then return link end
   local hit = plainMemo[link]
   if hit then return hit end
   local plain = (link:gsub("item:(%d+):(%d+)", "item:%1:", 1))
-  if plainCount >= TEXT_MEMO_MAX then
+  if plainCount >= PLAIN_MEMO_MAX then
     for k in pairs(plainMemo) do plainMemo[k] = nil end
     plainCount = 0
   end
@@ -165,18 +166,25 @@ end
 
 -- The enchant's words of a tooltip line (after the header), or nil when the line is not marked
 -- as an enchant.
+local EMPTY_ENCHANT = {}
+local cachedHeader, cachedPrefix
 local function enchantTextOf(line)
   -- The client wraps a tooltip line in colour codes (|cAARRGGBB ... |r) when it is coloured:
   -- they are taken off first, so the header is found inside them.
   local text = type(line) == "table" and line.leftText or nil
   if type(text) ~= "string" or isSecret(text) then return nil end
-  text = (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+  if text:find("|", 1, true) then
+    text = (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+  end
   local header = _G.ITEM_ENCHANTMENT
   if type(header) == "string" and header ~= "" then
-    -- The header may be a format with a %s in it ("Enchanted: %s"): the words before the %s are
-    -- the prefix the line starts with.
-    local prefix = header:gsub("%%s", "")
-    if prefix ~= "" and text:sub(1, #prefix) == prefix then return text:sub(#prefix + 1) end
+    if header ~= cachedHeader then
+      -- The header may be a format with a %s in it ("Enchanted: %s"): the words before the %s are
+      -- the prefix the line starts with.
+      cachedHeader = header
+      cachedPrefix = header:gsub("%%s", "")
+    end
+    if cachedPrefix ~= "" and text:sub(1, #cachedPrefix) == cachedPrefix then return text:sub(#cachedPrefix + 1) end
   end
   local t = enchantLineType()
   if t and line.type == t then return text end
@@ -252,11 +260,11 @@ local function parseEnchantText(text)
     if text:sub(pos):match("^%s*$") then break end -- trailing whitespace ends the words
     if not first then
       local sep = separatorAt(text, pos)
-      if not sep then return {} end
+      if not sep then return EMPTY_ENCHANT end
       pos = pos + sep
     end
     local key, n, nextPos = componentAt(text, names, pos)
-    if not key then return {} end
+    if not key then return EMPTY_ENCHANT end
     local bundle = bundleKeys[key]
     if bundle then
       for _, real in ipairs(bundle) do out[real] = (out[real] or 0) + n end
@@ -276,14 +284,14 @@ end
 -- value the client hides may be the enchant line): the scan is re-run then too. The memo holds at
 -- most ENCHANT_MEMO_MAX links (a session hovering the whole bank would otherwise grow it without
 -- limit): when it is full the next new link wipes it and the reads start over.
-local ENCHANT_MEMO_MAX = 256
+local ENCHANT_MEMO_MAX = 1024
 local enchantMemo, enchantMemoCount = {}, 0
 function M.TooltipEnchant(link)
   -- A nil or secret link must never index the memo: the client raises on secret keys.
-  if type(link) ~= "string" or isSecret(link) then return {} end
+  if type(link) ~= "string" or isSecret(link) then return EMPTY_ENCHANT end
   local known = enchantMemo[link]
   if known ~= nil then return known end
-  local out = {}
+  local out
   local data = ask(C_TooltipInfo and C_TooltipInfo.GetHyperlink, link)
   -- The read tooltip's answer is kept only when it is complete and nothing is hidden: at
   -- least one line beyond the bare title (the item's name line, the only line of a tooltip
@@ -298,7 +306,10 @@ function M.TooltipEnchant(link)
         cacheable = true -- a line beyond the title: the tooltip was built
         local text = enchantTextOf(line)
         if text then
-          for key, n in pairs(parseEnchantText(text)) do out[key] = (out[key] or 0) + n end
+          for key, n in pairs(parseEnchantText(text)) do
+            out = out or {}
+            out[key] = (out[key] or 0) + n
+          end
         end
       end
     end
@@ -308,10 +319,10 @@ function M.TooltipEnchant(link)
         for k in pairs(enchantMemo) do enchantMemo[k] = nil end
         enchantMemoCount = 0
       end
-      enchantMemo[link] = out
+      enchantMemo[link] = out or EMPTY_ENCHANT
       enchantMemoCount = enchantMemoCount + 1
     end
   end
-  return out
+  return out or EMPTY_ENCHANT
 end
 

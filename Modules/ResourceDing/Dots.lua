@@ -46,10 +46,13 @@ local function roleColor(style, role)
   return c
 end
 
+local cachedDotsStyle
+local dotsStyleRev = 0
 local function palette()
+  if cachedDotsStyle then return cachedDotsStyle end
   if BIT and BIT.Style and type(BIT.Style.Resolve) == "function" then
     local ok, style = pcall(BIT.Style.Resolve, "ResourceDing")
-    if ok and type(style) == "table" then return style end
+    if ok and type(style) == "table" then cachedDotsStyle = style; return style end
   end
   return FALLBACK_STYLE
 end
@@ -58,8 +61,6 @@ local function opacityOf(style)
   return (type(style) == "table" and type(style.opacity) == "number") and style.opacity or 1
 end
 
--- Blend two palette colours by a plain 0..1 share. Only plain numbers in and out;
--- a secret count never reaches this helper (see RefreshDots).
 local function blend(a, b, t)
   if t <= 0 then return { a[1], a[2], a[3], a[4] } end
   if t >= 1 then return { b[1], b[2], b[3], b[4] } end
@@ -67,9 +68,33 @@ local function blend(a, b, t)
     a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t }
 end
 
+local function dotColorInto(out, style, i, n, full)
+  local alpha = opacityOf(style)
+  if full then
+    local c = roleColor(style, ROLE_FULL)
+    out[1], out[2], out[3], out[4] = c[1], c[2], c[3], c[4] * alpha
+    return out
+  end
+  local t = 0
+  if n > 1 then t = (i - 1) / (n - 1) end
+  local a, b = roleColor(style, ROLE_LOW), roleColor(style, ROLE_MID)
+  if t <= 0 then
+    out[1], out[2], out[3], out[4] = a[1], a[2], a[3], a[4] * alpha
+  elseif t >= 1 then
+    out[1], out[2], out[3], out[4] = b[1], b[2], b[3], b[4] * alpha
+  else
+    out[1] = a[1] + (b[1] - a[1]) * t
+    out[2] = a[2] + (b[2] - a[2]) * t
+    out[3] = a[3] + (b[3] - a[3]) * t
+    out[4] = (a[4] + (b[4] - a[4]) * t) * alpha
+  end
+  return out
+end
+
+local dotColorScratch, fullColorScratch = { 1, 1, 1, 1 }, { 1, 1, 1, 1 }
+
 -- The fill colour of circle i of n: red at the first, amber towards the last, and green
--- for every circle when the bar is full. i, n and full are plain values the caller
--- derived without touching a secret count. Shared with the fixed-data preview.
+-- for every circle when the bar is full. Shared with the fixed-data preview.
 function Addon.DotColor(style, i, n, full)
   local alpha = opacityOf(style)
   if full then
@@ -85,8 +110,9 @@ end
 -- Both HUDs and all samples share the same chrome and paint implementation.
 Addon.LayoutCircleChrome = BIT.Orbs.Layout
 function Addon.PaintCircleDot(dot, style, i, n, full)
-  BIT.Orbs.Paint(dot, Addon.DotColor(style, i, n, full), opacityOf(style),
-    Addon.DotColor(style, 1, 1, true))
+  local op = opacityOf(style)
+  BIT.Orbs.Paint(dot, dotColorInto(dotColorScratch, style, i, n, full), op,
+    dotColorInto(fullColorScratch, style, 1, 1, true))
 end
 
 local row -- the frame holding the dots
@@ -206,6 +232,7 @@ local function hide()
   if not row then return end
   row:Hide()
   if row:GetParent() ~= UIParent then row:SetParent(UIParent) end
+  row._host, row._bar = nil, nil
 end
 
 function Addon.RefreshDots()
@@ -217,15 +244,23 @@ function Addon.RefreshDots()
   local healthBar = healthBarOf(plate)
   if not healthBar then return hide() end
   local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
-  row:SetParent(host)
-  row:ClearAllPoints()
   local dotOffset = tonumber(Addon.db.dotOffset) or -52
   if dotOffset ~= dotOffset then dotOffset = -52 end
   if dotOffset < -140 then dotOffset = -140 elseif dotOffset > 80 then dotOffset = 80 end
-  row:SetPoint("TOP", healthBar, "BOTTOM", 0, -dotOffset)
+  if row._host ~= host then
+    row:SetParent(host)
+    row._host = host
+    row._bar = nil
+  end
+  if row._bar ~= healthBar or row._offset ~= dotOffset then
+    row:ClearAllPoints()
+    row:SetPoint("TOP", healthBar, "BOTTOM", 0, -dotOffset)
+    row._bar, row._offset = healthBar, dotOffset
+  end
   if row.shownFor ~= n or row.sizeFor ~= Addon.db.dotSize then
     layout(n)
     row.shownFor, row.sizeFor = n, Addon.db.dotSize
+    row._n = nil
   end
   -- The count stays a native SetValue input, plain or secret alike: full is decided only
   -- for a plain readable count, and a secret never reaches a comparison, arithmetic or
@@ -233,31 +268,44 @@ function Addon.RefreshDots()
   local style = palette()
   local full = false
   if not isSecret(count) and type(count) == "number" then full = count >= n end
-  -- The halo marks the newest point. Only a plainly readable count may name it; a secret
-  -- count still reaches nothing but the native SetValue calls below.
   local newest
   if not isSecret(count) and type(count) == "number"
       and count >= 1 and count <= n and count == math.floor(count) then
     newest = count
   end
+  local needPaint = row._n ~= n or row._full ~= full or row._styleRev ~= dotsStyleRev
+  local needRange = row._n ~= n
+  local op = opacityOf(style)
+  if needPaint then dotColorInto(fullColorScratch, style, 1, 1, true) end
   for i = 1, n do
     local dot = dots[i]
     if dot.overlay then
-      dot.overlay:SetMinMaxValues(n - 1, n)
+      if needRange then dot.overlay:SetMinMaxValues(n - 1, n) end
       pcall(dot.overlay.SetValue, dot.overlay, count)
     end
     if dot.glow ~= nil and type(dot.glow.SetShown) == "function" then
       dot.glow:SetShown(i == newest)
     end
-    Addon.PaintCircleDot(dot, style, i, n, full)
+    if needPaint then
+      BIT.Orbs.Paint(dot, dotColorInto(dotColorScratch, style, i, n, full), op, fullColorScratch)
+    end
     pcall(dot.SetValue, dot, count)
   end
+  row._n, row._full, row._newest, row._styleRev = n, full, newest, dotsStyleRev
   row:Show()
 end
+
+local POWER_TOKENS = {
+  ROGUE = "COMBO_POINTS", DRUID = "COMBO_POINTS", MONK = "CHI",
+  PALADIN = "HOLY_POWER", WARLOCK = "SOUL_SHARDS", MAGE = "ARCANE_CHARGES", EVOKER = "ESSENCE",
+}
 
 -- Called by Core.lua at ADDON_LOADED, once the settings are loaded: only then are events taken.
 function Addon.StartDots()
   if row then return end
+  local _, playerClass = UnitClass("player")
+  if type(playerClass) == "string" and Addon.RESOURCES and not Addon.RESOURCES[playerClass] then return end
+  local wantToken = type(playerClass) == "string" and POWER_TOKENS[playerClass] or nil
   row = CreateFrame("Frame", nil, UIParent)
   row:Hide()
   local events = CreateFrame("Frame")
@@ -268,16 +316,33 @@ function Addon.StartDots()
   for _, event in ipairs({ "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_COMBO_POINTS" }) do
     pcall(events.RegisterUnitEvent, events, event, "player")
   end
-  -- Every one of them is a reason to look again. A plate freed for another unit is left here too:
-  -- the target has no plate after it, and the dots go.
-  events:SetScript("OnEvent", function() Addon.RefreshDots() end)
-  -- A shared-style change repaints the live circles at once, settings window open or
-  -- not. The callback is silent: RefreshDots plays no sound and starts nothing.
+  events:SetScript("OnEvent", function(_, event, unit, powerToken)
+    if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER")
+        and wantToken and not isSecret(powerToken) and type(powerToken) == "string" and powerToken ~= wantToken then
+      return
+    end
+    if (event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED")
+        and not isSecret(unit) and type(unit) == "string"
+        and C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+      local plate = plain(C_NamePlate.GetNamePlateForUnit, unit)
+      local tgt = plain(C_NamePlate.GetNamePlateForUnit, "target")
+      if plate and tgt and plate ~= tgt then return end
+    end
+    Addon.RefreshDots()
+  end)
+  if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "ResourceDing.Dots") end
   if BIT.Style and type(BIT.Style.Subscribe) == "function" then
-    BIT.Style.Subscribe("ResourceDing", function() Addon.RefreshDots() end)
+    BIT.Style.Subscribe("ResourceDing", function()
+      cachedDotsStyle = nil
+      dotsStyleRev = dotsStyleRev + 1
+      Addon.RefreshDots()
+    end)
   end
   if BIT.Art and type(BIT.Art.Subscribe) == "function" then
-    BIT.Art.Subscribe(function() Addon.RefreshDots() end)
+    BIT.Art.Subscribe(function()
+      dotsStyleRev = dotsStyleRev + 1
+      Addon.RefreshDots()
+    end)
   end
   Addon.RefreshDots()
 end

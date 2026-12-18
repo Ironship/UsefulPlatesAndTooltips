@@ -24,8 +24,13 @@ local spellIDs = forever and {
 -- Forever's Deadly Poison stacks to five; the damage bar is five stacks wide and fills with the stacks it has.
 local MAX_STACKS = 5
 local COATINGS = { 25351, 11356, 11355, 2824, 2823 } -- the poison spells, highest rank first
-local targetEntry, byPlate, activeUnits, failedHosts = nil, {}, {}, {}
+local targetEntry, byPlate, activeUnits, failedHosts = nil, setmetatable({}, { __mode = "k" }), {}, setmetatable({}, { __mode = "k" })
+local function clearTable(t)
+    for k in pairs(t) do t[k] = nil end
+end
 local started, events = false, nil
+local REBUILD_DEBOUNCE = 0.4
+local activeSpecKeys, activeKeysSpecs, activeKeysGate, activeKeysCount = {}, nil, nil, -1
 
 local secret = BIT.IsSecret
 
@@ -527,8 +532,27 @@ end
 
 local function poisonSignature(entry, spec)
     local base = baseAppearanceSig(entry.onPlate)
-    local flags = (spec.stacked and "1" or "0") .. (spec.gated and "1" or "0") .. tostring(spec.idsVersion or 0)
-    return base .. "|" .. flags
+    local idsVer = spec.idsVersion or 0
+    local stacked = spec.stacked == true
+    local gated = spec.gated == true
+    if entry.onPlate then
+        if spec._sigBasePlate == base and spec._sigIdsVerP == idsVer
+            and spec._sigStackedP == stacked and spec._sigGatedP == gated then
+            return spec._sigPlate
+        end
+        local sig = base .. "|" .. (stacked and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
+        spec._sigBasePlate, spec._sigIdsVerP, spec._sigStackedP, spec._sigGatedP, spec._sigPlate =
+            base, idsVer, stacked, gated, sig
+        return sig
+    end
+    if spec._sigBaseUnit == base and spec._sigIdsVerU == idsVer
+        and spec._sigStackedU == stacked and spec._sigGatedU == gated then
+        return spec._sigUnit
+    end
+    local sig = base .. "|" .. (stacked and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
+    spec._sigBaseUnit, spec._sigIdsVerU, spec._sigStackedU, spec._sigGatedU, spec._sigUnit =
+        base, idsVer, stacked, gated, sig
+    return sig
 end
 
 local function poisonConfig(entry, spec)
@@ -711,10 +735,20 @@ end
 -- Name under which plain DoTs and Nameplates.lua plans index this spec (localized for real cast spells).
 local function specPlanName(spec)
     if not spec or not spec.luaName then return nil end
-    if spec.generic then return spec.luaName end
-    if spec.castIDs and spec.nameID then
-        return ask(C_Spell and C_Spell.GetSpellName, spec.nameID) or spec.luaName
+    if spec._planName then return spec._planName end
+    if spec.generic then
+        spec._planName = spec.luaName
+        return spec.luaName
     end
+    if spec.castIDs and spec.nameID then
+        local name = ask(C_Spell and C_Spell.GetSpellName, spec.nameID)
+        if name then
+            spec._planName = name
+            return name
+        end
+        return spec.luaName
+    end
+    spec._planName = spec.luaName
     return spec.luaName
 end
 
@@ -814,20 +848,31 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
         local signature = poisonSignature(entry, spec)
         if signature ~= entry.signatures[spec.key] and not (ask(InCombatLockdown) == true
             and ask(entry.parent.IsProtected, entry.parent) == true) then
-            -- Restricted descendants cannot be restyled; replace only the poison slot, not the aura icons.
-            local config = poisonConfig(entry, spec)
             local old = entry.natives[spec.key]
-            local replacement = createNativeDamage(entry, spec, config, signature)
-            if replacement then
-                if old then pcall(old.container.SetEnabled, old.container, false); pcall(old.container.Hide, old.container) end
-                entry.natives[spec.key] = replacement
-                local planName = spec.gated and specPlanName(spec) or nil
-                if planName then
-                    entry.gated = entry.gated or {}
-                    entry.gated[planName] = replacement
+            local now = GetTime()
+            local rebuiltAt = entry.rebuiltAt
+            local lastBuild = rebuiltAt and rebuiltAt[spec.key]
+            -- Debounce rebuilds for slider drags so we don't leak hundreds of AuraContainers.
+            if not old or not lastBuild or now - lastBuild >= REBUILD_DEBOUNCE then
+                -- Restricted descendants cannot be restyled; replace only the poison slot, not the aura icons.
+                local config = poisonConfig(entry, spec)
+                local replacement = createNativeDamage(entry, spec, config, signature)
+                if not rebuiltAt then
+                    rebuiltAt = {}
+                    entry.rebuiltAt = rebuiltAt
                 end
+                rebuiltAt[spec.key] = now
+                if replacement then
+                    if old then pcall(old.container.SetEnabled, old.container, false); pcall(old.container.Hide, old.container) end
+                    entry.natives[spec.key] = replacement
+                    local planName = spec.gated and specPlanName(spec) or nil
+                    if planName then
+                        entry.gated = entry.gated or {}
+                        entry.gated[planName] = replacement
+                    end
+                end
+                entry.signatures[spec.key] = signature
             end
-            entry.signatures[spec.key] = signature
         end
     end
     local damage = entry.natives[spec.key]
@@ -914,11 +959,11 @@ local function create(parent, bar, onPlate)
     return entry
 end
 
-local function displayContainer(entry, state, unit, enabled, refresh)
+local function displayContainer(entry, state, unit, enabled, refresh, barLevel, barStrata)
     local container = state.container
     if not usable(container) then return end
     -- Nameplate addons re-level health bars while active; keep native projections above them.
-    local level, strata = ask(entry.bar.GetFrameLevel, entry.bar), ask(entry.bar.GetFrameStrata, entry.bar)
+    local level, strata = barLevel, barStrata
     level = type(level) == "number" and level + ((forever and state.spec and (entry.onPlate or (state.spec.gated and gateReplace()))) and 10 or 5) or 200
     if forever and state.spec and state.spec.gated and gateReplace() and ns.db.nativeShowAll == true then
         level, strata = level + 40, "HIGH" -- probing: above whatever else the plate draws
@@ -1018,18 +1063,23 @@ local function display(entry, unit, enabled, refresh)
             end
         end
     end
-    local activeSpecKeys = {}
-    for _, spec in ipairs(specs) do
-        activeSpecKeys[spec.key] = true
-        if gate and spec.twin then activeSpecKeys[spec.twin.key] = true end
+    if activeKeysSpecs ~= specs or activeKeysGate ~= gate or activeKeysCount ~= #specs then
+        clearTable(activeSpecKeys)
+        for i = 1, #specs do
+            local spec = specs[i]
+            activeSpecKeys[spec.key] = true
+            if gate and spec.twin then activeSpecKeys[spec.twin.key] = true end
+        end
+        activeKeysSpecs, activeKeysGate, activeKeysCount = specs, gate, #specs
     end
-    displayContainer(entry, entry, unit, enabled, refresh)
+    local barLevel, barStrata = ask(entry.bar.GetFrameLevel, entry.bar), ask(entry.bar.GetFrameStrata, entry.bar)
+    displayContainer(entry, entry, unit, enabled, refresh, barLevel, barStrata)
     for specKey, damage in pairs(entry.natives) do
         -- Generic segments go dark with their setting, the gated row with its own; orphaned containers from a
         -- previous spec/build are disabled so their last aura state cannot linger.
         local activeSpec = activeSpecKeys[specKey] == true
         displayContainer(entry, damage, unit, activeSpec and enabled and not damage.failed
-            and (not damage.spec.generic or allDots) and (not damage.spec.gated or gate), refresh)
+            and (not damage.spec.generic or allDots) and (not damage.spec.gated or gate), refresh, barLevel, barStrata)
     end
 end
 
@@ -1162,7 +1212,7 @@ function R.Covers(plate, name)
 end
 
 local function seedPlates()
-    wipe(activeUnits)
+    clearTable(activeUnits)
     for i = 1, MAX_PLATES do
         local token = "nameplate" .. i
         if ask(UnitExists, token) == true then activeUnits[token] = true end
@@ -1201,12 +1251,17 @@ function R.StartRogueAuras()
                 if not started then return end
             end
             if event == "UNIT_AURA" then
-                if secret(unit) or type(unit) ~= "string"
-                    or (unit ~= "target" and not activeUnits[unit]) then return end
-                update(unit) -- Request a native refresh for this token without inspecting aura data.
+                if secret(unit) or type(unit) ~= "string" then return end
+                if unit == "target" then
+                    if targetEntry then display(targetEntry, "target", targetEntry.enabled == true, unit) end
+                elseif activeUnits[unit] then
+                    local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
+                    local entry = plate and byPlate[plate]
+                    if entry then display(entry, unit, entry.enabled == true, unit) end
+                end
                 return
             end
-            if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then wipe(failedHosts) end
+            if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then clearTable(failedHosts) end
             if event == "PLAYER_ENTERING_WORLD" then
                 display(targetEntry, nil, false)
                 for _, entry in pairs(byPlate) do display(entry, nil, false) end
@@ -1217,6 +1272,7 @@ function R.StartRogueAuras()
             end
             update(true)
         end)
+        if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "DoTInfo.rogue") end
     end
     if C_AddOns and ask(C_AddOns.IsAddOnLoaded, "Blizzard_AuraContainer") ~= true then
         if type(C_AddOns.LoadAddOn) == "function" then pcall(C_AddOns.LoadAddOn, "Blizzard_AuraContainer") end

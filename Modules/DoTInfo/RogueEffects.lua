@@ -5,6 +5,10 @@ local E = { spells = {} }
 ns.RogueEffects = E
 local retail = ns.Retail ~= nil
 local events, status, lastScan = nil, {}, nil
+local function clearTable(t)
+    for k in pairs(t) do t[k] = nil end
+end
+local refreshSeen, scanSeen, removedIds = {}, {}, {}
 
 local function add(ids, config)
     for _, id in ipairs(ids) do E.spells[id] = config end
@@ -87,19 +91,21 @@ local function normalize(text)
     return (text:gsub("%d+%.?%d*%s*%%", "")) -- A percentage is not a damage amount.
 end
 
+local function auraTextInner(getter, unit, instanceID)
+    local data = getter(unit, instanceID)
+    if not plain(data, "table") or not plain(data.lines, "table") then return end
+    local lines = {}
+    for _, line in ipairs(data.lines) do
+        if not plain(line, "table") or secret(line.leftText) then return end
+        if type(line.leftText) == "string" then lines[#lines + 1] = line.leftText end
+    end
+    return normalize(table.concat(lines, "\n"))
+end
+
 local function auraText(unit, instanceID)
     local getter = C_TooltipInfo and C_TooltipInfo.GetUnitAuraByAuraInstanceID
     if type(getter) ~= "function" then return end
-    local ok, text = pcall(function()
-        local data = getter(unit, instanceID)
-        if not plain(data, "table") or not plain(data.lines, "table") then return end
-        local lines = {}
-        for _, line in ipairs(data.lines) do
-            if not plain(line, "table") or secret(line.leftText) then return end
-            if type(line.leftText) == "string" then lines[#lines + 1] = line.leftText end
-        end
-        return normalize(table.concat(lines, "\n"))
-    end)
+    local ok, text = pcall(auraTextInner, getter, unit, instanceID)
     if ok then return text end
 end
 
@@ -192,97 +198,141 @@ local function observe(unit, aura, filtered, signal, seen)
     else report(unit, "waiting for a readable effect application") end
 end
 
-local function scan(unit)
+local function scanInner(unit, seen)
+    if not C_UnitAuras then return "aura API unavailable" end
+    local unavailable
+    if type(C_UnitAuras.GetUnitAuras) == "function" then
+        local auras = C_UnitAuras.GetUnitAuras(unit, "HARMFUL|PLAYER")
+        if not plain(auras, "table") then return "aura list hidden" end
+        for i = 1, #auras do
+            unavailable = observe(unit, auras[i], true, false, seen) or unavailable
+        end
+        return unavailable
+    elseif type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for index = 1, 255 do
+            local aura = C_UnitAuras.GetAuraDataByIndex(unit, index, "HARMFUL|PLAYER")
+            if secret(aura) then return "aura list hidden" end
+            if aura == nil then break end
+            unavailable = observe(unit, aura, true, false, seen) or unavailable
+        end
+        return unavailable
+    end
+    return "aura API unavailable"
+end
+
+local function scan(unit, inCombat)
     -- WoW: Forever refuses addon code every read of an enemy's auras in combat (alpha logs: GetUnitAuras,
     -- GetAuraDataByIndex and GetUnitAuraInstanceIDs all throw), so a scan in combat can only fail. Deadly Poison
     -- is drawn by the native aura container (RogueAuras.lua) there; out of combat the scans below still work.
-    if not retail and boolean(UnitAffectingCombat, "player") ~= false then return end
-    local seen = {}
-    local ok, reason = pcall(function()
-        if not C_UnitAuras then return "aura API unavailable" end
-        local auras
-        if type(C_UnitAuras.GetUnitAuras) == "function" then
-            auras = C_UnitAuras.GetUnitAuras(unit, "HARMFUL|PLAYER")
-        elseif type(C_UnitAuras.GetAuraDataByIndex) == "function" then
-            auras = {}
-            for index = 1, 255 do
-                local aura = C_UnitAuras.GetAuraDataByIndex(unit, index, "HARMFUL|PLAYER")
-                if secret(aura) then return "aura list hidden" end
-                if aura == nil then break end
-                auras[#auras + 1] = aura
-            end
-        else return "aura API unavailable" end
-        if not plain(auras, "table") then return "aura list hidden" end
-        local unavailable
-        for _, aura in ipairs(auras) do unavailable = observe(unit, aura, true, false, seen) or unavailable end
-        return unavailable
-    end)
+    if not retail then
+        if inCombat == nil then inCombat = boolean(UnitAffectingCombat, "player") end
+        if inCombat ~= false then return end
+    end
+    clearTable(scanSeen)
+    local ok, reason = pcall(scanInner, unit, scanSeen)
     if not ok then reason = "aura access denied: " .. errorText(reason) end
     if reason then report(unit, reason) end
     -- An idle, visible NPC has left combat even when Retail still restricts its aura list.
     -- Keep effects actually read in a partial scan; an unavailable scan alone never clears PvP/combat.
     local resetReason = idleNPC(unit) and (reason and "aura unavailable" or "aura absent") or nil
-    if not reason or resetReason then ns.RemoveRogueAuras(unit, seen, nil, resetReason) end
+    if not reason or resetReason then ns.RemoveRogueAuras(unit, scanSeen, nil, resetReason) end
+end
+
+local function checkPlateUnit(unit, unitKey, inCombat)
+    if not hostile(unit) then return end
+    if retail and not idleNPC(unit) then return end
+    local key = unitKey(unit)
+    if key and not refreshSeen[key] then
+        refreshSeen[key] = true
+        scan(unit, inCombat) -- A scan uses the real expiry; it never restarts an existing hidden clock.
+    end
 end
 
 function E.Refresh(unitKey)
     if not events or ns.off then return end
-    if retail and boolean(UnitAffectingCombat, "player") ~= false then return end
+    local inCombat = boolean(UnitAffectingCombat, "player")
+    if retail and inCombat ~= false then return end
+    if not retail and inCombat ~= false then return end
     local now = GetTime()
     if lastScan and now - lastScan < 0.25 then return end
     lastScan = now
-    local seen = {}
-    local function check(unit)
-        if not hostile(unit) then return end
-        if retail and not idleNPC(unit) then return end
-        local key = unitKey(unit)
-        if key and not seen[key] then
-            seen[key] = true
-            scan(unit) -- A scan uses the real expiry; it never restarts an existing hidden clock.
-        end
+    clearTable(refreshSeen)
+    checkPlateUnit("target", unitKey, inCombat)
+    checkPlateUnit("softenemy", unitKey, inCombat)
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for unit in pairs(visible) do checkPlateUnit(unit, unitKey, inCombat) end
+    else
+        for i = 1, 40 do checkPlateUnit("nameplate" .. i, unitKey, inCombat) end
     end
-    check("target")
-    check("softenemy")
-    for i = 1, 40 do check("nameplate" .. i) end
 end
 
 function E.AfterCast(key, spellID, unitKey)
     if not events or not E.Family(spellID) then return end
     -- Aura updates can precede SUCCEEDED; synchronize after its estimate replaces the old DoT.
-    for _, unit in ipairs({ "target", "softenemy" }) do
-        if hostile(unit) and unitKey(unit) == key then scan(unit); return end
-    end
-    for i = 1, 40 do
-        local unit = "nameplate" .. i
-        if hostile(unit) and unitKey(unit) == key then scan(unit); return end
+    if hostile("target") and unitKey("target") == key then scan("target"); return end
+    if hostile("softenemy") and unitKey("softenemy") == key then scan("softenemy"); return end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for unit in pairs(visible) do
+            if hostile(unit) and unitKey(unit) == key then scan(unit); return end
+        end
+    else
+        for i = 1, 40 do
+            local unit = "nameplate" .. i
+            if hostile(unit) and unitKey(unit) == key then scan(unit); return end
+        end
     end
 end
 
-local function update(unit, updateInfo)
-    if not hostile(unit) then return end
-    local ok, reason = pcall(function()
-        if not plain(updateInfo, "table") or secret(updateInfo.isFullUpdate) then return "aura update hidden" end
-        if updateInfo.isFullUpdate then scan(unit); return end
-        local added, updated, removed = updateInfo.addedAuras,
-            updateInfo.updatedAuraInstanceIDs, updateInfo.removedAuraInstanceIDs
-        if secret(added) or secret(updated) or secret(removed) then return "aura update hidden" end
-        local unavailable
-        for _, aura in ipairs(added or {}) do unavailable = observe(unit, aura, false, "added") or unavailable end
-        for _, id in ipairs(updated or {}) do
+local function updateInner(unit, updateInfo)
+    if not plain(updateInfo, "table") or secret(updateInfo.isFullUpdate) then return "aura update hidden" end
+    if updateInfo.isFullUpdate then scan(unit); return end
+    local added, updated, removed = updateInfo.addedAuras,
+        updateInfo.updatedAuraInstanceIDs, updateInfo.removedAuraInstanceIDs
+    if secret(added) or secret(updated) or secret(removed) then return "aura update hidden" end
+    local unavailable
+    if type(added) == "table" then
+        for i = 1, #added do unavailable = observe(unit, added[i], false, "added") or unavailable end
+    end
+    if type(updated) == "table" then
+        local getById = C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID
+        for i = 1, #updated do
+            local id = updated[i]
             if not positive(id) then unavailable = "effect instance ID hidden"
-            elseif C_UnitAuras and type(C_UnitAuras.GetAuraDataByAuraInstanceID) == "function" then
-                local aura = C_UnitAuras.GetAuraDataByAuraInstanceID(unit, id)
+            elseif type(getById) == "function" then
+                local aura = getById(unit, id)
                 -- shortcut: hidden expiration makes a refreshable aura's identified update a refresh signal;
                 -- live testing must distinguish refreshes from other updates of that same aura.
                 if secret(aura) then unavailable = "aura data hidden"
                 elseif aura ~= nil then unavailable = observe(unit, aura, false, "updated") or unavailable end
             else unavailable = "aura API unavailable" end
         end
-        local ids = {}
-        for _, id in ipairs(removed or {}) do if positive(id) then ids[id] = true end end
-        ns.RemoveRogueAuras(unit, nil, ids)
-        return unavailable
-    end)
+    end
+    clearTable(removedIds)
+    local hasRemoved = false
+    if type(removed) == "table" then
+        for i = 1, #removed do
+            local id = removed[i]
+            if positive(id) then removedIds[id] = true; hasRemoved = true end
+        end
+    end
+    if hasRemoved then ns.RemoveRogueAuras(unit, nil, removedIds) end
+    return unavailable
+end
+
+local function update(unit, updateInfo)
+    if not plain(unit, "string") then return end
+    if unit ~= "target" and unit ~= "softenemy" then
+        local visible = BIT.Plate and BIT.Plate.VisibleUnits
+        if visible then
+            if not visible[unit] then return end
+        elseif not unit:match("^nameplate%d+$") then
+            return
+        end
+    end
+    if not hostile(unit) then return end
+    local ok, reason = pcall(updateInner, unit, updateInfo)
     if not ok then reason = "aura update error: " .. errorText(reason) end
     if reason then
         report(unit, reason)
@@ -307,14 +357,23 @@ function E.Start(unitKey)
         elseif event == "NAME_PLATE_UNIT_ADDED" then
             if hostile(unit) then scan(unit) end
         else
-            wipe(status)
-            for _, token in ipairs({ "target", "softenemy" }) do if hostile(token) then scan(token) end end
+            clearTable(status)
+            if hostile("target") then scan("target") end
+            if hostile("softenemy") then scan("softenemy") end
             if event == "PLAYER_ENTERING_WORLD" then
-                for i = 1, 40 do
-                    local token = "nameplate" .. i
-                    if hostile(token) then scan(token) end
+                local visible = BIT.Plate and BIT.Plate.VisibleUnits
+                if visible then
+                    for token in pairs(visible) do
+                        if hostile(token) then scan(token) end
+                    end
+                else
+                    for i = 1, 40 do
+                        local token = "nameplate" .. i
+                        if hostile(token) then scan(token) end
+                    end
                 end
             end
         end
     end)
+    if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "DoTInfo.rogueFx") end
 end

@@ -100,17 +100,34 @@ local isSecret = BIT.IsSecret
 -- A plain answer of a function, or nil: an error or a secret is "cannot say".
 local ask = BIT.SafeCall
 
+local spellNameCache = {}
 local function spellName(id)
+  if type(id) ~= "number" then return nil end
+  local hit = spellNameCache[id]
+  if hit ~= nil then return hit or nil end
   local name = ask(C_Spell and C_Spell.GetSpellName, id)
-  if type(name) == "string" then return name end
+  if type(name) == "string" then spellNameCache[id] = name; return name end
   local info = ask(C_Spell and C_Spell.GetSpellInfo, id)
-  if type(info) == "table" and type(info.name) == "string" then return info.name end
+  if type(info) == "table" and type(info.name) == "string" then spellNameCache[id] = info.name; return info.name end
+  spellNameCache[id] = false
   return nil
+end
+
+local cachedPlayerClass, cachedUnitClassFn
+local function playerClass()
+  if cachedUnitClassFn ~= UnitClass or cachedPlayerClass == nil then
+    local _, class = UnitClass("player")
+    if type(class) == "string" then
+      cachedPlayerClass = class
+      cachedUnitClassFn = UnitClass
+    end
+  end
+  return cachedPlayerClass
 end
 
 -- The class's spell ids for now (a druid's by form).
 local function classSpellIds()
-  local _, class = UnitClass("player")
+  local class = playerClass()
   local activeClassSpells = (BIT.IsRetail and BIT.IsRetail()) and RETAIL_CLASS_SPELLS or CLASSIC_CLASS_SPELLS
   local activeFormSpells = (BIT.IsRetail and BIT.IsRetail()) and RETAIL_DRUID_FORM_SPELLS or CLASSIC_DRUID_FORM_SPELLS
   local ids = activeClassSpells[class or ""] or {}
@@ -121,20 +138,28 @@ local function classSpellIds()
   return ids
 end
 
+local cachedMeasures, cachedMeasuresKey, cachedMeasuresAt
 -- The spells the range is measured by now: { name, id, whenUsable }.
 local function measures()
   local custom = settings and settings.spell or ""
   if type(custom) ~= "string" then custom = "" end
   custom = custom:match("^%s*(.-)%s*$") or ""
-  if custom ~= "" then
-    local id = tonumber(custom)
-    return { { name = id and (spellName(id) or custom) or custom, id = id } }
+  local key = custom ~= "" and ("c:" .. custom) or ("f:" .. tostring(playerClass() == "DRUID" and ask(GetShapeshiftFormID) or 0))
+  local now = GetTime and GetTime() or 0
+  if cachedMeasures and cachedMeasuresKey == key and (not cachedMeasuresAt or now - cachedMeasuresAt < 5) then
+    return cachedMeasures
   end
   local list = {}
-  for _, id in ipairs(classSpellIds()) do
-    local name = spellName(id)
-    if name then list[#list + 1] = { name = name, id = id, whenUsable = WHEN_USABLE[id] } end
+  if custom ~= "" then
+    local id = tonumber(custom)
+    list[1] = { name = id and (spellName(id) or custom) or custom, id = id }
+  else
+    for _, id in ipairs(classSpellIds()) do
+      local name = spellName(id)
+      if name then list[#list + 1] = { name = name, id = id, whenUsable = WHEN_USABLE[id] } end
+    end
   end
+  cachedMeasures, cachedMeasuresKey, cachedMeasuresAt = list, key, now
   return list
 end
 
@@ -343,16 +368,35 @@ local function place(plate)
   return true
 end
 
+local lastIconState, lastIconPlate, lastIconSize, lastIconPos, lastIconOX, lastIconOY
 local function update()
   if not icon then return end
   local state = M.Check()
   local want = (state == "in" and settings.showIn) or (state == "out" and settings.showOut)
-  if not want then icon:Hide(); iconPlate = nil; return end
+  if not want then
+    if lastIconState ~= nil then
+      icon:Hide()
+      iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+    end
+    return
+  end
   local plate = targetPlate()
-  if not place(plate) then icon:Hide(); iconPlate = nil; return end
-  icon:SetSize(settings.size, settings.size)
-  icon.texture:SetTexture(rangeIcon(state))
-  icon:Show()
+  if plate ~= lastIconPlate or lastIconPos ~= settings.position or lastIconOX ~= settings.offsetX
+      or lastIconOY ~= settings.offsetY or lastIconSize ~= settings.size then
+    if not place(plate) then
+      icon:Hide()
+      iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+      return
+    end
+    icon:SetSize(settings.size, settings.size)
+    lastIconPlate, lastIconSize = plate, settings.size
+    lastIconPos, lastIconOX, lastIconOY = settings.position, settings.offsetX, settings.offsetY
+  end
+  if state ~= lastIconState then
+    icon.texture:SetTexture(rangeIcon(state))
+    icon:Show()
+    lastIconState = state
+  end
   M.shown = state
 end
 M.Update = update
@@ -376,20 +420,35 @@ local function start()
   driver:RegisterEvent("PLAYER_TARGET_CHANGED")
   driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+  driver:RegisterEvent("SPELLS_CHANGED")
+  pcall(driver.RegisterEvent, driver, "UPDATE_SHAPESHIFT_FORM")
   driver:SetScript("OnEvent", function(_, event, unit)
-    refreshEuiDimming()
-    syncRange(true)
+    if event == "SPELLS_CHANGED" or event == "UPDATE_SHAPESHIFT_FORM" then
+      cachedMeasures, cachedMeasuresAt = nil, nil
+      if event == "SPELLS_CHANGED" then
+        for k in pairs(spellNameCache) do spellNameCache[k] = nil end
+      end
+      return
+    end
     -- the plate the icon sits on is being handed to another unit: never leave the icon on it. Other
     -- plates come and go without concern.
-    if event == "NAME_PLATE_UNIT_REMOVED" and not isSecret(unit) and type(unit) == "string"
-      and iconPlate and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == iconPlate then
-      icon:Hide()
-      icon:SetParent(UIParent)
-      iconPlate = nil
-      return -- update() would put it back while the client still gives the target this plate
+    if event == "NAME_PLATE_UNIT_REMOVED" then
+      if not isSecret(unit) and type(unit) == "string"
+        and iconPlate and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == iconPlate then
+        icon:Hide()
+        icon:SetParent(UIParent)
+        iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+      end
+      return
     end
-    -- the OnUpdate runs only while there is a target
-    driver:SetShown(ask(UnitExists, "target") == true)
+    if event == "PLAYER_TARGET_CHANGED" then
+      refreshEuiDimming()
+      syncRange(true)
+      -- the OnUpdate runs only while there is a target
+      driver:SetShown(ask(UnitExists, "target") == true)
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+      driver:SetShown(ask(UnitExists, "target") == true)
+    end
     update()
   end)
   driver:SetShown(ask(UnitExists, "target") == true)
@@ -408,22 +467,24 @@ end
 -- the colour comes back. UpdateUsable is hooked on each button too, as it resets the colour while
 -- the target may still be out of range.
 local DIM = 0.6
-local seen = {}   -- every action button the range update has reached
+local seen = setmetatable({}, { __mode = "k" })   -- every action button the range update has reached
 -- button -> true while Blizzard says it is out of range. Kept here, not as a field on the button: a field written
 -- onto a secure action button from addon code is tainted state on it.
 local outOfRange = setmetatable({}, { __mode = "k" })
-local dimmed = {} -- the ones dimmed now
+local dimmed = setmetatable({}, { __mode = "k" }) -- the ones dimmed now
+local isEuiButton = setmetatable({}, { __mode = "k" })
 
 -- EUI owns its range subscriptions and icon colors. Poll with the existing target
 -- clock; keep cosmetic state off its secure buttons and remember every EUI repaint.
-local euiDimmed = {}
+local euiDimmed = setmetatable({}, { __mode = "k" })
+local euiTexState = setmetatable({}, { __mode = "k" })
+local EAB_NAMES = {}
+for i = 1, 180 do EAB_NAMES[i] = "EABButton" .. i end
 local function paintEui(state)
   state.writing = true
-  pcall(function()
-    local scale = state.active and DIM or 1
-    state.icon:SetVertexColor(state.r * scale, state.g * scale, state.b * scale, state.a)
-    state.icon:SetDesaturated(state.active or state.desaturated)
-  end)
+  local scale = state.active and DIM or 1
+  pcall(state.icon.SetVertexColor, state.icon, state.r * scale, state.g * scale, state.b * scale, state.a)
+  pcall(state.icon.SetDesaturated, state.icon, state.active or state.desaturated)
   state.writing = false
 end
 
@@ -434,11 +495,14 @@ local function plainColor(r, g, b, a)
 end
 
 local function euiState(texture)
+  local existing = euiTexState[texture]
+  if existing then return existing end
   if type(texture.GetVertexColor) ~= "function" then return nil end
   local ok, r, g, b, a = pcall(texture.GetVertexColor, texture)
   local desaturated = ask(texture.IsDesaturated, texture)
   if not ok or not plainColor(r, g, b, a) or type(desaturated) ~= "boolean" then return nil end
   local state = { icon = texture, r = r, g = g, b = b, a = a or 1, desaturated = desaturated }
+  euiTexState[texture] = state
   hooksecurefunc(texture, "SetVertexColor", function(_, red, green, blue, alpha)
     if state.writing or not plainColor(red, green, blue, alpha) then return end
     state.r, state.g, state.b, state.a = red, green, blue, alpha or 1
@@ -459,7 +523,7 @@ refreshEuiDimming = function()
     and ask(UnitIsDeadOrGhost, "target") ~= true
   local rangeQuery = C_ActionBar and C_ActionBar.IsActionInRange or IsActionInRange
   for i = 1, 180 do
-    local button = _G["EABButton" .. i]
+    local button = _G[EAB_NAMES[i]]
     if type(button) == "table" then
       local texture = button.icon or button.Icon
       local state = euiDimmed[button]
@@ -496,6 +560,7 @@ refreshEuiDimming = function()
 end
 
 local function dimIcon(button)
+  if not (settings.dimIcons and outOfRange[button]) and not dimmed[button] then return end
   local icon = button.icon
   if type(icon) ~= "table" or isSecret(button.action) or type(button.action) ~= "number" then return end
   -- Usability colors: C_ActionBar.IsUsableAction on newer clients, the classic
@@ -535,8 +600,13 @@ local function startDimming()
   end
   hooksecurefunc("ActionButton_UpdateRangeIndicator", function(button, checksRange, inRange)
     if type(button) ~= "table" then return end
-    local name = ask(button.GetName, button)
-    if type(name) == "string" and name:match("^EABButton%d+$") and _G[name] == button then return end
+    local isEui = isEuiButton[button]
+    if isEui == nil then
+      local name = ask(button.GetName, button)
+      isEui = type(name) == "string" and name:match("^EABButton%d+$") ~= nil and _G[name] == button
+      isEuiButton[button] = isEui
+    end
+    if isEui then return end
     if isSecret(checksRange) or isSecret(inRange) then
       if outOfRange[button] then
         outOfRange[button] = nil

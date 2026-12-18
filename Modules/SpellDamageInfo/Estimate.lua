@@ -91,45 +91,45 @@ end
 -- coef: the spell's entry in SpellCoefficients for the running client, or nil. With an entry the
 -- shares are the entry's, and a part it has none for (damage an area trigger or a second spell
 -- does, which the tables do not link) gets no estimate; without one, the rules above.
+local function applyPair(view, parsed, castTime, coef, directPart, periodicPart, bonus, directKey, periodicKey, dKey, oKey)
+  local usable = type(bonus) == "number" and bonus > 0
+  local cDirect, cPeriodic
+  if type(coef) == "table" then
+    cDirect, cPeriodic = tableShares(coef, directPart, periodicPart, dKey, oKey)
+    -- Generated coefficients sum distinct effects. Binding Heal has one heal per recipient,
+    -- while the parsed range (and the tooltip/button value) is per recipient.
+    if dKey == "h" and cDirect and parsed.healTargets then
+      cDirect = cDirect / parsed.healTargets
+    end
+  elseif directPart and castTime == nil then
+    usable = false
+  elseif usable then
+    cDirect, cPeriodic = Estimate.Coefficients(castTime, directPart ~= nil, periodicPart and periodicPart.duration)
+  end
+  if directPart then
+    local add = (usable and cDirect) and bonus * cDirect or 0
+    view[directKey] = copyRange(directPart, add)
+    if add > 0 then view.estimated = true end
+  end
+  if periodicPart then
+    local add = (usable and cPeriodic) and bonus * cPeriodic or 0
+    view[periodicKey] = copyPeriodic(periodicPart, add)
+    if add > 0 then view.estimated = true end
+  end
+end
+
 function Estimate.Apply(parsed, castTime, damageBonus, healBonus, coef)
   if not parsed then return nil end
   local view = { school = parsed.school, estimated = false }
 
-  local function pair(directPart, periodicPart, bonus, directKey, periodicKey, dKey, oKey)
-    local usable = type(bonus) == "number" and bonus > 0
-    local cDirect, cPeriodic
-    if type(coef) == "table" then
-      cDirect, cPeriodic = tableShares(coef, directPart, periodicPart, dKey, oKey)
-      -- Generated coefficients sum distinct effects. Binding Heal has one heal per recipient,
-      -- while the parsed range (and the tooltip/button value) is per recipient.
-      if dKey == "h" and cDirect and parsed.healTargets then
-        cDirect = cDirect / parsed.healTargets
-      end
-    elseif directPart and castTime == nil then
-      usable = false
-    elseif usable then
-      cDirect, cPeriodic = Estimate.Coefficients(castTime, directPart ~= nil, periodicPart and periodicPart.duration)
-    end
-    if directPart then
-      local add = (usable and cDirect) and bonus * cDirect or 0
-      view[directKey] = copyRange(directPart, add)
-      if add > 0 then view.estimated = true end
-    end
-    if periodicPart then
-      local add = (usable and cPeriodic) and bonus * cPeriodic or 0
-      view[periodicKey] = copyPeriodic(periodicPart, add)
-      if add > 0 then view.estimated = true end
-    end
-  end
-
-  pair(parsed.direct, parsed.dot, damageBonus, "direct", "dot", "d", "o")
+  applyPair(view, parsed, castTime, coef, parsed.direct, parsed.dot, damageBonus, "direct", "dot", "d", "o")
   -- A transfer's two ends must stay equal (Drain Life damages and heals the same amount):
   -- the damage end gets no estimate (drain has no school), so the heal end gets none either.
   if parsed.transfer then
     if parsed.heal then view.heal = { min = parsed.heal.min, max = parsed.heal.max, added = 0 } end
     if parsed.hot then view.hot = { total = parsed.hot.total, duration = parsed.hot.duration, added = 0 } end
   else
-    pair(parsed.heal, parsed.hot, healBonus, "heal", "hot", "h", "ho")
+    applyPair(view, parsed, castTime, coef, parsed.heal, parsed.hot, healBonus, "heal", "hot", "h", "ho")
   end
   -- A health cost and regeneration get no spell power: the description's own figures, as they
   -- are (a pet transfer's cost in healthCost, a transfer's flag beside its two ends)
@@ -144,22 +144,21 @@ end
 -- Returns value, "damage" | "heal"; or nil.
 function Estimate.ButtonValue(view, mode)
   if not view or mode == "off" then return nil end
-  local function avg(r) return (r.min + r.max) / 2 end
   if mode == "direct" then
-    if view.direct then return avg(view.direct), "damage" end
-    if view.heal then return avg(view.heal), "heal" end
-    if view.mana then return avg(view.mana), "mana" end
+    if view.direct then return (view.direct.min + view.direct.max) / 2, "damage" end
+    if view.heal then return (view.heal.min + view.heal.max) / 2, "heal" end
+    if view.mana then return (view.mana.min + view.mana.max) / 2, "mana" end
     return nil
   end
   if view.direct or view.dot then
     local v = 0
-    if view.direct then v = v + avg(view.direct) end
+    if view.direct then v = v + (view.direct.min + view.direct.max) / 2 end
     if view.dot then v = v + view.dot.total end
     return v, "damage"
   end
   if view.heal or view.hot then
     local v = 0
-    if view.heal then v = v + avg(view.heal) end
+    if view.heal then v = v + (view.heal.min + view.heal.max) / 2 end
     if view.hot then v = v + view.hot.total end
     return v, "heal"
   end

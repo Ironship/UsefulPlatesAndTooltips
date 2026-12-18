@@ -100,12 +100,17 @@ local CAP_READ = {
   spell = { "CR_HIT_SPELL", 8, "GetSpellHitModifier" },
 }
 local lastCap, capTime = {}, {}
+local effectStatsCache, effectStatsCount = {}, 0
+local setBonusCache = {}
 local CAP_TTL = 1
 -- Forgets the readings (a new character, a test).
 function M.CapForget()
   for k in pairs(lastCap) do lastCap[k] = nil end
   for k in pairs(capTime) do capTime[k] = nil end
   for k in pairs(perMemo) do perMemo[k] = nil end
+  for k in pairs(effectStatsCache) do effectStatsCache[k] = nil end
+  effectStatsCount = 0
+  for k in pairs(setBonusCache) do setBonusCache[k] = nil end
 end
 -- Makes the next read ask the client again (the gear, an aura or the level changed); the last answer stays
 -- as the fallback.
@@ -135,16 +140,20 @@ function M.CapCurrent(kind)
   return now or lastCap[kind]
 end
 
--- Adds an entry { stats, pct } times factor to out (key -> amount).
+-- Adds an entry { stats, pct } times factor to out (key -> amount). Returns false if a pct conversion was missing.
 local function addTo(out, stats, pct, factor)
   for key, v in pairs(stats or EMPTY) do out[key] = (out[key] or 0) + v * factor end
+  local complete = true
   for kind, p in pairs(pct or EMPTY) do
     local per = perRating(kind)
     if per then
       local key = PCT[kind].key
       out[key] = (out[key] or 0) + (p / per) * factor
+    else
+      complete = false
     end
   end
+  return complete
 end
 
 -- A table of stats and percentages as one table of the stats the weights price (percentages become rating).
@@ -158,10 +167,24 @@ end
 function M.EffectStats(link)
   if not effectsOn() then return EMPTY end
   local id = idOf(link)
-  local list = id and M.EFFECT_ITEMS and M.EFFECT_ITEMS[id]
+  if not id then return EMPTY end
+  local cached = effectStatsCache[id]
+  if cached ~= nil then return cached end
+  local list = M.EFFECT_ITEMS and M.EFFECT_ITEMS[id]
   if not list then return EMPTY end
-  local out = {}
-  for _, e in ipairs(list) do addTo(out, e.stats, e.pct, e.f) end
+  local out, complete = {}, true
+  for _, e in ipairs(list) do
+    if not addTo(out, e.stats, e.pct, e.f) then complete = false end
+  end
+  if next(out) == nil then out = EMPTY end
+  if complete then
+    if effectStatsCount >= ID_MEMO_MAX then
+      for k in pairs(effectStatsCache) do effectStatsCache[k] = nil end
+      effectStatsCount = 0
+    end
+    effectStatsCache[id] = out
+    effectStatsCount = effectStatsCount + 1
+  end
   return out
 end
 
@@ -176,12 +199,24 @@ end
 function M.SetBonusStats(setId, count)
   local rows = M.SETS and M.SETS[setId]
   if not rows or not count or count <= 0 then return nil end
-  local out
+  local byCount = setBonusCache[setId]
+  if byCount then
+    local cached = byCount[count]
+    if cached ~= nil then return cached or nil end
+  end
+  local out, complete
   for _, row in ipairs(rows) do
     if row[1] <= count then
       out = out or {}
-      addTo(out, row[2], row[3], 1)
+      if not addTo(out, row[2], row[3], 1) and complete ~= false then complete = false end
     end
+  end
+  if complete ~= false then
+    if not byCount then
+      byCount = {}
+      setBonusCache[setId] = byCount
+    end
+    byCount[count] = out or false
   end
   return out
 end

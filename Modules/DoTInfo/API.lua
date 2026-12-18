@@ -18,13 +18,17 @@ local API_VERSION = 2 -- Adds CanTrack and the shared callback bus.
 local EVENT = "DOTS_CHANGED"
 local bus = BIT.API
 local Root = UsefulPlatesAndTooltips_API
--- Unit tokens watched for changes while anyone is registered: what UNIT_COMBAT covers, so what tracking can update.
-local WATCHED = { "target", "focus" }
-for i = 1, 40 do WATCHED[#WATCHED + 1] = "nameplate" .. i end
+-- Unit tokens watched while anyone is registered: target, focus, and visible nameplates.
+local STATIC_WATCHED = { "target", "focus" }
+local EMPTY_UNITS = {}
 
 local api = {}
-local lastSeen = {} -- unit token -> "mob key|identity version|total|count" when last reported
+local lastSeen = {} -- unit token -> { key, ver, total, count } when last reported
+local seenUnits = {} -- scratch set of currently checked units
 local identityVersions = {} -- Forever's reusable fallback keys need their lifecycle too.
+local function clearTable(t)
+    for k in pairs(t) do t[k] = nil end
+end
 bus.DeclareEvent(EVENT, "DoTInfo", ns.trace)
 
 function ns.apiIdentityChanged(unit)
@@ -91,23 +95,59 @@ local function fire(unit)
     bus.Fire(EVENT, unit)
 end
 
+local function checkWatchedUnit(unit)
+    local key
+    local ok, exists = pcall(UnitExists, unit)
+    if ok and not (type(issecretvalue) == "function" and issecretvalue(exists)) and exists == true then
+        key = trackedKey(unit)
+    end
+    local prev = lastSeen[unit]
+    if key then
+        local ver = identityVersions[key] or 0
+        local list, total
+        if ns.dotBreakdownForKey then
+            list = ns.dotBreakdownForKey(key)
+            total = 0
+            for i = 1, #list do total = total + list[i].damage end
+        else
+            list, total = ns.dotBreakdownForUnit(unit)
+        end
+        total = math.floor(total + 0.5)
+        local count = #list
+        if not prev or prev.key ~= key or prev.ver ~= ver or prev.total ~= total or prev.count ~= count then
+            if not prev then
+                prev = {}
+                lastSeen[unit] = prev
+            end
+            prev.key, prev.ver, prev.total, prev.count = key, ver, total, count
+            fire(unit)
+        end
+    elseif prev then
+        lastSeen[unit] = nil
+        fire(unit)
+    end
+end
+
 -- After every refresh (0.1s, and on casts and ticks): report each watched unit whose numbers or identity changed.
 function ns.afterRefresh()
     if not bus.HasListeners(EVENT) then
-        if next(lastSeen) then wipe(lastSeen) end
+        if next(lastSeen) then clearTable(lastSeen) end
         return
     end
-    for _, unit in ipairs(WATCHED) do
-        local state
-        local ok, exists = pcall(UnitExists, unit)
-        local key = ok and not (type(issecretvalue) == "function" and issecretvalue(exists))
-            and exists == true and trackedKey(unit)
-        if key then
-            local total, count = api.GetRemainingDamage(unit)
-            state = key .. "|" .. (identityVersions[key] or 0) .. "|" .. total .. "|" .. count
-        end
-        if state ~= lastSeen[unit] then
-            lastSeen[unit] = state
+    clearTable(seenUnits)
+    for i = 1, #STATIC_WATCHED do
+        local unit = STATIC_WATCHED[i]
+        seenUnits[unit] = true
+        checkWatchedUnit(unit)
+    end
+    local visible = (BIT.Plate and BIT.Plate.VisibleUnits) or EMPTY_UNITS
+    for unit in pairs(visible) do
+        seenUnits[unit] = true
+        checkWatchedUnit(unit)
+    end
+    for unit in pairs(lastSeen) do
+        if not seenUnits[unit] then
+            lastSeen[unit] = nil
             fire(unit)
         end
     end

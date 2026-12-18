@@ -26,6 +26,7 @@ end
 -- is why ResourceDing_Mainline.toc lists 16001 beside 120100 -- the same
 -- convention AtlasLoot ships for that game -- and why the flavour is read
 -- from GetBuildInfo's version string, the first value it returns.
+local cachedClassic, cachedBuildFn
 local function clientIsForever()
   if type(GetBuildInfo) ~= "function" then return false end
   local ok, version = pcall(GetBuildInfo)
@@ -35,11 +36,18 @@ local function clientIsForever()
 end
 
 local function isClassic()
-  if clientIsForever() then return true end
-  if type(WOW_PROJECT_ID) ~= "number" or type(WOW_PROJECT_MAINLINE) ~= "number" then
-    return false
+  if cachedClassic ~= nil and cachedBuildFn == GetBuildInfo then return cachedClassic end
+  local result = false
+  if clientIsForever() then
+    result = true
+  elseif type(WOW_PROJECT_ID) == "number" and type(WOW_PROJECT_MAINLINE) == "number" then
+    result = WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE
   end
-  return WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE
+  if type(GetBuildInfo) == "function" then
+    cachedBuildFn = GetBuildInfo
+    cachedClassic = result
+  end
+  return result
 end
 Addon.IsClassic = isClassic
 
@@ -198,19 +206,16 @@ local isSecret = BIT.IsSecret
 -- string is caught by issecretvalue where the client has it; where it does
 -- not, a touch of a throwaway table raises the same error the latch would,
 -- safely inside a pcall. Nil falls back to the plain latch.
+local guidProbe = {}
+local function testGuidKey(v) guidProbe[v] = true; guidProbe[v] = nil end
 local function usableGuid(value)
   if type(value) ~= "string" then return nil end
   if type(issecretvalue) == "function" then
     local ok, secret = pcall(issecretvalue, value)
-    -- Explicit: "secret and nil or value" hands a secret string straight through
-    -- (true and nil or value is value) and the client raises on the first touch
-    -- of the per-target latch (8241 errors). Say what is meant instead.
     if ok and secret then return nil end
     if ok then return value end
   end
-  local probe = {}
-  local ok = pcall(function() probe[value] = true return probe[value] end)
-  if not ok then return nil end
+  if not pcall(testGuidKey, value) then return nil end
   return value
 end
 
@@ -289,17 +294,32 @@ local comboDisplayReady = true
 -- display values; when it cannot be read, whether the body repainted is
 -- unknown. Either way the display-only sound fallback fails closed. The dots
 -- never pass through here: they forward the raw target count unchanged.
+local function readMaxCombo(f) return f.maxComboPoints end
 local function nativeCanRepaintCombo()
   local frame = _G.ComboFrame
   if type(frame) ~= "table" then return false end
-  local ok, maximum = pcall(function() return frame.maxComboPoints end)
+  local ok, maximum = pcall(readMaxCombo, frame)
   return ok and maximum ~= nil
+end
+
+local cachedPlayerClass, cachedUnitClassFn
+local function playerClass()
+  if cachedUnitClassFn ~= UnitClass or cachedPlayerClass == nil then
+    if type(UnitClass) == "function" then
+      local _, class = UnitClass("player")
+      if type(class) == "string" then
+        cachedPlayerClass = class
+        cachedUnitClassFn = UnitClass
+      end
+    end
+  end
+  return cachedPlayerClass
 end
 
 function Addon.GetResourceState()
   local resource = Addon.GetResource()
   if not resource then return nil, 0, 0 end
-  local _, class = UnitClass("player")
+  local class = playerClass()
   if class == "DRUID" and not isClassic() and type(GetShapeshiftFormID) == "function" then
     local ok, form = pcall(GetShapeshiftFormID)
     if ok and not isSecret(form) and form ~= 1 then return resource, 0, 0, 0, 0 end
@@ -363,14 +383,12 @@ function Addon.CheckPower(silent)
   end
   local byTarget = Addon.wasFullBy or {}
   Addon.wasFullBy = byTarget
-  -- A target never latched counts as not full; the plain latch covers a
-  -- player-owned resource or an absent target.
   local wasFull = Addon.wasFull
   if guid then wasFull = byTarget[guid] == true end
   if not resource or maximum <= 0 then
     Addon.wasFull = false
     if not isClassic() then Addon.powerResource, Addon.powerMaximum = nil, nil end
-    if guid then byTarget[guid] = false end
+    if guid then byTarget[guid] = nil end
     return
   end
   -- Unknown this time: the client kept the number to itself. That says
@@ -407,7 +425,19 @@ function Addon.CheckPower(silent)
     end
   end
   Addon.wasFull = isFull
-  if guid then byTarget[guid] = isFull end
+  if guid then
+    if isFull then
+      if (Addon._wasFullCount or 0) >= 200 and not byTarget[guid] then
+        for k in pairs(byTarget) do byTarget[k] = nil end
+        Addon._wasFullCount = 0
+      end
+      if not byTarget[guid] then Addon._wasFullCount = (Addon._wasFullCount or 0) + 1 end
+      byTarget[guid] = true
+    elseif byTarget[guid] then
+      byTarget[guid] = nil
+      Addon._wasFullCount = math.max(0, (Addon._wasFullCount or 1) - 1)
+    end
+  end
 end
 
 -- The dots and diamonds follow the Enable switch as the sounds do.
@@ -482,15 +512,17 @@ local function lookAtDisplay()
   if Addon.RefreshDots then Addon.RefreshDots() end
 end
 
+local function onSettle()
+  settleScheduled = false
+  lookAtDisplay()
+end
+
 local function lookAgainLater()
   if not Addon.db or not gameplayOn() then return end
   if settleScheduled then return end
   settleScheduled = true
   if C_Timer and C_Timer.After then
-    C_Timer.After(HIGHLIGHT_SETTLED, function()
-      settleScheduled = false
-      lookAtDisplay()
-    end)
+    C_Timer.After(HIGHLIGHT_SETTLED, onSettle)
   end
 end
 
@@ -544,7 +576,17 @@ listenFor("UNIT_MAXPOWER", "player")
 -- Classic's combo points change without any UNIT_POWER event, because they are
 -- not the player's power there. This is what fires instead.
 listenFor("UNIT_COMBO_POINTS", "player")
-events:SetScript("OnEvent", function(_, event, arg1)
+local POWER_TOKENS = {
+  ROGUE = "COMBO_POINTS", DRUID = "COMBO_POINTS", MONK = "CHI",
+  PALADIN = "HOLY_POWER", WARLOCK = "SOUL_SHARDS", MAGE = "ARCANE_CHARGES", EVOKER = "ESSENCE",
+}
+local resetScheduled = false
+local function runDeferredReset()
+  resetScheduled = false
+  Addon.ResetPowerState()
+end
+
+events:SetScript("OnEvent", function(_, event, arg1, arg2)
   if event == "ADDON_LOADED" then
     if arg1 ~= addonName then return end
     -- switched off in UsefulPlatesAndTooltips: silent
@@ -562,14 +604,30 @@ events:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" and (isSecret(arg1) or (arg1 and arg1 ~= "player")) then
     return
   elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "UPDATE_SHAPESHIFT_FORM" or event == "UNIT_MAXPOWER" then
-    C_Timer.After(0, Addon.ResetPowerState)
+    if event == "PLAYER_ENTERING_WORLD" and Addon.wasFullBy then
+      for k in pairs(Addon.wasFullBy) do Addon.wasFullBy[k] = nil end
+      Addon._wasFullCount = 0
+    end
+    if not resetScheduled and C_Timer and C_Timer.After then
+      resetScheduled = true
+      C_Timer.After(0, runDeferredReset)
+    elseif not (C_Timer and C_Timer.After) then
+      Addon.ResetPowerState()
+    end
   else
+    local cls = playerClass()
+    if cls and Addon.RESOURCES and not Addon.RESOURCES[cls] then return end
+    if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT") then
+      local want = cls and POWER_TOKENS[cls]
+      if want and not isSecret(arg2) and type(arg2) == "string" and arg2 ~= want then return end
+    end
     if event == "PLAYER_TARGET_CHANGED" or event == "COMBO_TARGET_CHANGED" then
       if isClassic() then comboDisplayReady = false end
     end
     Addon.CheckPower(false)
   end
 end)
+if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "ResourceDing") end
 
 SLASH_RESOURCEDING1 = "/rding"
 SLASH_RESOURCEDING2 = "/resourceding"

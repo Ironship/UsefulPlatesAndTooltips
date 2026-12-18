@@ -5,7 +5,7 @@ local bus = BIT.API
 local EVENT = "CAST_PREDICTION_CHANGED"
 local FIELDS = { "spellID", "name", "school", "damage", "min", "max", "channel", "instant", "startedAt", "endsAt", "unit" }
 local api = { API_VERSION = 1 }
-local lastCast, lastState
+local lastCast, lastState, lastUnit
 
 bus.DeclareEvent(EVENT, "CastPrediction", ns.trace)
 
@@ -41,20 +41,44 @@ end
 
 function ns.afterRefresh()
     if not bus.HasListeners(EVENT) then
-        lastCast, lastState = nil, nil
+        lastCast, lastState, lastUnit = nil, nil, nil
         return
     end
     local cast, unit = ns.apiCast()
-    local state = cast and snapshot(cast, unit)
-    local changed = cast ~= lastCast
-    if not changed and state and lastState then
-        for _, field in ipairs(FIELDS) do
-            if state[field] ~= lastState[field] then changed = true; break end
-        end
+    if not cast then
+        if lastCast == nil then return end
+        local prevUnit = lastUnit
+        lastCast, lastState, lastUnit = nil, nil, nil
+        bus.Fire(EVENT, prevUnit)
+        return
     end
-    if not changed then return end
-    if not state then unit = lastState and lastState.unit end
-    lastCast, lastState = cast, state
+    local prediction = cast.prediction
+    local school = ns.SCHOOL_MASKS[cast.view.school]
+    local damage = math.floor(prediction.value + 0.5)
+    local minDmg = math.floor(prediction.min + 0.5)
+    local maxDmg = math.floor(prediction.max + 0.5)
+    local isChannel = cast.channel == true
+    local isInstant = cast.instant == true
+    if cast == lastCast and lastState
+        and lastState.spellID == cast.spellID
+        and lastState.name == cast.name
+        and lastState.school == school
+        and lastState.damage == damage
+        and lastState.min == minDmg
+        and lastState.max == maxDmg
+        and lastState.channel == isChannel
+        and lastState.instant == isInstant
+        and lastState.startedAt == cast.startedAt
+        and lastState.endsAt == cast.endsAt
+        and lastState.unit == unit then
+        return
+    end
+    if not lastState then lastState = {} end
+    lastState.spellID, lastState.name, lastState.school = cast.spellID, cast.name, school
+    lastState.damage, lastState.min, lastState.max = damage, minDmg, maxDmg
+    lastState.channel, lastState.instant = isChannel, isInstant
+    lastState.startedAt, lastState.endsAt, lastState.unit = cast.startedAt, cast.endsAt, unit
+    lastCast, lastUnit = cast, unit
     bus.Fire(EVENT, unit)
 end
 

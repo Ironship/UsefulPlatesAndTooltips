@@ -17,7 +17,9 @@ local Talents = {}
 ns.Talents = Talents
 BIT.Talents = Talents -- shared trait-tree rank reader for DoTInfo (Modifiers, ProcDots) and Core/TalentMods
 
-local CACHE_SECONDS = 30
+local CACHE_SECONDS = 300
+local FAIL_CACHE_SECONDS = 30
+local RANK_FIELDS = { "activeRank", "currentRank", "ranksPurchased" }
 
 local isSecret = BIT.IsSecret
 
@@ -139,8 +141,10 @@ end
 -- Walks BOTH Forever's spec-group combat config (C_SpecializationInfo.GetCombatConfigIDForSpecGroup)
 -- and Retail's C_ClassTalents.GetActiveConfigID and keeps the highest rank seen for each talent:
 -- on Forever those two configs can disagree across sessions/reloads (DoesItDie PR #90/#93).
-local function collectTree()
-    local found, byId, list, listIdx = {}, {}, {}, {}
+local function collectTree(includeList)
+    local found, byId = {}, {}
+    local list = includeList and {} or nil
+    local listIdx = includeList and {} or nil
     local any = false
 
     local function record(spellID, name, rank, maxRank)
@@ -157,9 +161,11 @@ local function collectTree()
             local prev = byId[spellID]
             if not prev or rank > prev.rank then
                 byId[spellID] = { rank = rank, maxRank = maxRank or (prev and prev.maxRank), spellID = spellID }
-                local idx = listIdx[spellID]
-                local item = { id = spellID, name = name, rank = rank, maxRank = maxRank }
-                if idx then list[idx] = item else list[#list + 1] = item; listIdx[spellID] = #list end
+                if list then
+                    local idx = listIdx[spellID]
+                    local item = { id = spellID, name = name, rank = rank, maxRank = maxRank }
+                    if idx then list[idx] = item else list[#list + 1] = item; listIdx[spellID] = #list end
+                end
             end
         end
     end
@@ -186,8 +192,8 @@ local function collectTree()
             end
         end
         if singleEntry then
-            for _, field in ipairs({ "activeRank", "currentRank", "ranksPurchased" }) do
-                local v = plainNumber(nodeInfo[field])
+            for i = 1, #RANK_FIELDS do
+                local v = plainNumber(nodeInfo[RANK_FIELDS[i]])
                 if v and v > rank then rank = v end
             end
         end
@@ -313,9 +319,12 @@ end
 local function tree()
     local ok, t = pcall(GetTime)
     local now = ok and type(t) == "number" and t or 0
-    if treeCache and now - (treeCacheAt or 0) < CACHE_SECONDS then return treeCache, idCache, treeSourceCache end
+    if treeCacheAt then
+        local ttl = treeCache and CACHE_SECONDS or FAIL_CACHE_SECONDS
+        if now - treeCacheAt < ttl then return treeCache, idCache, treeSourceCache end
+    end
     treeCacheAt = now
-    local okCollect, collected, byId, _, source = pcall(collectTree)
+    local okCollect, collected, byId, _, source = pcall(collectTree, false)
     treeCache = (okCollect and collected) or nil
     idCache = (okCollect and byId) or nil
     treeSourceCache = (okCollect and source) or nil
@@ -327,20 +336,27 @@ function Talents.ReadSource()
     return source
 end
 
--- Shared lookup in the cached talent tree by spell ID first, then English/localized name.
+-- Shared lookup in the cached talent tree by spell ID (scalar number or table) first, then English/localized name.
 local function findNode(ids, name, altName)
     local t, byId = tree()
-    if byId and type(ids) == "table" then
-        for _, id in ipairs(ids) do
-            if byId[id] then return byId[id] end
+    if byId then
+        if type(ids) == "number" then
+            if byId[ids] then return byId[ids] end
+        elseif type(ids) == "table" then
+            for i = 1, #ids do
+                if byId[ids[i]] then return byId[ids[i]] end
+            end
         end
     end
     if t then
         if name and t[name] then return t[name] end
         if altName and t[altName] then return t[altName] end
-        if type(ids) == "table" then
-            for _, id in ipairs(ids) do
-                local localName = spellName(id)
+        if type(ids) == "number" then
+            local localName = spellName(ids)
+            if localName and t[localName] then return t[localName] end
+        elseif type(ids) == "table" then
+            for i = 1, #ids do
+                local localName = spellName(ids[i])
                 if localName and t[localName] then return t[localName] end
             end
         end
@@ -382,11 +398,13 @@ function Talents.NodeRank(ids, name)
     if rank and rank > 0 then return rank, "tree" end
     -- Tree returned 0 or wasn't readable: if the spell itself is known, count as rank 1 (flagged "known" so
     -- rescaling doesn't mistake a rank-1 guess or a transient 0 read for a real rank).
-    if type(ids) == "table" then
-        local fn = IsPlayerSpell or IsSpellKnown
-        if type(fn) == "function" then
-            for _, id in ipairs(ids) do
-                if safeCall(fn, id) == true then return 1, "known" end
+    local fn = IsPlayerSpell or IsSpellKnown
+    if type(fn) == "function" then
+        if type(ids) == "number" then
+            if safeCall(fn, ids) == true then return 1, "known" end
+        elseif type(ids) == "table" then
+            for i = 1, #ids do
+                if safeCall(fn, ids[i]) == true then return 1, "known" end
             end
         end
     end
@@ -396,7 +414,7 @@ end
 
 -- The ranks the generated talent list reads (Core/TalentMods.lua), by spell id, else by name.
 if BIT.TalentMods then
-    BIT.TalentMods.RankProvider = function(id, name) return Talents.NodeRank({ id }, name) end
+    BIT.TalentMods.RankProvider = Talents.NodeRank
 end
 
 -- The curated entry of a key (Auras.lua asks for the ranks behind its auras).
@@ -445,14 +463,15 @@ Talents.MatchesSpell = matchesSpell
 -- weaponSheet: true when the base damage comes from UnitDamage/UnitRangedDamage (which already holds
 -- passive physical school-wide modifiers such as Naturalist and Crusade, so only spell-specific ones apply).
 -- Returns multiplier, percent (0 when none), and a short note for the trace log.
-function Talents.MultiplierFor(name, school, class, spellID, weaponSheet)
+function Talents.MultiplierFor(name, school, class, spellID, weaponSheet, wantNotes)
     if isRetail() then return 1, 0 end
     local settings = ns._settings and ns._settings()
     if settings and settings.useTalents == false then return 1, 0 end
     class = class or playerClass()
     local skipSchool = weaponSheet == true and school == "physical"
-    local percent, notes, unknown = 0, {}, false
-    for _, entry in ipairs(Talents.LIST) do
+    local percent, notes, unknown = 0, wantNotes and {} or nil, false
+    for i = 1, #Talents.LIST do
+        local entry = Talents.LIST[i]
         if entry.class == class and not entry.auraOnly then
             local applies = false
             if entry.spells or entry.spellIds then
@@ -482,11 +501,13 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet)
                         local effects = type(countFn) == "function"
                             and countFn("target", dc.school, dc.names, dc.cap) or 0
                         add = add * effects
-                        if effects > 0 then countNote = string.format(" x%d", effects) end
+                        if notes and effects > 0 then countNote = string.format(" x%d", effects) end
                     end
                     if add > 0 then
                         percent = percent + add
-                        notes[#notes + 1] = string.format("%s %d/%d%s +%.0f%%", entry.en, rank, entry.maxRank, countNote, add * 100)
+                        if notes then
+                            notes[#notes + 1] = string.format("%s %d/%d%s +%.0f%%", entry.en, rank, entry.maxRank, countNote, add * 100)
+                        end
                     end
                 end
             end
@@ -497,10 +518,10 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet)
         local extra, text = BIT.TalentMods.Percent(spellID, school, "d", false, skipSchool)
         if extra and extra > 0 then
             percent = percent + extra
-            notes[#notes + 1] = text
+            if notes then notes[#notes + 1] = text end
         end
     end
-    return 1 + percent, percent, table.concat(notes, ", "), unknown
+    return 1 + percent, percent, notes and table.concat(notes, ", ") or "", unknown
 end
 
 ---------------------------------------------------------------------------------------------
@@ -558,7 +579,7 @@ function Talents.Census()
     if isRetail() then return nil, "Retail descriptions already hold the talents" end
     local settings = ns._settings and ns._settings()
     if not settings then return nil, "settings not ready" end
-    local okCollect, found, _, list = pcall(collectTree)
+    local okCollect, found, _, list = pcall(collectTree, true)
     if not okCollect or not found or not list or #list == 0 then return nil, "the talent tree cannot be read" end
     local spent = 0
     for _, node in ipairs(list) do spent = spent + (node.rank or 0) end

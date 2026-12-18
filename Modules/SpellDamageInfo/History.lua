@@ -39,7 +39,7 @@ local saved                -- the module's saved variables (Core's db), set by H
 local store                -- this character's records: [spellID] = { { n =, d =, h = }, ... } oldest first; they live in
                            -- saved.castHistory[player GUID] (the saved variables are account-wide, and two characters
                            -- that cast the same spell id do not do the same damage)
-local pending, inCombat = {}, false -- { id =, at = } for each cast of the fight (or of its pull)
+local pending, pendingHead, pendingTail, inCombat = {}, 1, 0, false -- { id =, at = } for each cast of the fight (or of its pull)
 local last = "nothing read yet" -- what the latest read said, for /sdi history
 
 local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
@@ -229,7 +229,7 @@ function History.Clear()
   if open() then
     for id in pairs(store) do store[id] = nil end
   end
-  pending = {}
+  pending, pendingHead, pendingTail = {}, 1, 0
   last = "records cleared"
 end
 
@@ -267,23 +267,34 @@ local function running()
 end
 
 local function dropEarly(t)
-  while pending[1] and t - pending[1].at > PULL_SECONDS do table.remove(pending, 1) end
+  while pendingHead <= pendingTail and t - pending[pendingHead].at > PULL_SECONDS do
+    pending[pendingHead] = nil
+    pendingHead = pendingHead + 1
+  end
+  if pendingHead > pendingTail then pending, pendingHead, pendingTail = {}, 1, 0 end
 end
 
 local function noteCast(spellID)
   local t = now()
   -- Out of combat only a cast that starts a pull can belong to a fight: anything older is forgotten.
   if not inCombat then dropEarly(t) end
-  pending[#pending + 1] = { id = spellID, at = t }
-  if #pending > MAX_PENDING then table.remove(pending, 1) end
+  pendingTail = pendingTail + 1
+  pending[pendingTail] = { id = spellID, at = t }
+  if pendingTail - pendingHead + 1 > MAX_PENDING then
+    pending[pendingHead] = nil
+    pendingHead = pendingHead + 1
+  end
 end
 
 local function fightOver()
   inCombat = false
-  if #pending == 0 then return end
+  if pendingHead > pendingTail then return end
   local counts = {}
-  for _, cast in ipairs(pending) do counts[cast.id] = (counts[cast.id] or 0) + 1 end
-  pending = {}
+  for i = pendingHead, pendingTail do
+    local cast = pending[i]
+    counts[cast.id] = (counts[cast.id] or 0) + 1
+  end
+  pending, pendingHead, pendingTail = {}, 1, 0
   if C_Timer and type(C_Timer.After) == "function" then
     C_Timer.After(BIT.Meter.RETRY, function() read(counts, BIT.Meter.TRIES) end)
   end
@@ -292,7 +303,7 @@ end
 -- Exposed for tooling: the fight's own event handling, with no frame.
 function History.OnEvent(event, unit, _, spellID)
   if not running() then
-    if event == "PLAYER_REGEN_ENABLED" then inCombat, pending = false, {} end
+    if event == "PLAYER_REGEN_ENABLED" then inCombat, pending, pendingHead, pendingTail = false, {}, 1, 0 end
     return
   end
   if event == "UNIT_SPELLCAST_SUCCEEDED" then

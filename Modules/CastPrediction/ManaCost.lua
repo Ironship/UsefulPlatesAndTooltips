@@ -72,6 +72,22 @@ local function createOverlay(parent)
   overlay = { clip = clip, bar = bar }
 end
 
+local function applyBuild(host, inCombat, protected)
+  if not (inCombat and protected) then
+    overlay.clip:SetParent(host)
+  end
+  overlay.clip:ClearAllPoints()
+  overlay.clip:SetAllPoints(host)
+  local strata = read(host.GetFrameStrata, host)
+  if type(strata) == "string" and overlay.clip.SetFrameStrata then
+    overlay.clip:SetFrameStrata(strata)
+  end
+  local level = read(host.GetFrameLevel, host)
+  if type(level) == "number" then
+    overlay.clip:SetFrameLevel(level + 2)
+  end
+end
+
 local function build(host)
   if overlay and overlay.host == host then return overlay end
   if not overlay then
@@ -84,28 +100,40 @@ local function build(host)
   if inCombat and protected and overlay.clip.GetParent and overlay.clip:GetParent() ~= UIParent then
     return nil
   end
-  local ok = pcall(function()
-    if not (inCombat and protected) then
-      overlay.clip:SetParent(host)
-    end
-    overlay.clip:ClearAllPoints()
-    overlay.clip:SetAllPoints(host)
-    local strata = read(host.GetFrameStrata, host)
-    if type(strata) == "string" and overlay.clip.SetFrameStrata then
-      overlay.clip:SetFrameStrata(strata)
-    end
-    local level = read(host.GetFrameLevel, host)
-    if type(level) == "number" then
-      overlay.clip:SetFrameLevel(level + 2)
-    end
-  end)
+  local ok = pcall(applyBuild, host, inCombat, protected)
   if not ok then return nil end
   overlay.host = host
+  overlay.geoFill, overlay.geoOrient, overlay.geoHostRev, overlay.geoSegRev, overlay.geoSpan = nil, nil, nil, nil, nil
   return overlay
 end
 
 local function hide()
   if overlay then overlay.clip:Hide() end
+end
+
+local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost)
+  if o.geoFill ~= fill or o.geoOrient ~= orient or o.geoHostRev ~= hostRev
+    or o.geoSegRev ~= segRev or o.geoSpan ~= spanSize then
+    o.geoFill, o.geoOrient, o.geoHostRev, o.geoSegRev, o.geoSpan = fill, orient, hostRev, segRev, spanSize
+    o.bar:ClearAllPoints()
+    if o.bar.SetOrientation then o.bar:SetOrientation(orient) end
+    if o.bar.SetReverseFill then o.bar:SetReverseFill(segRev) end
+    if orient == "VERTICAL" then
+      local fillEdge = hostRev and "BOTTOM" or "TOP"
+      local barEdge = segRev and "TOP" or "BOTTOM"
+      o.bar:SetPoint(barEdge .. "LEFT", fill, fillEdge .. "LEFT")
+      o.bar:SetPoint(barEdge .. "RIGHT", fill, fillEdge .. "RIGHT")
+      o.bar:SetHeight(spanSize)
+    else
+      local fillEdge = hostRev and "LEFT" or "RIGHT"
+      local barEdge = segRev and "RIGHT" or "LEFT"
+      o.bar:SetPoint("TOP" .. barEdge, fill, "TOP" .. fillEdge)
+      o.bar:SetPoint("BOTTOM" .. barEdge, fill, "BOTTOM" .. fillEdge)
+      o.bar:SetWidth(spanSize)
+    end
+  end
+  o.bar:SetMinMaxValues(0, UnitPowerMax("player", MANA))
+  o.bar:SetValue(cost)
 end
 
 local function show(cost)
@@ -121,26 +149,8 @@ local function show(cost)
   local hostRev = read(host.GetReverseFill, host) == true
   local segRev = (isRetail() ~= hostRev)
   local span = orient == "VERTICAL" and read(host.GetHeight, host) or read(host.GetWidth, host)
-  local ok = pcall(function()
-    o.bar:ClearAllPoints()
-    if o.bar.SetOrientation then o.bar:SetOrientation(orient) end
-    if o.bar.SetReverseFill then o.bar:SetReverseFill(segRev) end
-    if orient == "VERTICAL" then
-      local fillEdge = hostRev and "BOTTOM" or "TOP"
-      local barEdge = segRev and "TOP" or "BOTTOM"
-      o.bar:SetPoint(barEdge .. "LEFT", fill, fillEdge .. "LEFT")
-      o.bar:SetPoint(barEdge .. "RIGHT", fill, fillEdge .. "RIGHT")
-      o.bar:SetHeight(type(span) == "number" and span > 0 and span or 100)
-    else
-      local fillEdge = hostRev and "LEFT" or "RIGHT"
-      local barEdge = segRev and "RIGHT" or "LEFT"
-      o.bar:SetPoint("TOP" .. barEdge, fill, "TOP" .. fillEdge)
-      o.bar:SetPoint("BOTTOM" .. barEdge, fill, "BOTTOM" .. fillEdge)
-      o.bar:SetWidth(type(span) == "number" and span > 0 and span or 100)
-    end
-    o.bar:SetMinMaxValues(0, UnitPowerMax("player", MANA))
-    o.bar:SetValue(cost)
-  end)
+  local spanSize = type(span) == "number" and span > 0 and span or 100
+  local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost)
   if ok then o.clip:Show() else hide() end
 end
 

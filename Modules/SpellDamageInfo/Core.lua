@@ -65,6 +65,7 @@ end
 --               text = the description }
 local parsedCache = {}
 local overrideMemo = {} -- [base spellID] = the last readable override, while the client withholds it
+local sealCast = { id = nil, at = 0, duration = 0, isSeal = {}, memoActive = false, memoId = 0, checkedAt = nil, cachedId = nil }
 
 local function resolveOverride(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
@@ -87,8 +88,10 @@ local function resolveOverride(spellID)
 end
 
 local function clearCache()
-  for k in pairs(parsedCache) do parsedCache[k] = nil end
+  for _, entry in pairs(parsedCache) do entry.due = 0 end
   for k in pairs(overrideMemo) do overrideMemo[k] = nil end
+  for k in pairs(sealCast.isSeal) do sealCast.isSeal[k] = nil end
+  sealCast.checkedAt = nil
   if ns._clearConsumables then ns._clearConsumables() end
   if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
 end
@@ -184,7 +187,7 @@ local function getEntry(spellID)
   if not spellID then return nil end
   if PLAIN_WEAPON_ATTACKS[spellID] then return PLAIN_WEAPON_ATTACKS[spellID], spellID end
   local entry = parsedCache[spellID]
-  if entry and entry.due and textClock() < entry.due then return entry, spellID end
+  if entry and entry.due and entry.due > 0 and textClock() < entry.due then return entry, spellID end
   -- over budget: nothing is looked at until the next refresh (a text is not even asked for)
   if parseBudget and parseBudget <= 0 then
     parseDeferred = true
@@ -658,7 +661,6 @@ end
 -- The seal on the player now. The seal's buff has the seal's own spell id, so the player's buffs
 -- are read and the first one whose description is a seal's is it. Where the client will not say
 -- (a secret aura), the last seal the player cast stands in until it would have run out.
-local sealCast = { id = nil, at = 0, duration = 0 }
 
 local function now()
   if type(GetTime) ~= "function" then return nil end
@@ -689,19 +691,49 @@ local function buffSpellID(i)
 end
 
 local function activeSeal()
+  if sealCast.memoActive and sealCast.checkedAt == sealCast.memoId then
+    return sealCast.cachedId
+  end
   local unreadable = false
+  local found
   for i = 1, 40 do
     local id, done, secret = buffSpellID(i)
     if secret then unreadable = true end
     if done then break end
     if id then
-      local e = getEntry(id)
-      if e and e.isSeal then return id end
+      local eff = resolveOverride(id) or id
+      local isS = sealCast.isSeal[eff]
+      if isS == nil then
+        local entry = parsedCache[eff]
+        if entry and entry.due and entry.due > 0 and textClock() < entry.due then
+          isS = entry.isSeal and true or false
+          sealCast.isSeal[eff] = isS
+        elseif parseBudget and parseBudget <= 0 then
+          if entry then
+            isS = entry.isSeal and true or false
+          else
+            parseDeferred = true
+          end
+        else
+          entry = getEntry(id)
+          if entry then
+            isS = entry.isSeal and true or false
+            sealCast.isSeal[eff] = isS
+          end
+        end
+      end
+      if isS then found = id; break end
     end
   end
-  local t = now()
-  if unreadable and sealCast.id and t and t - sealCast.at < sealCast.duration then return sealCast.id end
-  return nil
+  if not found then
+    local t = now()
+    if unreadable and sealCast.id and t and t - sealCast.at < sealCast.duration then found = sealCast.id end
+  end
+  if sealCast.memoActive then
+    sealCast.checkedAt = sealCast.memoId
+    sealCast.cachedId = found
+  end
+  return found
 end
 ns.ActiveSeal = activeSeal
 
@@ -709,6 +741,7 @@ local function noteSealCast(spellID)
   local e = getEntry(spellID)
   if not e or not e.isSeal then return false end
   sealCast.id, sealCast.at, sealCast.duration = spellID, now() or 0, e.sealDuration or 30
+  sealCast.checkedAt = nil
   return true
 end
 
@@ -951,13 +984,16 @@ end
 -- buttons and the tooltip only: the plates and the kill markers keep asking ns.Compute for what the description says.
 function ns.ComputeOrAverage(spellID, pet)
   local view = ns.Compute(spellID, pet)
-  if view or pet or not db.useHistory or not ns.History then return view end
+  if view or pet or not db.useHistory or not ns.History then
+    local eff = (not isSecret(spellID) and type(spellID) == "number") and (overrideMemo[spellID] or spellID) or spellID
+    return view, eff
+  end
   local entry, effectiveID = getEntry(spellID)
-  if not entry or entry.show ~= nil then return nil end
+  if not entry or entry.show ~= nil then return nil, effectiveID end
   local id = effectiveID or spellID
   local average = ns.History.View(id)
   if average and db.button == "dps" then average.castTime = getCastTime(id) or 0 end
-  return average
+  return average, id
 end
 
 -- The damage of the part of a spell that lands at once, as its description states it (no spell power added): the average of
@@ -1060,13 +1096,18 @@ local function stripCooldownClause(t)
   return t
 end
 
-local function itemUseText(itemID)
+local function itemUseText(itemID, tooltipData)
   if isSecret(itemID) or type(itemID) ~= "number" then return nil end
   local memo = itemTextMemo[itemID]
   if memo ~= nil then return memo ~= "" and memo or nil end
-  if type(C_TooltipInfo) ~= "table" or type(C_TooltipInfo.GetHyperlink) ~= "function" then return nil end
-  local ok, data = pcall(C_TooltipInfo.GetHyperlink, "item:" .. tostring(itemID))
-  if not ok or isSecret(data) or type(data) ~= "table" or isSecret(data.lines) or type(data.lines) ~= "table" then return nil end
+  local data = (type(tooltipData) == "table" and not isSecret(tooltipData)
+    and type(tooltipData.lines) == "table" and not isSecret(tooltipData.lines)) and tooltipData or nil
+  if not data then
+    if type(C_TooltipInfo) ~= "table" or type(C_TooltipInfo.GetHyperlink) ~= "function" then return nil end
+    local ok, fetched = pcall(C_TooltipInfo.GetHyperlink, "item:" .. tostring(itemID))
+    if not ok or isSecret(fetched) or type(fetched) ~= "table" or isSecret(fetched.lines) or type(fetched.lines) ~= "table" then return nil end
+    data = fetched
+  end
   local out, cacheable, shown = {}, true, 0
   for _, line in ipairs(data.lines) do
     if type(line) ~= "table" or isSecret(line) then
@@ -1092,11 +1133,29 @@ local function itemUseText(itemID)
   end
   local joined = table.concat(out, "\n")
   if joined ~= "" then
+    if itemTextMemo[itemID] == nil and ns._core then
+      local count = (ns._core.itemTextCount or 0) + 1
+      if count > 500 then
+        for k in pairs(itemTextMemo) do itemTextMemo[k] = nil end
+        count = 1
+      end
+      ns._core.itemTextCount = count
+    end
     itemTextMemo[itemID] = joined
     return joined
   end
   -- one line is the item's name alone: the tooltip has not built its text yet
-  if cacheable and shown >= 2 then itemTextMemo[itemID] = "" end
+  if cacheable and shown >= 2 then
+    if itemTextMemo[itemID] == nil and ns._core then
+      local count = (ns._core.itemTextCount or 0) + 1
+      if count > 500 then
+        for k in pairs(itemTextMemo) do itemTextMemo[k] = nil end
+        count = 1
+      end
+      ns._core.itemTextCount = count
+    end
+    itemTextMemo[itemID] = ""
+  end
   return nil
 end
 
@@ -1181,7 +1240,10 @@ end
 -- CONSUMABLE_MEMO seconds a spell: it is asked about for every buff the player has, several times a second.
 local consumableMemo = {}
 local CONSUMABLE_MEMO = 30
-function ns._clearConsumables() consumableMemo = {} end
+function ns._clearConsumables()
+  for k in pairs(consumableMemo) do consumableMemo[k] = nil end
+  if ns._core then ns._core.consumableCount = 0 end
+end
 function ns.ComputeConsumable(spellID)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
   local now = textClock()
@@ -1195,10 +1257,13 @@ function ns.ComputeConsumable(spellID)
   local parsed = Parser.ParseItemHeal(text, ns.DescriptionLang())
   local view = parsed and consumableView(parsed) or nil
   local name = spellName(spellID)
-  if consumableMemo[spellID] == nil and next(consumableMemo) ~= nil then
-    local count = 0
-    for _ in pairs(consumableMemo) do count = count + 1 end
-    if count > 300 then consumableMemo = {} end
+  if consumableMemo[spellID] == nil and ns._core then
+    local count = (ns._core.consumableCount or 0) + 1
+    if count > 300 then
+      for k in pairs(consumableMemo) do consumableMemo[k] = nil end
+      count = 1
+    end
+    ns._core.consumableCount = count
   end
   consumableMemo[spellID] = { at = now, view = view or false, name = name }
   return view, name
@@ -1267,6 +1332,18 @@ ns._core = {
   getTargetSpeed = function() return targetSpeed end,
   resetParseBudget = function(n) parseBudget, parseDeferred = n, false end,
   clearParseBudget = function() parseBudget = nil end,
+  itemTextCount = 0,
+  consumableCount = 0,
+  lastRun = -100,
+  beginSealMemo = function()
+    sealCast.memoActive = true
+    sealCast.memoId = sealCast.memoId + 1
+    sealCast.checkedAt = nil
+  end,
+  endSealMemo = function()
+    sealCast.memoActive = false
+    sealCast.checkedAt = nil
+  end,
   isParseDeferred = function() return parseDeferred end,
 }
 
@@ -1543,6 +1620,7 @@ for _, e in ipairs(RESET_EVENTS) do isReset[e] = true end
 
 frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "ADDON_LOADED" then
+    if ns._buttons and ns._buttons.invalidateLabLibraries then ns._buttons.invalidateLabLibraries() end
     if arg1 == ADDON then
       -- switched off in UsefulPlatesAndTooltips: silent
       if BIT.ShouldRun and not BIT.ShouldRun("SpellDamageInfo") then frame:UnregisterAllEvents() return end
@@ -1603,11 +1681,28 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     end
   elseif event == "MODIFIER_STATE_CHANGED" then
     ns.Refresh()
-    if C_Timer and type(C_Timer.After) == "function" then C_Timer.After(0.3, function() ns.Refresh() end) end
+    if C_Timer and type(C_Timer.After) == "function" and not frame._modPending then
+      frame._modPending = true
+      if not frame._modFn then
+        frame._modFn = function()
+          frame._modPending = false
+          ns.Refresh()
+        end
+      end
+      C_Timer.After(0.3, frame._modFn)
+    end
   elseif event == "SPELL_TEXT_UPDATE" then
     if not isSecret(arg1) and type(arg1) == "number" then
-      parsedCache[arg1] = nil
-      if overrideMemo[arg1] then parsedCache[overrideMemo[arg1]] = nil end
+      local e1 = parsedCache[arg1]
+      if e1 then e1.due = 0 end
+      sealCast.isSeal[arg1] = nil
+      local ov = overrideMemo[arg1]
+      if ov then
+        local e2 = parsedCache[ov]
+        if e2 then e2.due = 0 end
+        sealCast.isSeal[ov] = nil
+      end
+      sealCast.checkedAt = nil
     end
     ns.Refresh()
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -1625,6 +1720,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   elseif event == "UNIT_AURA" or event == "UNIT_ATTACK_POWER" or event == "UNIT_RANGED_ATTACK_POWER"
     or event == "UNIT_DAMAGE" or event == "UNIT_ATTACK_SPEED" or event == "UNIT_RANGEDDAMAGE" or event == "UNIT_MAXHEALTH" then
     if not isSecret(arg1) and arg1 == "player" then
+      if event == "UNIT_AURA" then sealCast.checkedAt = nil end
       ns._requestStatUpdate()
     elseif event == "UNIT_ATTACK_SPEED" and not isSecret(arg1) and arg1 == "target" then
       readTargetSpeed()
@@ -1639,7 +1735,17 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     end
     ns.Refresh()
   else
-    if isReset[event] then clearCache() end
+    if event == "UPDATE_SHAPESHIFT_FORM" then
+      weaponStats.form = nil
+      for k in pairs(overrideMemo) do overrideMemo[k] = nil end
+      if isRetail() then
+        for _, entry in pairs(parsedCache) do entry.due = 0 end
+      end
+      sealCast.checkedAt = nil
+      if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
+    elseif isReset[event] then
+      clearCache()
+    end
     if event == "UPDATE_OVERRIDE_ACTIONBAR" or event == "UPDATE_VEHICLE_ACTIONBAR" then
       if ns._buttons then ns._buttons.clearSlotMemo(nil, true); ns._buttons.collect(); ns._buttons.stampChanged() end
     elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" then

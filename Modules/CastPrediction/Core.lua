@@ -63,10 +63,19 @@ local SCHOOL_MASKS = {
 }
 ns.SCHOOL_MASKS = SCHOOL_MASKS
 
+ns._const = {
+    SCHOOL_BITS = { 1, 2, 4, 8, 16, 32, 64 },
+    CHANNEL_AOE = { "target area", "nearby enemies", "all enemies", "zielgebiet", "umkreis" },
+    UNITS = { "target", "focus", "mouseover", "softenemy" },
+    UNITS_MO_LAST = { "target", "focus", "softenemy", "mouseover" },
+}
+
 -- Is every school of the reported mask one of the expected cast's?
 local function schoolMatches(expects, mask)
     local covered = 0
-    for _, bit in ipairs({ 1, 2, 4, 8, 16, 32, 64 }) do
+    local bits = ns._const.SCHOOL_BITS
+    for i = 1, #bits do
+        local bit = bits[i]
         if math.floor(mask / bit) % 2 == 1 and math.floor(expects / bit) % 2 == 1 then covered = covered + bit end
     end
     return covered > 0 and covered == mask
@@ -177,8 +186,13 @@ end
 -- /upt castpred debug, like DoTInfo does.
 local function trace(msg)
     if not settings then return end
-    table.insert(settings.log, string.format("%.1f %s", GetTime(), msg))
-    if #settings.log > CFG.MAX_LOG then table.remove(settings.log, 1) end
+    local log = settings.log
+    log[#log + 1] = string.format("%.1f %s", GetTime(), msg)
+    if #log > CFG.MAX_LOG + 100 then
+        local keep = {}
+        for i = #log - CFG.MAX_LOG + 1, #log do keep[#keep + 1] = log[i] end
+        settings.log = keep
+    end
     if settings.debug then print("|cff888888" .. msg .. "|r") end
 end
 ns.trace = trace
@@ -204,9 +218,16 @@ local function plateToken(unit)
         local token = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
         if not isSecret(token) and type(token) == "string" and token:match("^nameplate%d+$") then return token end
     end
-    for i = 1, 40 do
-        local token = "nameplate" .. i
-        if read(UnitIsUnit, token, unit) == true then return token end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for token in pairs(visible) do
+            if read(UnitIsUnit, token, unit) == true then return token end
+        end
+    else
+        for i = 1, 40 do
+            local token = "nameplate" .. i
+            if read(UnitIsUnit, token, unit) == true then return token end
+        end
     end
 end
 
@@ -489,6 +510,18 @@ local function invalidateView()
 end
 ns.InvalidateView = invalidateView
 
+ns._viewCacheCount = 0
+function ns._storeView(cacheKey, value)
+    if viewCache[cacheKey] == nil then
+        if ns._viewCacheCount >= 500 then
+            for k in pairs(viewCache) do viewCache[k] = nil end
+            ns._viewCacheCount = 0
+        end
+        ns._viewCacheCount = ns._viewCacheCount + 1
+    end
+    viewCache[cacheKey] = value
+end
+
 local function buildView(spellID, channel)
     if isSecret(spellID) or type(spellID) ~= "number" then return false end
     if isRetail() and C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
@@ -510,30 +543,43 @@ local function buildView(spellID, channel)
             name = spellName(spellID), castTime = getCastTime(spellID),
             estimated = true, weapon = true, weaponSheet = wSheet,
         }
-        viewCache[cacheKey] = { view = view, text = "", checked = GetTime() }
+        ns._storeView(cacheKey, { view = view, text = "", checked = GetTime() })
         trace(string.format("SPELL %s (id %d): %d-%d %s (from weapon)", tostring(view.name), spellID,
             math.floor(view.min + 0.5), math.floor(view.max + 0.5), tostring(view.school)))
         return view
     end
+    local core = module._core
+    local resolvedID = (core and type(core.resolveOverride) == "function" and core.resolveOverride(spellID)) or spellID
+    local shared = core and core.parsedCache and core.parsedCache[resolvedID]
     local text = getDescription(spellID)
     if not text then
         requestLoad(spellID)
         -- SpellDamageInfo caches the same description text for its buttons; a spell first met
         -- in combat (its own text unreadable now) may already be readable there.
-        local shared = module._core and module._core.parsedCache and module._core.parsedCache[spellID]
         text = (cached and cached.text) or (shared and shared.text)
         if not text then return false end
     end
     -- A selected enemy does not establish who stands inside a ground/area channel.
     if channel then
         local lower = string.lower(text)
-        for _, phrase in ipairs({ "target area", "nearby enemies", "all enemies", "zielgebiet", "umkreis" }) do
-            if lower:find(phrase, 1, true) then return false end
+        local phrases = ns._const.CHANNEL_AOE
+        for i = 1, #phrases do
+            if lower:find(phrases[i], 1, true) then
+                ns._storeView(cacheKey, { view = false, text = text, checked = GetTime() })
+                return false
+            end
         end
     end
-    local entry = module.Parser.Read(text, module.DescriptionLang and module.DescriptionLang() or nil, isRetail())
+    local entry
+    if shared and shared.text == text then
+        entry = shared
+    else
+        local t0 = BIT.Perf and BIT.Perf.Begin()
+        entry = module.Parser.Read(text, module.DescriptionLang and module.DescriptionLang() or nil, isRetail())
+        if BIT.Perf then BIT.Perf.End("CastPrediction.parse", t0) end
+    end
     if not entry or entry.isSeal or entry.proc or entry.empowered then
-        viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
+        ns._storeView(cacheKey, { view = false, text = text, checked = GetTime() })
         return false
     end
     local view = false
@@ -582,7 +628,7 @@ local function buildView(spellID, channel)
         end
         if parsed and (((parsed.hits and not channel and not parsed.hitTotal)) or parsed.perAttack or parsed.perBlock
             or parsed.perStrike or parsed.every or parsed.first) then
-            viewCache[cacheKey] = { view = false, text = text, checked = GetTime() }
+            ns._storeView(cacheKey, { view = false, text = text, checked = GetTime() })
             return false
         end
         if parsed and (parsed.direct or (channel and parsed.dot)) then
@@ -619,7 +665,7 @@ local function buildView(spellID, channel)
         end
     end
     if cacheable then
-        viewCache[cacheKey] = { view = view, text = text, checked = GetTime() }
+        ns._storeView(cacheKey, { view = view, text = text, checked = GetTime() })
     end
     if view then
         trace(string.format("SPELL %s (id %d): %d-%d %s%s", tostring(view.name), spellID, math.floor(view.min + 0.5),
@@ -687,7 +733,7 @@ local function predictionFor(view, spellID)
     local min, max = view.min * factor, view.max * factor
     local talentPercent = 0
     if ns.Talents and type(ns.Talents.MultiplierFor) == "function" then
-        local okTalents, mult, percent = pcall(ns.Talents.MultiplierFor, view.name, view.school, nil, spellID, view.weaponSheet)
+        local okTalents, mult, percent = pcall(ns.Talents.MultiplierFor, view.name, view.school, nil, spellID, view.weaponSheet, false)
         if okTalents and type(mult) == "number" and mult > 0 then
             min, max = min * mult, max * mult
             talentPercent = type(percent) == "number" and percent or 0
@@ -695,7 +741,7 @@ local function predictionFor(view, spellID)
     end
     local auraPercent = 0
     if ns.Auras and type(ns.Auras.MultiplierFor) == "function" then
-        local okAuras, amult, apercent = pcall(ns.Auras.MultiplierFor, view.name, view.school, nil, spellID)
+        local okAuras, amult, apercent = pcall(ns.Auras.MultiplierFor, view.name, view.school, nil, spellID, false)
         if okAuras and type(amult) == "number" and amult > 0 then
             min, max = min * amult, max * amult
             auraPercent = type(apercent) == "number" and apercent or 0
@@ -876,14 +922,22 @@ local function findRecipient(name)
     local hardTarget = hostileTarget("target")
     -- targetOverMouseover: the mouseover only counts when nothing else has the name.
     local mouseoverLast = settings and settings.targetOverMouseover
-    for _, unit in ipairs(mouseoverLast and { "target", "focus", "softenemy", "mouseover" }
-        or { "target", "focus", "mouseover", "softenemy" }) do
+    local units = mouseoverLast and ns._const.UNITS_MO_LAST or ns._const.UNITS
+    for i = 1, #units do
+        local unit = units[i]
         if unit == "mouseover" and mouseoverLast and found then return found end
         if not (unit == "softenemy" and hardTarget) and not consider(unit) then return nil end
     end
     if found then return found end
-    for i = 1, CFG.MAX_PLATES do
-        if not consider("nameplate" .. i) then return nil end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for unit in pairs(visible) do
+            if not consider(unit) then return nil end
+        end
+    else
+        for i = 1, CFG.MAX_PLATES do
+            if not consider("nameplate" .. i) then return nil end
+        end
     end
     return found
 end
@@ -895,12 +949,21 @@ end
 
 local function findUnitByKey(key)
     if not key then return end
-    for _, unit in ipairs({ "target", "focus", "mouseover", "softenemy" }) do
+    local units = ns._const.UNITS
+    for i = 1, #units do
+        local unit = units[i]
         if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
     end
-    for i = 1, CFG.MAX_PLATES do
-        local unit = "nameplate" .. i
-        if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for unit in pairs(visible) do
+            if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
+        end
+    else
+        for i = 1, CFG.MAX_PLATES do
+            local unit = "nameplate" .. i
+            if read(UnitExists, unit) == true and unitMatchesKey(unit, key) then return unit end
+        end
     end
 end
 
@@ -1001,6 +1064,7 @@ end
 
 -- UNIT_SPELLCAST_START (player). Returns true when a marker now shows for the cast.
 local function onCastStart(castGUID, spellID, channel)
+    if ns._flushDirty then ns._flushDirty() end
     dropCast(nil)
     if isSecret(spellID) or type(spellID) ~= "number" then
         local token = castToken(castGUID)
@@ -1139,6 +1203,7 @@ end
 -- band too (their ratio is inside the tolerated one) but never teach it.
 local function onUnitCombat(unit, action, flag, amount, school)
     if isSecret(action) then return end
+    if not castInProgress and settings.castOnly then return end
     if AVOIDS[action] then
         local key = unitKey(unit)
         if not key then return end
@@ -1155,10 +1220,10 @@ local function onUnitCombat(unit, action, flag, amount, school)
     end
     if not castInProgress or castInProgress.channel or not castInProgress.succeededAt
         or castInProgress.landedAt then return end
-    local key = unitKey(unit)
-    if not key or key ~= castInProgress.key then return end
     local absorbed = action == "ABSORB"
     if action ~= "WOUND" and not absorbed then return end
+    local key = unitKey(unit)
+    if not key or key ~= castInProgress.key then return end
     if isSecret(amount) then
         -- Forever hides the amount but not the school, so no hit ever matched there and a spell that lands with
         -- the cast event (Immolate) kept its marker for the whole projectile grace. A hit of the cast's school on
@@ -1178,7 +1243,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
     if not amount then return end
     local nowHit = GetTime()
     if nowHit - lastCombatAt > CFG.COMBAT_FRAME then
-        combatFrameHits = {}
+        for k in pairs(combatFrameHits) do combatFrameHits[k] = nil end
         lastCombatAt = nowHit
     end
     local mask = number(school)
@@ -1231,8 +1296,13 @@ local function housekeep(now)
             remaining = math.ceil(remaining * (cast.channelHits - 1)) / cast.channelHits
         end
         local total = cast.totalPrediction
-        cast.prediction = { min = total.min * remaining, max = total.max * remaining,
-            value = total.value * remaining }
+        local cp = cast.channelPrediction
+        if not cp then
+            cp = {}
+            cast.channelPrediction = cp
+        end
+        cp.min, cp.max, cp.value = total.min * remaining, total.max * remaining, total.value * remaining
+        cast.prediction = cp
     elseif castInProgress.landedAt then
         if now - castInProgress.landedAt > CFG.LANDED_GRACE then dropCast("impact faded") end
     elseif castInProgress.succeededAt then
@@ -1304,13 +1374,27 @@ end
 local function layoutDamage(markerBar, clip, host)
     if not host then return false end
     local fill = read(host.GetStatusBarTexture, host)
-    clip:ClearAllPoints()
-    clip:SetAllPoints(host)
+    if markerBar._geoHost ~= host then
+        clip:ClearAllPoints()
+        clip:SetAllPoints(host)
+    end
     -- The clip's dimensions use our parent scale even if the health widget has a different scale.
     local width, height = number(read(clip.GetWidth, clip)), number(read(clip.GetHeight, clip))
     if not fill or not width or not height or width <= 0 or height <= 0 then return false end
     local vertical = read(host.GetOrientation, host) == "VERTICAL"
     local reverse = read(host.GetReverseFill, host) == true
+    local top, bottom = 0, 0
+    if not vertical and BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(host) end
+    if markerBar._geoHost == host and markerBar._geoFill == fill
+        and markerBar._geoW == width and markerBar._geoH == height
+        and markerBar._geoVert == vertical and markerBar._geoRev == reverse
+        and markerBar._geoTop == top and markerBar._geoBot == bottom then
+        return true
+    end
+    markerBar._geoHost, markerBar._geoFill = host, fill
+    markerBar._geoW, markerBar._geoH = width, height
+    markerBar._geoVert, markerBar._geoRev = vertical, reverse
+    markerBar._geoTop, markerBar._geoBot = top, bottom
     markerBar:ClearAllPoints()
     markerBar:SetOrientation(vertical and "VERTICAL" or "HORIZONTAL")
     markerBar:SetReverseFill(not reverse)
@@ -1321,10 +1405,6 @@ local function layoutDamage(markerBar, clip, host)
         markerBar:SetHeight(height)
     else
         local edge = reverse and "LEFT" or "RIGHT"
-        -- The native fill is as tall as the bar's frame, which on Blizzard's Camelot frames is taller than the bar the
-        -- player sees (the mask only cuts the fill): the marker, outline included, takes the visible bar's height.
-        local top, bottom = 0, 0
-        if BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(host) end
         markerBar:SetPoint("TOP" .. edge, fill, "TOP" .. edge, 0, -top)
         markerBar:SetPoint("BOTTOM" .. edge, fill, "BOTTOM" .. edge, 0, bottom)
         markerBar:SetWidth(width)
@@ -1612,6 +1692,7 @@ local function attach()
     end
     positionKill()
     appliedSignature = nil
+    ns._layerDirty = true
     return healthBar ~= nil
 end
 
@@ -1624,47 +1705,55 @@ local layerCheckedAt, lastStrata, lastLevel = 0, nil, nil
 -- marks, and counting it pulled them out of the unit frame's layer: Edit Mode keeps a hidden selection frame (MEDIUM,
 -- level 1000) under every Blizzard unit frame whose own art is LOW, and the marks followed it into the strata of the
 -- world map, above the map's art. The frame itself always counts, shown or not.
+ns._layerState = { topStrata = "BACKGROUND", topLevel = 0, visited = 0, sawSecret = false }
+function ns._layerVisitChildren(depth, ok, ...)
+    if not ok then return end
+    local st = ns._layerState
+    local n = select("#", ...)
+    for i = 1, n do
+        if st.visited > 300 then break end
+        ns._layerVisit(select(i, ...), depth + 1)
+    end
+end
+function ns._layerVisit(f, depth)
+    if type(f) ~= "table" then return end
+    local st = ns._layerState
+    st.visited = st.visited + 1
+    if st.visited > 300 then return end
+    if f == markerClip or (BIT.OwnOverlays and BIT.OwnOverlays[f]) then return end
+    if depth > 0 then
+        -- hidden only when the client says so: an unreadable or secret answer counts as shown
+        local okShown, isShown = pcall(f.IsShown, f)
+        if okShown and not isSecret(isShown) and isShown == false then return end
+    end
+    if type(f.IsForbidden) == "function" then
+        local okF, forbidden = pcall(f.IsForbidden, f)
+        if not okF or isSecret(forbidden) or forbidden then return end
+    end
+    local okS, strata = pcall(f.GetFrameStrata, f)
+    local okL, level = pcall(f.GetFrameLevel, f)
+    if okS and okL and not isSecret(strata) and not isSecret(level) and type(strata) == "string" and type(level) == "number" then
+        local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[st.topStrata] or 0
+        if rank > topRank then
+            st.topStrata, st.topLevel = strata, level
+        elseif rank == topRank and level > st.topLevel then
+            st.topLevel = level
+        end
+    else
+        st.sawSecret = true
+    end
+    if depth < 6 and type(f.GetChildren) == "function" then
+        ns._layerVisitChildren(depth, pcall(f.GetChildren, f))
+    end
+end
+
 local function topLayerOf(frame)
     -- A missing custom unit frame must not expand the scan to the whole UI.
     if not frame or frame == UIParent then return end
-    -- Other addons can hang hundreds or thousands of frames under a unit frame over a session;
-    -- stop after 300 so a walk never stalls a frame (Does It Die PR #40).
-    local maxFrames = 300
-    local topStrata, topLevel, visited, sawSecret = "BACKGROUND", 0, 0, false
-    local function visit(f, depth)
-        visited = visited + 1
-        if visited > maxFrames then return end
-        if f == markerClip or (BIT.OwnOverlays and BIT.OwnOverlays[f]) then return end
-        if depth > 0 then
-            -- hidden only when the client says so: an unreadable or secret answer counts as shown
-            local okShown, shown = pcall(f.IsShown, f)
-            if okShown and not isSecret(shown) and shown == false then return end
-        end
-        local ok, forbidden = pcall(function() return f.IsForbidden and f:IsForbidden() end)
-        if not ok or isSecret(forbidden) or forbidden then return end
-        local readOK, strata, level = pcall(function() return f:GetFrameStrata(), f:GetFrameLevel() end)
-        if readOK and not isSecret(strata) and not isSecret(level) and type(strata) == "string" and type(level) == "number" then
-            local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[topStrata] or 0
-            if rank > topRank then
-                topStrata, topLevel = strata, level
-            elseif rank == topRank and level > topLevel then
-                topLevel = level
-            end
-        else
-            sawSecret = true
-        end
-        if depth < 6 then
-            local children = { pcall(f.GetChildren, f) }
-            if children[1] then
-                for i = 2, #children do
-                    if visited > maxFrames then break end
-                    visit(children[i], depth + 1)
-                end
-            end
-        end
-    end
-    visit(frame, 0)
-    return topStrata, topLevel, sawSecret
+    local st = ns._layerState
+    st.topStrata, st.topLevel, st.visited, st.sawSecret = "BACKGROUND", 0, 0, false
+    ns._layerVisit(frame, 0)
+    return st.topStrata, st.topLevel, st.sawSecret
 end
 
 local function updateLayering(now)
@@ -1678,7 +1767,9 @@ local function updateLayering(now)
     -- its scale, hiding with it). Once out of combat it moves onto the bar.
     if healthBar and not previewHost and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
         local parent = markerClip.GetParent and markerClip:GetParent()
-        if parent ~= healthBar then pcall(markerClip.SetParent, markerClip, healthBar) end
+        if parent ~= healthBar and pcall(markerClip.SetParent, markerClip, healthBar) then
+            ns._layerDirty = true
+        end
     end
     local strata, level, sawSecret
     if previewHost then
@@ -1687,11 +1778,7 @@ local function updateLayering(now)
     else
         local ok
         ok, strata, level, sawSecret = pcall(topLayerOf, targetHost or healthBar or TargetFrame)
-        if not ok then return end
-        if not strata then
-            layerCheckedAt = now - 0.75 -- nothing to scan yet (the custom frame is hidden): look again soon
-            return
-        end
+        if not ok or not strata then return end
         if BIT.Frames and BIT.Frames.BlizzardFloor then
             strata, level = BIT.Frames.BlizzardFloor(targetHost or healthBar or TargetFrame, strata, level)
         end
@@ -1701,14 +1788,23 @@ local function updateLayering(now)
             level = math.min(level + 1000, 9980)
         end
     end
-    for i, frame in ipairs({ markerClip, marker, fillLayer, outlineLayer, labelLayer, killWindow, killBar }) do
-        frame:SetFrameStrata(strata)
-        frame:SetFrameLevel(math.min(level + i, 9999))
-    end
-    if strata ~= lastStrata or level ~= lastLevel then
-        lastStrata, lastLevel = strata, level
-        trace(string.format("LAYER target frame top is %s/%d%s", tostring(strata), tonumber(level) or 0,
-            sawSecret and " (secret layer margin)" or ""))
+    if strata ~= lastStrata or level ~= lastLevel or ns._layerDirty then
+        ns._layerDirty = false
+        local frames = ns._targetLayerFrames
+        if not frames then
+            frames = { markerClip, marker, fillLayer, outlineLayer, labelLayer, killWindow, killBar }
+            ns._targetLayerFrames = frames
+        end
+        for i = 1, #frames do
+            local f = frames[i]
+            f:SetFrameStrata(strata)
+            f:SetFrameLevel(math.min(level + i, 9999))
+        end
+        if strata ~= lastStrata or level ~= lastLevel then
+            lastStrata, lastLevel = strata, level
+            trace(string.format("LAYER target frame top is %s/%d%s", tostring(strata), tonumber(level) or 0,
+                sawSecret and " (secret layer margin)" or ""))
+        end
     end
 end
 
@@ -1722,23 +1818,43 @@ local function labelFontPath()
     return STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 end
 
+ns._appliedLook = {}
 local function applyAppearance(state)
     if not settings then return end
-    local parts = {}
-    for _, key in ipairs({ "fillColor", "fillOpacity", "outlineStyle", "outlineColor",
-        "outlineOpacity", "pulseOutline", "showKillIcon", "killIcon", "showKillSpellIcon", "showLabel", "labelMode", "labelPosition",
-        "labelSize", "labelColor", "killIconSize", "killIconPosition", "killIconOffsetX", "killIconOffsetY",
-        "castTexture", "channelTexture", "finisherTexture",
-        "finisherColor", "finisherOpacity" }) do
-        parts[#parts + 1] = tostring(settings[key])
+    local s = settings
+    local school = state and state.school
+    local chan = state and state.channel
+    local prev = state and state.preview
+    local sid = state and state.spellID
+    local app = ns._appliedLook
+    if appliedSignature ~= nil
+        and app.fillColor == s.fillColor and app.fillOpacity == s.fillOpacity
+        and app.outlineStyle == s.outlineStyle and app.outlineColor == s.outlineColor
+        and app.outlineOpacity == s.outlineOpacity and app.pulseOutline == s.pulseOutline
+        and app.showKillIcon == s.showKillIcon and app.killIcon == s.killIcon
+        and app.showKillSpellIcon == s.showKillSpellIcon and app.showLabel == s.showLabel
+        and app.labelMode == s.labelMode and app.labelPosition == s.labelPosition
+        and app.labelSize == s.labelSize and app.labelColor == s.labelColor
+        and app.killIconSize == s.killIconSize and app.killIconPosition == s.killIconPosition
+        and app.killIconOffsetX == s.killIconOffsetX and app.killIconOffsetY == s.killIconOffsetY
+        and app.castTexture == s.castTexture and app.channelTexture == s.channelTexture
+        and app.finisherTexture == s.finisherTexture and app.finisherColor == s.finisherColor
+        and app.finisherOpacity == s.finisherOpacity
+        and app.school == school and app.chan == chan and app.prev == prev and app.sid == sid then
+        return
     end
-    parts[#parts + 1] = tostring(state and state.school)
-    parts[#parts + 1] = tostring(state and state.channel)
-    parts[#parts + 1] = tostring(state and state.preview)
-    parts[#parts + 1] = tostring(state and state.spellID)
-    local signature = table.concat(parts, "|")
-    if signature == appliedSignature then return end
-    appliedSignature = signature
+    appliedSignature = true
+    app.fillColor, app.fillOpacity = s.fillColor, s.fillOpacity
+    app.outlineStyle, app.outlineColor, app.outlineOpacity = s.outlineStyle, s.outlineColor, s.outlineOpacity
+    app.pulseOutline = s.pulseOutline
+    app.showKillIcon, app.killIcon, app.showKillSpellIcon = s.showKillIcon, s.killIcon, s.showKillSpellIcon
+    app.showLabel, app.labelMode, app.labelPosition = s.showLabel, s.labelMode, s.labelPosition
+    app.labelSize, app.labelColor = s.labelSize, s.labelColor
+    app.killIconSize, app.killIconPosition = s.killIconSize, s.killIconPosition
+    app.killIconOffsetX, app.killIconOffsetY = s.killIconOffsetX, s.killIconOffsetY
+    app.castTexture, app.channelTexture = s.castTexture, s.channelTexture
+    app.finisherTexture, app.finisherColor, app.finisherOpacity = s.finisherTexture, s.finisherColor, s.finisherOpacity
+    app.school, app.chan, app.prev, app.sid = school, chan, prev, sid
 
     paintDamage(fillTex, settings.fillColor, settings.fillOpacity, state)
 
@@ -1822,7 +1938,10 @@ local function playFlash()
 end
 ns.playFlash = playFlash
 
+ns._displayShown = true
 local function hideAll()
+    if not ns._displayShown then return end
+    ns._displayShown = false
     marker:Hide()
     markerClip:Hide()
     labelLayer:Hide()
@@ -1832,6 +1951,7 @@ end
 -- Draws one marker. damage may be plain (preview); maxHealth and health may be secret: they only
 -- ever go into StatusBar min/max, never into Lua math. The kill icon compares the LOWEST end of
 -- the range (a lethal cue must not lie: only damage the spell is certain to reach counts).
+ns._drawState = {}
 local function drawMarker(damage, maxHealth, health, state)
     local killValue = number(state.min) or damage
     if not layoutDamage(marker, markerClip, healthBar) then
@@ -1846,11 +1966,18 @@ local function drawMarker(damage, maxHealth, health, state)
     end
     setKillValue(killBar, health, killValue, killWindow, killIcon, dotLethal or 0)
     applyAppearance(state)
+    ns._displayShown = true
     markerClip:SetShown(settings.showMarker)
     marker:SetShown(settings.showMarker)
     labelLayer:SetShown(settings.showMarker)
     killWindow:SetShown(settings.showKillIcon and state.kill ~= false)
-    label:SetText(labelText(state, maxHealth))
+    if settings.showLabel then
+        local text = labelText(state, maxHealth)
+        if text ~= ns._lastLabelText then
+            ns._lastLabelText = text
+            label:SetText(text)
+        end
+    end
     return true
 end
 
@@ -1878,10 +2005,10 @@ local function updateMarker(now)
     end
     if cast.landedAt then
         local prediction = cast.prediction
-        return drawMarker(prediction.value, UnitHealthMax("target"), UnitHealth("target"), {
-            name = cast.name, min = prediction.min, max = prediction.max,
-            value = prediction.value, school = cast.view.school, spellID = cast.spellID,
-        })
+        local st = ns._drawState
+        st.name, st.min, st.max, st.value = cast.name, prediction.min, prediction.max, prediction.value
+        st.school, st.spellID, st.channel, st.preview, st.dotLethal, st.kill = cast.view.school, cast.spellID, nil, nil, nil, nil
+        return drawMarker(prediction.value, UnitHealthMax("target"), UnitHealth("target"), st)
     end
     if read(UnitExists, "target") ~= true or targetIsDead() then
         hideAll()
@@ -1900,10 +2027,10 @@ local function updateMarker(now)
         return false
     end
     local prediction = cast.prediction
-    return drawMarker(prediction.value, UnitHealthMax("target"), UnitHealth("target"), {
-        name = cast.name, min = prediction.min, max = prediction.max, value = prediction.value,
-        school = cast.view.school, channel = cast.channel, preview = cast.preview, spellID = cast.spellID,
-    })
+    local st = ns._drawState
+    st.name, st.min, st.max, st.value = cast.name, prediction.min, prediction.max, prediction.value
+    st.school, st.channel, st.preview, st.spellID, st.dotLethal, st.kill = cast.view.school, cast.channel, cast.preview, cast.spellID, nil, nil
+    return drawMarker(prediction.value, UnitHealthMax("target"), UnitHealth("target"), st)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1933,22 +2060,23 @@ local function frameUnit(frame)
     return not isSecret(unit) and type(unit) == "string" and unit or nil
 end
 
+function ns._collectPoolEntry(out, candidate, unit)
+    if type(candidate) ~= "table" then return end
+    unit = unit or frameUnit(candidate)
+    local bar = frameHealthBar(candidate)
+    if unit and bar and (unit:match("^party%d+$") or unit:match("^raid%d+$")) then
+        out[#out + 1] = { unit = unit, bar = bar, host = candidate }
+    end
+end
+
 local function collectPool(pool, out)
     if type(pool) ~= "table" then return end
-    local function collect(candidate, unit)
-        if type(candidate) ~= "table" then return end
-        unit = unit or frameUnit(candidate)
-        local bar = frameHealthBar(candidate)
-        if unit and bar and (unit:match("^party%d+$") or unit:match("^raid%d+$")) then
-            out[#out + 1] = { unit = unit, bar = bar, host = candidate }
-        end
-    end
     local objects = type(pool.memberUnitFrames) == "table" and pool.memberUnitFrames
         or type(pool.activeObjects) == "table" and pool.activeObjects
     if objects then
         for key, value in pairs(objects) do
             local unit = type(value) == "table" and frameUnit(value)
-            if unit then collect(value, unit) else collect(key) end
+            if unit then ns._collectPoolEntry(out, value, unit) else ns._collectPoolEntry(out, key) end
         end
     elseif type(pool.EnumerateActive) == "function" then
         local ok, iter, state, seed = pcall(pool.EnumerateActive, pool)
@@ -1957,14 +2085,22 @@ local function collectPool(pool, out)
             for candidate in iter, state, seed do
                 guard = guard + 1
                 if guard > 400 then break end
-                collect(candidate)
+                ns._collectPoolEntry(out, candidate)
             end
         end
     end
 end
 
-local function collectFrameOverlays()
-    local out = {}
+ns._frameOverlayCache = {}
+ns._frameOverlayCacheAt = nil
+local function collectFrameOverlays(now)
+    now = now or GetTime()
+    if ns._frameOverlayCacheAt and now - ns._frameOverlayCacheAt < 1.5 then
+        return ns._frameOverlayCache
+    end
+    ns._frameOverlayCacheAt = now
+    local out = ns._frameOverlayCache
+    for i = #out, 1, -1 do out[i] = nil end
     local host, bar, portrait
     if BIT.Plate and BIT.Plate.UnitFrame then
         host, bar, portrait = BIT.Plate.UnitFrame("focus")
@@ -2048,11 +2184,7 @@ local function keepFrameWidgetsAbove(w, host, now)
     if now - w.layerAt < 1 and w.layerHost == host then return end
     w.layerAt, w.layerHost = now, host
     local ok, strata, level, sawSecret = pcall(topLayerOf, host)
-    if not ok then return end
-    if not strata then
-        w.layerAt = now - 0.75 -- nothing to scan yet: look again soon
-        return
-    end
+    if not ok or not strata then return end
     if BIT.Frames and BIT.Frames.BlizzardFloor then
         strata, level = BIT.Frames.BlizzardFloor(host, strata, level)
     end
@@ -2060,32 +2192,45 @@ local function keepFrameWidgetsAbove(w, host, now)
         if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
         level = math.min(level + 1000, 9980)
     end
-    w.layerStrata = strata
-    for i, frame in ipairs({ w.clip, w.marker, w.labelLayer, w.killWindow, w.killBar }) do
-        frame:SetFrameStrata(strata)
-        frame:SetFrameLevel(math.min(level + i + 1, 9999))
+    if strata ~= w.layerStrata or level ~= w.layerLevel or w.layerDirty then
+        w.layerDirty = false
+        w.layerStrata, w.layerLevel = strata, level
+        local frames = w.layerFrames
+        if not frames then
+            frames = { w.clip, w.marker, w.labelLayer, w.killWindow, w.killBar }
+            w.layerFrames = frames
+        end
+        for i = 1, #frames do
+            local f = frames[i]
+            f:SetFrameStrata(strata)
+            f:SetFrameLevel(math.min(level + i + 1, 9999))
+        end
     end
 end
 
 local function hideFrameWidgets(w)
+    if w.hidden then return end
+    w.hidden = true
     w.clip:Hide()
     w.labelLayer:Hide()
     w.killWindow:Hide()
 end
 
+ns._frameState = {}
 local function drawFrameWidgets(w, entry, now)
     local unit, bar = entry.unit, entry.bar
     local cast = shownCast()
     local prediction = cast.prediction
-    local state = {
-        name = cast.name, min = prediction.min, max = prediction.max, value = prediction.value,
-        school = cast.view.school, channel = cast.channel, preview = cast.preview, spellID = cast.spellID,
-    }
+    local state = ns._frameState
+    state.name, state.min, state.max, state.value = cast.name, prediction.min, prediction.max, prediction.value
+    state.school, state.channel, state.preview, state.spellID = cast.view.school, cast.channel, cast.preview, cast.spellID
     -- Hung on the bar itself, as the target marker is: a mark hung on the screen did not draw on the Forever client's unit
     -- frames. A bar cannot be reparented to in combat; the mark then waits on the screen for the end of it.
     if not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
         local okParent, parent = pcall(w.clip.GetParent, w.clip)
-        if okParent and parent ~= bar then pcall(w.clip.SetParent, w.clip, bar) end
+        if okParent and parent ~= bar and pcall(w.clip.SetParent, w.clip, bar) then
+            w.layerDirty = true
+        end
     end
     if not layoutDamage(w.marker, w.clip, bar) then hideFrameWidgets(w); return end
     local barMask = BIT.UI and BIT.UI.BarMask
@@ -2100,60 +2245,112 @@ local function drawFrameWidgets(w, entry, now)
         hideFrameWidgets(w)
         return
     end
-    w.marker:SetMinMaxValues(0, UnitHealthMax(unit))
+    w.hidden = false
+    local maxHP = UnitHealthMax(unit)
+    w.marker:SetMinMaxValues(0, maxHP)
     w.marker:SetValue(prediction.value)
     paintDamage(w.fill, settings.fillColor, settings.fillOpacity, state)
+    local outlineOn = settings.outlineStyle ~= "none"
     local r, g, b, a = colorOf(settings.outlineColor, settings.outlineOpacity)
-    for _, edgeTexture in ipairs(w.edges) do
-        edgeTexture:SetVertexColor(r, g, b, a)
-        edgeTexture:SetShown(settings.outlineStyle ~= "none")
+    if w.outR ~= r or w.outG ~= g or w.outB ~= b or w.outA ~= a or w.outOn ~= outlineOn then
+        w.outR, w.outG, w.outB, w.outA, w.outOn = r, g, b, a, outlineOn
+        for i = 1, #w.edges do
+            local edgeTexture = w.edges[i]
+            edgeTexture:SetVertexColor(r, g, b, a)
+            edgeTexture:SetShown(outlineOn)
+        end
     end
     w.clip:SetShown(settings.showMarker)
     w.marker:SetShown(settings.showMarker)
-    w.labelLayer:ClearAllPoints()
-    w.labelLayer:SetAllPoints(bar)
-    w.label:ClearAllPoints()
-    w.label:SetFont(labelFontPath(), settings.labelSize, "OUTLINE")
-    w.label:SetTextColor(colorOf(settings.labelColor))
-    if settings.labelPosition == "center" then
-        w.label:SetPoint("CENTER", bar, "CENTER")
-    elseif settings.labelPosition == "right" then
-        w.label:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
-    else
-        w.label:SetPoint("RIGHT", bar, "LEFT", -6, 0)
+    if w.labelBar ~= bar or w.labelPos ~= settings.labelPosition
+        or w.labelSize ~= settings.labelSize or w.labelColor ~= settings.labelColor then
+        w.labelBar, w.labelPos = bar, settings.labelPosition
+        w.labelSize, w.labelColor = settings.labelSize, settings.labelColor
+        w.labelLayer:ClearAllPoints()
+        w.labelLayer:SetAllPoints(bar)
+        w.label:ClearAllPoints()
+        w.label:SetFont(labelFontPath(), settings.labelSize, "OUTLINE")
+        w.label:SetTextColor(colorOf(settings.labelColor))
+        if settings.labelPosition == "center" then
+            w.label:SetPoint("CENTER", bar, "CENTER")
+        elseif settings.labelPosition == "right" then
+            w.label:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+        else
+            w.label:SetPoint("RIGHT", bar, "LEFT", -6, 0)
+        end
     end
-    w.label:SetText(labelText(state, UnitHealthMax(unit)))
+    if settings.showLabel then
+        local text = labelText(state, maxHP)
+        if text ~= w.lastLabelText then
+            w.lastLabelText = text
+            w.label:SetText(text)
+        end
+    end
     w.labelLayer:SetShown(settings.showMarker and settings.showLabel)
 
-    positionFrameKill(w.killWindow, bar, entry.portrait or entry.host)
-    local icon = findById(KILL_ICONS, settings.killIcon)
-    w.killIcon:SetTexture((settings.showKillSpellIcon and spellTexture(cast.spellID)) or icon.path)
+    local portraitAnchor = entry.portrait or entry.host
+    if w.killBarRef ~= bar or w.killAnchor ~= portraitAnchor
+        or w.killPos ~= settings.killIconPosition
+        or w.killOX ~= settings.killIconOffsetX or w.killOY ~= settings.killIconOffsetY then
+        w.killBarRef, w.killAnchor = bar, portraitAnchor
+        w.killPos, w.killOX, w.killOY = settings.killIconPosition, settings.killIconOffsetX, settings.killIconOffsetY
+        positionFrameKill(w.killWindow, bar, portraitAnchor)
+    end
+    local iconPath = (settings.showKillSpellIcon and spellTexture(cast.spellID)) or findById(KILL_ICONS, settings.killIcon).path
+    if w.killIconPath ~= iconPath then
+        w.killIconPath = iconPath
+        w.killIcon:SetTexture(iconPath)
+    end
     local size = settings.killIconSize
-    w.killWindow:SetSize(size, size)
-    w.killBar:SetSize(CFG.KILL_BAR_LENGTH, size)
-    w.killIcon:SetSize(size, size)
+    if w.killSize ~= size then
+        w.killSize = size
+        w.killWindow:SetSize(size, size)
+        w.killBar:SetSize(CFG.KILL_BAR_LENGTH, size)
+        w.killIcon:SetSize(size, size)
+    end
     setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value)
     w.killWindow:SetShown(settings.showKillIcon)
 end
 
-local function refreshFrameOverlays(now, recipient)
+ns._seenFrameBars = {}
+ns._frameOverlaysShown = false
+local function hideAllFrameOverlays()
+    if not ns._frameOverlaysShown then return end
+    ns._frameOverlaysShown = false
     for _, w in pairs(frameWidgets) do hideFrameWidgets(w) end
-    if previewHost or previewState then return end
-    if not shownCast() or not recipient or targetKnownDead(recipient) then return end
-    for _, entry in ipairs(collectFrameOverlays()) do
+end
+
+local function refreshFrameOverlays(now, recipient)
+    if not settings.showFocusFrame and not settings.showPartyFrames and not settings.showRaidFrames then
+        return hideAllFrameOverlays()
+    end
+    if previewHost or previewState or not shownCast() or not recipient or targetKnownDead(recipient) then
+        return hideAllFrameOverlays()
+    end
+    local seen = ns._seenFrameBars
+    for k in pairs(seen) do seen[k] = nil end
+    local anyShown = false
+    local entries = collectFrameOverlays(now)
+    for i = 1, #entries do
+        local entry = entries[i]
         local unit = entry.unit
         local enabled = unit == "focus" and settings.showFocusFrame
             or unit:match("^raid%d+$") and settings.showRaidFrames
             or unit:match("^party%d+$") and settings.showPartyFrames
-        local sameUnit = read(UnitIsUnit, unit, recipient) == true
         if enabled and (not entry.host or read(entry.host.IsVisible, entry.host) ~= false)
-            and sameUnit
+            and read(UnitIsUnit, unit, recipient) == true
             and not (BIT.Frames and BIT.Frames.CoveredByWorldMap
                 and BIT.Frames.CoveredByWorldMap(entry.host or entry.bar, frameWidgets[entry.bar] and frameWidgets[entry.bar].layerStrata)) then
             local w = frameWidgets[entry.bar] or createFrameWidgets(entry.bar)
+            seen[entry.bar] = true
+            anyShown = true
             drawFrameWidgets(w, entry, now)
         end
     end
+    for bar, w in pairs(frameWidgets) do
+        if not seen[bar] then hideFrameWidgets(w) end
+    end
+    ns._frameOverlaysShown = anyShown
 end
 
 ---------------------------------------------------------------------------------------------
@@ -2213,22 +2410,35 @@ local function createPlateWidgets(plate, healthBar)
     return w
 end
 
-local function plateStyleSignature()
-    return table.concat({ tostring(settings.plateFillColor), tostring(settings.plateFillOpacity),
-        tostring(settings.plateOutlineStyle), tostring(settings.plateOutlineColor), tostring(settings.plateOutlineOpacity),
-        tostring(settings.nameplateMode), tostring(settings.plateIconSize), tostring(settings.plateIconPosition),
-        tostring(settings.plateIconOffsetX), tostring(settings.plateIconOffsetY), tostring(settings.castTexture),
-        tostring(settings.showKillSpellIcon), tostring(settings.killIcon),
-        tostring(settings.channelTexture), tostring(settings.finisherTexture), tostring(settings.finisherColor),
-        tostring(settings.finisherOpacity) }, "|")
-end
-
 local function applyPlateStyle(w, state)
-    local signature = plateStyleSignature() .. ":" .. tostring(state and state.school)
-        .. ":" .. tostring(state and state.channel) .. ":" .. tostring(state and state.preview)
-        .. ":" .. tostring(state and state.spellID)
-    if w.signature == signature then return end
-    w.signature = signature
+    local s = settings
+    local school = state and state.school
+    local chan = state and state.channel
+    local prev = state and state.preview
+    local sid = state and state.spellID
+    if w.signature ~= nil
+        and w.stFillColor == s.plateFillColor and w.stFillOp == s.plateFillOpacity
+        and w.stOutStyle == s.plateOutlineStyle and w.stOutColor == s.plateOutlineColor
+        and w.stOutOp == s.plateOutlineOpacity and w.stMode == s.nameplateMode
+        and w.stIconSize == s.plateIconSize and w.stIconPos == s.plateIconPosition
+        and w.stOX == s.plateIconOffsetX and w.stOY == s.plateIconOffsetY
+        and w.stCastTex == s.castTexture and w.stSpellIcon == s.showKillSpellIcon
+        and w.stKillIcon == s.killIcon and w.stChanTex == s.channelTexture
+        and w.stFinTex == s.finisherTexture and w.stFinColor == s.finisherColor
+        and w.stFinOp == s.finisherOpacity
+        and w.stSchool == school and w.stChan == chan and w.stPrev == prev and w.stSid == sid then
+        return
+    end
+    w.signature = true
+    w.stFillColor, w.stFillOp = s.plateFillColor, s.plateFillOpacity
+    w.stOutStyle, w.stOutColor, w.stOutOp = s.plateOutlineStyle, s.plateOutlineColor, s.plateOutlineOpacity
+    w.stMode = s.nameplateMode
+    w.stIconSize, w.stIconPos = s.plateIconSize, s.plateIconPosition
+    w.stOX, w.stOY = s.plateIconOffsetX, s.plateIconOffsetY
+    w.stCastTex, w.stSpellIcon, w.stKillIcon = s.castTexture, s.showKillSpellIcon, s.killIcon
+    w.stChanTex, w.stFinTex = s.channelTexture, s.finisherTexture
+    w.stFinColor, w.stFinOp = s.finisherColor, s.finisherOpacity
+    w.stSchool, w.stChan, w.stPrev, w.stSid = school, chan, prev, sid
     paintDamage(w.fill, settings.plateFillColor, settings.plateFillOpacity, state)
     local or_, og, ob, oa = colorOf(settings.plateOutlineColor, settings.plateOutlineOpacity)
     for _, texture in ipairs(w.edges) do
@@ -2354,19 +2564,33 @@ local function findTargetPlate(unit)
     if type(plate) == "table" then return plate end
     local cast = shownCast()
     if not cast then return nil end
-    for i = 1, CFG.MAX_PLATES do
-        local unit = "nameplate" .. i
-        if read(UnitExists, unit) == true then
-            local key = unitKey(unit)
-            if key and key == cast.key then
-                plate = read(C_NamePlate.GetNamePlateForUnit, unit)
-                if type(plate) == "table" then return plate end
+    local visible = BIT.Plate and BIT.Plate.VisibleUnits
+    if visible then
+        for token in pairs(visible) do
+            if read(UnitExists, token) == true then
+                local key = unitKey(token)
+                if key and key == cast.key then
+                    plate = read(C_NamePlate.GetNamePlateForUnit, token)
+                    if type(plate) == "table" then return plate end
+                end
+            end
+        end
+    else
+        for i = 1, CFG.MAX_PLATES do
+            local token = "nameplate" .. i
+            if read(UnitExists, token) == true then
+                local key = unitKey(token)
+                if key and key == cast.key then
+                    plate = read(C_NamePlate.GetNamePlateForUnit, token)
+                    if type(plate) == "table" then return plate end
+                end
             end
         end
     end
     return nil
 end
 
+ns._plateState = {}
 local function refreshPlates(now, unit)
     wipe(seenPlates)
     local cast = shownCast()
@@ -2393,10 +2617,9 @@ local function refreshPlates(now, unit)
                 local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate, unit)
                 local dotLethal = (BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
                     and BIT.Plate.DotKillDamage(unit, true) or 0
-                local state = {
-                    school = cast.view.school, channel = cast.channel, preview = cast.preview,
-                    spellID = cast.spellID, min = cast.prediction.min, dotLethal = dotLethal,
-                }
+                local state = ns._plateState
+                state.school, state.channel, state.preview = cast.view.school, cast.channel, cast.preview
+                state.spellID, state.min, state.dotLethal = cast.spellID, cast.prediction.min, dotLethal
                 if healthBar then
                     drawPlate(widgetsFor(plate, healthBar), cast.prediction.value, UnitHealthMax(unit),
                         UnitHealth(unit), state)
@@ -2426,19 +2649,35 @@ end
 local ACTION_SLOTS = 180
 
 -- Every direct-damage finisher on the action bars (Eviscerate, Ferocious Bite, a rogue rune's Between the Eyes: any
--- description with a damage row per combo point), as a list of spell ids. SpellDamageInfo already reads the same
--- descriptions for the bar numbers, so whatever it can price is found here, on every class. A finisher that only
--- deals damage over time (Rupture, Rip) or none (Kidney Shot, Slice and Dice) is not one.
+-- description with a damage row per combo point), as a list of spell ids. Reads SpellDamageInfo's parsedCache
+-- passively so unbudgeted Compute() calls never stall a frame; sets pendingParse if any bar spell isn't cached yet.
+ns._finisherSeen = {}
 local function scanFinishers(module)
-    local ids, seen, sawSecret = {}, {}, false
-    if type(module.Compute) ~= "function" then return ids, sawSecret end
+    local ids, seen, sawSecret, sawMissing = {}, ns._finisherSeen, false, false
+    for k in pairs(seen) do seen[k] = nil end
+    local core = module._core
+    local parsedCache = core and core.parsedCache
+    local resolve = core and type(core.resolveOverride) == "function" and core.resolveOverride or nil
+    local hasCompute = type(module.Compute) == "function"
+    if not parsedCache and not hasCompute then return ids, sawSecret, false end
     local function consider(id)
         if isSecret(id) then sawSecret = true; return end
         if type(id) ~= "number" or seen[id] then return end
         seen[id] = true
-        local okView, view = pcall(module.Compute, id, false)
-        local finisher = okView and type(view) == "table" and view.finisher
-        if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+        if parsedCache then
+            local resolved = (resolve and resolve(id)) or id
+            local entry = parsedCache[resolved]
+            if not entry then
+                sawMissing = true
+            else
+                local finisher = entry.finisher
+                if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+            end
+        else
+            local okView, view = pcall(module.Compute, id, false)
+            local finisher = okView and type(view) == "table" and view.finisher
+            if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+        end
     end
     if type(GetActionInfo) == "function" then
         for slot = 1, ACTION_SLOTS do
@@ -2460,7 +2699,7 @@ local function scanFinishers(module)
             for _, id in ipairs(list) do consider(id) end
         end
     end
-    return ids, sawSecret
+    return ids, sawSecret, sawMissing
 end
 
 -- What one finisher would deal at the target's combo points now: min, max, or nil (no points, not priced).
@@ -2475,11 +2714,10 @@ local function finisherDamage(module, id)
 end
 
 local finisherState = { view = { school = "physical" }, prediction = {} }
+ns._finisherCache = { valid = false, at = -math.huge }
 
--- Rebuilds finisherPreview every refresh: set only while the option is on, no real cast is shown, a hostile target
--- carries combo points and SpellDamageInfo can price at least one finisher on the bars at that count. With several
--- (Eviscerate and Between the Eyes, Ferocious Bite), the strongest is shown: the question is whether any of them
--- kills. Attack power is not in a Forever description, so the number is what that finisher deals at least.
+-- Rebuilds finisherPreview when needed: set only while the option is on, no real cast is shown, a hostile target
+-- carries combo points and SpellDamageInfo can price at least one finisher on the bars at that count.
 local function refreshFinisherPreview(now)
     finisherPreview = nil
     if not settings.finisherPreview or castInProgress or previewState or previewHost then return end
@@ -2487,28 +2725,55 @@ local function refreshFinisherPreview(now)
     if not enemyUnit then return end
     local module = sdi()
     if not module or type(module.Compute) ~= "function" then return end
+    local sdiRun = module._lastButtonsRun
     if not finisherScan.dirty and module._buttons and type(module._buttons.changedAt) == "function" then
         local okChanged, changedAt = pcall(module._buttons.changedAt)
         if okChanged and type(changedAt) == "number" and changedAt > finisherScan.at then finisherScan.dirty = true end
     end
-    if finisherScan.dirty and now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY then
-        finisherScan.at, finisherScan.dirty = now, false
-        local ids, sawSecret = scanFinishers(module)
+    local passiveReady = finisherScan.pendingParse and sdiRun ~= nil and sdiRun ~= finisherScan.lastSdiRun
+    if finisherScan.dirty and (passiveReady or now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY) then
+        finisherScan.at = now
+        finisherScan.lastSdiRun = sdiRun
+        local ids, sawSecret, sawMissing = scanFinishers(module)
         if #ids > 0 or not sawSecret or not finisherScan.ids then
             finisherScan.ids = ids
+            ns._finisherCache.valid = false
+        end
+        if sawMissing then
+            finisherScan.pendingParse = true
+            finisherScan.dirty = true
+        else
+            finisherScan.pendingParse = false
+            finisherScan.dirty = false
         end
     end
-    local bestID, bestMin, bestMax, bestValue
-    for _, id in ipairs(finisherScan.ids or {}) do
-        local min, max = finisherDamage(module, id)
-        if min then
-            local value = (settings.estimate == "min" and min) or (settings.estimate == "max" and max) or (min + max) / 2
-            if not bestValue or value > bestValue then bestID, bestMin, bestMax, bestValue = id, min, max, value end
-        end
-    end
-    if not bestID then return end
+    local ids = finisherScan.ids
+    if not ids or #ids == 0 then return end
     local key = unitKey(enemyUnit)
     if not key then return end
+    local cp = read(GetComboPoints, "player", "target")
+    if cp == nil and Enum and Enum.PowerType then cp = read(UnitPower, "player", Enum.PowerType.ComboPoints) end
+    local fc = ns._finisherCache
+    local bestID, bestMin, bestMax, bestValue
+    local cacheMatches = fc.valid and fc.key == key and fc.est == settings.estimate
+        and fc.ids == ids and fc.sdiRun == sdiRun
+        and ((cp ~= nil and fc.cp == cp) or (cp == nil and now - fc.at < 0.25))
+    if cacheMatches then
+        bestID, bestMin, bestMax, bestValue = fc.bestID, fc.bestMin, fc.bestMax, fc.bestValue
+    else
+        for i = 1, #ids do
+            local id = ids[i]
+            local min, max = finisherDamage(module, id)
+            if min then
+                local value = (settings.estimate == "min" and min) or (settings.estimate == "max" and max) or (min + max) / 2
+                if not bestValue or value > bestValue then bestID, bestMin, bestMax, bestValue = id, min, max, value end
+            end
+        end
+        fc.valid, fc.at, fc.key, fc.cp = true, now, key, cp
+        fc.est, fc.ids, fc.sdiRun = settings.estimate, ids, sdiRun
+        fc.bestID, fc.bestMin, fc.bestMax, fc.bestValue = bestID, bestMin, bestMax, bestValue
+    end
+    if not bestID then return end
     local name = spellName(bestID) or "?"
     local prediction = finisherState.prediction
     prediction.min, prediction.max, prediction.value = bestMin, bestMax, bestValue
@@ -2521,8 +2786,28 @@ end
 -- Refresh loop (DoTInfo's pattern): the OnUpdate tick redraws; errors are reported once
 ---------------------------------------------------------------------------------------------
 
+function ns._flushDirty()
+    if ns._dirtyView then
+        ns._dirtyView = false
+        invalidateView()
+    end
+    if ns._dirtyWeapon then
+        ns._dirtyWeapon = false
+        ns._weapon.read(true)
+    end
+    if ns._dirtyTalents then
+        ns._dirtyTalents = false
+        if ns.Talents then ns.Talents.Invalidate() end
+    end
+    if ns._dirtyAuras then
+        ns._dirtyAuras = false
+        if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate() end
+    end
+end
+
 local reportedErrors = {}
 local function refresh()
+    ns._flushDirty()
     local now = GetTime()
     housekeep(now)
     refreshFinisherPreview(now)
@@ -2633,6 +2918,8 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+pcall(frame.RegisterUnitEvent, frame, "UNIT_POWER_UPDATE", "player")
 for _, event in ipairs({ "UNIT_AURA", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED",
     "SPELL_TEXT_UPDATE", "SPELL_DATA_LOAD_RESULT", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED",
     "ACTIONBAR_SLOT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
@@ -2646,7 +2933,6 @@ pcall(frame.RegisterUnitEvent, frame, "UNIT_RANGED_ATTACK_POWER", "player")
 -- Never register COMBAT_LOG_EVENT_UNFILTERED: Forever forbids it and shows a "blocked" popup.
 
 frame:SetScript("OnEvent", function(self, event, ...)
-    keyMemoAt = nil -- an event may have changed who is where: no key read before it is trusted
     if event == "ADDON_LOADED" then
         if ... ~= ADDON_NAME then return end
         if BIT.ShouldRun and not BIT.ShouldRun("CastPrediction") then
@@ -2664,23 +2950,28 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif not settings then
         return
 
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        keyMemoAt = nil
+        ns._frameOverlayCacheAt = nil
+
     elseif event == "PLAYER_ENTERING_WORLD" then
+        keyMemoAt = nil
+        ns._frameOverlayCacheAt = nil
+        ns._finisherCache.valid = false
         dropCast("loading screen")
         wipe(recipients)
         wipe(plateKeys)
-        invalidateView()
-        ns._weapon.read(true)
-        if ns.Talents then ns.Talents.Invalidate() end
+        ns._dirtyView, ns._dirtyWeapon, ns._dirtyTalents, ns._dirtyAuras = true, true, true, true
         safeRefresh()
 
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-        invalidateView()
-        ns._weapon.read(true)
-        if ns.Talents then ns.Talents.Invalidate() end
+        ns._finisherCache.valid = false
+        ns._dirtyView, ns._dirtyWeapon, ns._dirtyTalents, ns._dirtyAuras = true, true, true, true
         dropCast("specialization changed")
         safeRefresh()
 
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+        keyMemoAt = nil
         local token = ...
         if isSecret(token) or type(token) ~= "string" then return end
         local old = plateKeys[token]
@@ -2693,19 +2984,28 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
         safeRefresh()
 
+    elseif event == "UNIT_POWER_UPDATE" then
+        local _, powerType = ...
+        if not isSecret(powerType) and powerType == "COMBO_POINTS" then
+            ns._finisherCache.valid = false
+        end
+
     elseif event == "UNIT_AURA" then
         local unit = ...
         if not isSecret(unit) and unit == "player" then
-            invalidateView()
-            if not (BIT.InCombat and BIT.InCombat()) then ns._weapon.read(true) end
+            ns._dirtyView = true
+            if not (BIT.InCombat and BIT.InCombat()) then ns._dirtyWeapon = true end
+            if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate("player") end
+        elseif not isSecret(unit) and unit == "target" then
+            if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate("target") end
         end
 
     elseif event == "UNIT_DAMAGE" or event == "UNIT_RANGEDDAMAGE" or event == "UNIT_ATTACK_SPEED"
         or event == "UNIT_ATTACK_POWER" or event == "UNIT_RANGED_ATTACK_POWER" then
         local unit = ...
         if not isSecret(unit) and unit == "player" then
-            invalidateView()
-            ns._weapon.read(true)
+            ns._dirtyView = true
+            ns._dirtyWeapon = true
         end
 
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
@@ -2715,16 +3015,19 @@ frame:SetScript("OnEvent", function(self, event, ...)
         or event == "SPELL_TEXT_UPDATE" or event == "SPELL_DATA_LOAD_RESULT" or event == "SPELLS_CHANGED"
         or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "UPDATE_SHAPESHIFT_FORM" then
         if event == "PLAYER_REGEN_ENABLED" and not previewHost then attach() end
-        invalidateView()
+        ns._dirtyView = true
         if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
             or event == "UPDATE_SHAPESHIFT_FORM" then
-            ns._weapon.read(true)
+            ns._dirtyWeapon = true
         end
         finisherScan.dirty = true
-        if ns.Talents and (event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
-            or event == "TRAIT_CONFIG_UPDATED") then ns.Talents.Invalidate() end
+        if event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
+            or event == "TRAIT_CONFIG_UPDATED" then ns._dirtyTalents = true end
 
     elseif event == "PLAYER_TARGET_CHANGED" then
+        keyMemoAt = nil
+        ns._finisherCache.valid = false
+        if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate("target") end
         if not previewHost and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then attach() end
         dropCast("target changed")
         for _, sent in pairs(recipients) do
@@ -2733,9 +3036,12 @@ frame:SetScript("OnEvent", function(self, event, ...)
         safeRefresh()
 
     elseif event == "PLAYER_FOCUS_CHANGED" then
+        keyMemoAt = nil
         safeRefresh()
 
     elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then
+        keyMemoAt = nil
+        ns._finisherCache.valid = false
         safeRefresh()
 
     elseif event == "UNIT_SPELLCAST_SENT" then
@@ -2790,6 +3096,10 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < CFG.UPDATE_INTERVAL then return end
     sinceUpdate = 0
+    if not castInProgress and not previewState and not previewHost and not settings.finisherPreview
+        and not ns._displayShown and not ns._frameOverlaysShown and not next(seenPlates) then
+        return
+    end
     safeRefresh()
 end)
 if BIT.Perf then BIT.Perf.Watch(frame, "OnEvent", "CastPrediction") end

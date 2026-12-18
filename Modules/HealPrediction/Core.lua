@@ -319,16 +319,25 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     local reversed = plainAsk(healthBar.GetReverseFill, healthBar) == true
     local orientation = ask(healthBar.GetOrientation, healthBar)
     local vertical = not isSecret(orientation) and orientation == "VERTICAL"
-    local signature = width .. ":" .. height .. ":" .. topInset .. ":" .. bottomInset .. ":" .. segmentHeight
-        .. ":" .. tostring(fullHeight) .. ":" .. tostring(hasDirectHeal and true or false) .. ":" .. tostring(hasOthers and true or false)
-        .. ":" .. tostring(reversed) .. ":" .. tostring(db().overheal == true) .. ":" .. tostring(vertical)
+    local overEnabled = db().overheal == true
+    local directFlag = hasDirectHeal and true or false
+    local othersFlag = hasOthers and true or false
     local fill = ask(healthBar.GetStatusBarTexture, healthBar)
     if isSecret(fill) then fill = nil end
     local ownFill = ask(o.bar.GetStatusBarTexture, o.bar)
     if isSecret(ownFill) then ownFill = nil end
     local othersFill = o.others and ask(o.others.bar.GetStatusBarTexture, o.others.bar) or nil
     if isSecret(othersFill) then othersFill = nil end
-    if o.layoutSignature == signature and o.healthFill == fill and o.ownFill == ownFill and o.othersFill == othersFill then return end
+    if o.layW == width and o.layH == height and o.layTop == topInset and o.layBot == bottomInset
+        and o.laySegH == segmentHeight and o.layFull == fullHeight and o.layDirect == directFlag
+        and o.layOthers == othersFlag and o.layRev == reversed and o.layOver == overEnabled
+        and o.layVert == vertical and o.healthFill == fill and o.ownFill == ownFill and o.othersFill == othersFill then
+        return
+    end
+    local signature = true -- sentinel kept for error reset (o.layW = nil cleared alongside)
+    o.layW, o.layH, o.layTop, o.layBot = width, height, topInset, bottomInset
+    o.laySegH, o.layFull, o.layDirect, o.layOthers = segmentHeight, fullHeight, directFlag, othersFlag
+    o.layRev, o.layOver, o.layVert = reversed, overEnabled, vertical
     local hasFill = validRegion(fill)
     local hasOwnFill = hasDirectHeal and validRegion(ownFill)
     local hasOthersFill = hasOthers and validRegion(othersFill)
@@ -511,33 +520,52 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
     o.overReady = db().overheal == true and hasFill
 end
 
-local function paintLayer(layer, color, opacity, textureId)
-    local r, g, b, a = colorOf(color, opacity)
-    local entry = BIT.Looks and BIT.Looks.Texture(textureId or "flat") or nil
-    -- A fade-in gradient is a trick of DoTInfo's fill, not a texture: a status bar's fill stays flat there.
+local textureCache = {}
+local function resolveTextureEntry(textureId)
+    local id = textureId or "flat"
+    local cached = textureCache[id]
+    if cached then return cached[1], cached[2], cached[3] end
+    local entry = BIT.Looks and BIT.Looks.Texture(id) or nil
     local path = entry and not entry.gradient and entry.path or WHITE
     local tiled = entry and not entry.gradient and entry.tiled or false
-    if entry and entry.raw then r, g, b = 1, 1, 1 end -- a texture with colours of its own: only the opacity applies
-    -- Repainting only when the look changed keeps the bar's shape mask on the fill between updates.
+    local raw = entry and entry.raw or false
+    -- Do not cache dynamic LibSharedMedia lookups permanently in case LSM registers late.
+    if id:sub(1, 4) ~= "lsm:" or entry ~= nil then
+        textureCache[id] = { path, tiled, raw }
+    end
+    return path, tiled, raw
+end
+
+local function applyPaintLayer(layer, path, tiled, r, g, b, a)
+    layer.bar:SetStatusBarTexture(path)
+    local fill = layer.bar:GetStatusBarTexture()
+    if fill then
+        if tiled then
+            fill:SetTexture(path, "REPEAT", "REPEAT")
+            fill:SetHorizTile(true)
+            fill:SetVertTile(true)
+        else
+            fill:SetHorizTile(false)
+            fill:SetVertTile(false)
+        end
+    end
+    layer.bar:SetStatusBarColor(r, g, b, a)
+    if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.Refresh(layer.bar) end
+    local pk = layer.paintKey
+    if pk then
+        pk[1], pk[2], pk[3], pk[4], pk[5], pk[6] = path, tiled, r, g, b, a
+    else
+        layer.paintKey = { path, tiled, r, g, b, a }
+    end
+end
+
+local function paintLayer(layer, color, opacity, textureId)
+    local r, g, b, a = colorOf(color, opacity)
+    local path, tiled, raw = resolveTextureEntry(textureId)
+    if raw then r, g, b = 1, 1, 1 end
     local last = layer.paintKey
     if last and last[1] == path and last[2] == tiled and last[3] == r and last[4] == g and last[5] == b and last[6] == a then return end
-    pcall(function()
-        layer.bar:SetStatusBarTexture(path)
-        local fill = layer.bar:GetStatusBarTexture()
-        if fill then
-            if tiled then
-                fill:SetTexture(path, "REPEAT", "REPEAT")
-                fill:SetHorizTile(true)
-                fill:SetVertTile(true)
-            else
-                fill:SetHorizTile(false)
-                fill:SetVertTile(false)
-            end
-        end
-        layer.bar:SetStatusBarColor(r, g, b, a)
-        if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.Refresh(layer.bar) end -- the repaint may drop the shape mask
-        layer.paintKey = { path, tiled, r, g, b, a } -- only a repaint that went through is remembered
-    end)
+    pcall(applyPaintLayer, layer, path, tiled, r, g, b, a)
 end
 
 local function paintOverlay(o)
@@ -679,14 +707,15 @@ local function updateBar(unit, healthBar, enabled, plate)
     if plainZero and everyone == nil and hot == nil then hideOverlay(o) return end
     local maxHealth = ask(UnitHealthMax, unit)
     if maxHealth == nil then hideOverlay(o) return end
-    if not o or plate ~= nil then
+    if not o or (plate ~= nil and o.plate ~= plate) then
         o = overlayFor(healthBar, plate)
         if not o then return end
+        o.plate = plate
     end
     o.unit = unit
     local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
     if not ok then
-        o.layoutSignature = nil
+        o.layoutSignature, o.layW = nil, nil
         o.shown = true
         hideOverlay(o)
         if o.lastError ~= err then
@@ -750,12 +779,14 @@ local function memberUnit(frame)
     return nil
 end
 
+local function isFrameForbidden(frame)
+    if type(frame.IsForbidden) ~= "function" then return false end
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    return not ok or isSecret(forbidden) or forbidden == true
+end
+
 local function collectMember(frame, bars)
-    if type(frame) ~= "table" then return end
-    local ok = pcall(function()
-        if type(frame.IsForbidden) == "function" and frame:IsForbidden() then error("forbidden") end
-    end)
-    if not ok then return end
+    if type(frame) ~= "table" or isFrameForbidden(frame) then return end
     local unit = memberUnit(frame)
     if not unit then return end
     local bar = frame.HealthBar or frame.healthBar
@@ -780,10 +811,21 @@ local function poolFrames(pool, bars)
     end
 end
 
+local groupBarsScratch, groupSeenScratch, groupOutScratch = {}, {}, {}
+local function clearArray(t)
+    for i = #t, 1, -1 do t[i] = nil end
+end
+local function clearMap(t)
+    for k in pairs(t) do t[k] = nil end
+end
+
 -- Classic party frames, the PartyFrame pool, the compact party/raid members and the EUI raid
 -- members: one bar is listed once no matter how many owners report it.
 local function groupBars()
-    local bars = {}
+    local bars, seen, out = groupBarsScratch, groupSeenScratch, groupOutScratch
+    clearArray(bars)
+    clearMap(seen)
+    clearArray(out)
     for i = 1, 4 do
         local g = _G["PartyMemberFrame" .. i]
         local bar = g and (g.HealthBar or g.healthBar)
@@ -807,7 +849,6 @@ local function groupBars()
     if BIT.Plate and BIT.Plate.CollectGroupFrames then
         BIT.Plate.CollectGroupFrames(bars)
     end
-    local seen, out = {}, {}
     for _, b in ipairs(bars) do
         if not seen[b.bar] then
             seen[b.bar] = true
@@ -837,20 +878,41 @@ local function nameplateHealthBar(plate)
     return nil
 end
 
+local plateOutScratch, plateSeenScratch, plateBarsSeenScratch = {}, {}, {}
 local function nameplateBars()
-    local out, seenPlates, seenBars = {}, {}, {}
+    local out, seenPlates, seenBars = plateOutScratch, plateSeenScratch, plateBarsSeenScratch
+    clearArray(out)
+    clearMap(seenPlates)
+    clearMap(seenBars)
     if type(C_NamePlate) ~= "table" then return out end
     if type(C_NamePlate.GetNamePlateForUnit) == "function" then
-        for i = 1, MAX_PLATES do
-            local unit = PLATE_UNITS[i]
-            if type(UnitExists) ~= "function" or plainAsk(UnitExists, unit) == true then
-                local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
-                if usableBar(plate) and not seenPlates[plate] then
-                    seenPlates[plate] = true
-                    local bar = nameplateHealthBar(plate)
-                    if bar and not seenBars[bar] then
-                        seenBars[bar] = true
-                        out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+        local visible = BIT.Plate and BIT.Plate.VisibleUnits or nil
+        if visible then
+            for unit in pairs(visible) do
+                if type(UnitExists) ~= "function" or plainAsk(UnitExists, unit) == true then
+                    local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
+                    if usableBar(plate) and not seenPlates[plate] then
+                        seenPlates[plate] = true
+                        local bar = nameplateHealthBar(plate)
+                        if bar and not seenBars[bar] then
+                            seenBars[bar] = true
+                            out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                        end
+                    end
+                end
+            end
+        else
+            for i = 1, MAX_PLATES do
+                local unit = PLATE_UNITS[i]
+                if type(UnitExists) ~= "function" or plainAsk(UnitExists, unit) == true then
+                    local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
+                    if usableBar(plate) and not seenPlates[plate] then
+                        seenPlates[plate] = true
+                        local bar = nameplateHealthBar(plate)
+                        if bar and not seenBars[bar] then
+                            seenBars[bar] = true
+                            out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                        end
                     end
                 end
             end
@@ -915,6 +977,22 @@ local function hideMana()
     if manaOverlay then manaOverlay.clip:Hide() end
 end
 
+local function applyManaOverlay(o, fill, width, alpha, amount)
+    if o.fill ~= fill or o.width ~= width then
+        o.bar:ClearAllPoints()
+        o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
+        o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+        o.bar:SetWidth(width)
+        o.fill, o.width = fill, width
+    end
+    if o.alpha ~= alpha then
+        o.bar:SetStatusBarColor(0.3, 0.6, 1, alpha)
+        o.alpha = alpha
+    end
+    o.bar:SetMinMaxValues(0, UnitPowerMax("player", 0))
+    o.bar:SetValue(amount)
+end
+
 local function updateMana()
     local amount = settings and settings.player ~= false and settings.showDrink ~= false and ns.Hots
         and ns.Hots.ManaFor("player", ns.HotHorizon()) or nil
@@ -934,25 +1012,32 @@ local function updateMana()
         o.clip:SetParent(host)
         o.clip:ClearAllPoints()
         o.clip:SetAllPoints(host)
-        o.host = host
+        o.host, o.fill = host, nil
     end
-    o.clip:SetFrameLevel(plainLevel(host) + 2)
+    local lvl = plainLevel(host) + 2
+    if o.level ~= lvl then o.clip:SetFrameLevel(lvl); o.level = lvl end
     local width = healthBarWidth(host)
-    local ok = pcall(function()
-        o.bar:SetStatusBarColor(0.3, 0.6, 1, math.max(0.5, (tonumber(settings.hotOpacity) or 40) / 100))
-        o.bar:ClearAllPoints()
-        o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
-        o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
-        o.bar:SetWidth(width)
-        o.bar:SetMinMaxValues(0, UnitPowerMax("player", 0))
-        o.bar:SetValue(amount)
-    end)
+    local alpha = math.max(0.5, (tonumber(settings.hotOpacity) or 40) / 100)
+    local ok = pcall(applyManaOverlay, o, fill, width, alpha, amount)
     o.clip:SetShown(ok)
 end
 
 local seenScratch = {}
+local function anySurfaceEnabled()
+    return settings and (settings.player or settings.target or settings.focus or settings.targettarget
+        or settings.pet or settings.party or settings.raid or settings.nameplates)
+end
+
 local function updateAll()
     if not settings then return end
+    if not anySurfaceEnabled() then
+        for _, o in pairs(overlays) do
+            if not o.sample then hideOverlay(o) end
+        end
+        hideMana()
+        if ns.afterRefresh then pcall(ns.afterRefresh) end
+        return
+    end
     local seen = seenScratch
     for k in pairs(seen) do seen[k] = nil end
     local pBar, tBar, fBar, ttBar, petB = playerBar(), targetBar(), focusBar(), targetTargetBar(), petBar()
@@ -1001,8 +1086,6 @@ ns.UpdateAll = updateAll
 
 local UNIT_EVENTS = {
     UNIT_HEAL_PREDICTION = true,
-    UNIT_HEALTH = true,
-    UNIT_MAXHEALTH = true,
 }
 
 local function migrateSettings(s)
@@ -1028,6 +1111,7 @@ frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 for event in pairs(UNIT_EVENTS) do frame:RegisterEvent(event) end
 
+local platesDirty = false
 frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON_NAME then return end
@@ -1035,6 +1119,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             ns.off = true
             self:UnregisterAllEvents()
             self:SetScript("OnUpdate", nil)
+            if ns.Hots and type(ns.Hots.Disable) == "function" then ns.Hots.Disable() end
             return
         end
         settings = BIT.Settings("HealPrediction", DEFAULTS)
@@ -1055,13 +1140,11 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         return
     end
     if event == "NAME_PLATE_UNIT_ADDED" then
-        if settings.nameplates then updateAll() end
+        if settings.nameplates then platesDirty = true end
         return
     end
     if UNIT_EVENTS[event] then
-        -- The events fire for every unit and every change; one bounded pass on the tick keeps
-        -- the group scans off the event path (a 40-man health tick storm stays cheap).
-        if event == "UNIT_HEAL_PREDICTION" and ns.onHealPredictionEvent then
+        if ns.onHealPredictionEvent then
             ns.onHealPredictionEvent(arg1)
         end
         return
@@ -1075,8 +1158,9 @@ local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
     sinceUpdate = sinceUpdate + elapsed
-    if sinceUpdate < UPDATE_INTERVAL then return end
-    sinceUpdate = 0
+    if sinceUpdate < UPDATE_INTERVAL and not (platesDirty and sinceUpdate >= 0.05) then return end
+    sinceUpdate, platesDirty = 0, false
+    if not anySurfaceEnabled() then return end
     local ok, err = pcall(updateAll)
     if not ok and not warned then
         warned = true

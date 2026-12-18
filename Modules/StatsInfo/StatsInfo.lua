@@ -122,6 +122,8 @@ local function memoOpen()
   if memoDepth == 0 then
     for k in pairs(statsMemo) do statsMemo[k] = nil end
     for k in pairs(charMemo) do charMemo[k] = nil end
+    if M._canEquipMemo then for k in pairs(M._canEquipMemo) do M._canEquipMemo[k] = nil end end
+    if M._equipLocMemo then for k in pairs(M._equipLocMemo) do M._equipLocMemo[k] = nil end end
     resetScratch()
   end
   memoDepth = memoDepth + 1
@@ -133,7 +135,19 @@ local function memoClose()
     memoDepth = 0
     for k in pairs(statsMemo) do statsMemo[k] = nil end
     for k in pairs(charMemo) do charMemo[k] = nil end
+    if M._canEquipMemo then for k in pairs(M._canEquipMemo) do M._canEquipMemo[k] = nil end end
+    if M._equipLocMemo then for k in pairs(M._equipLocMemo) do M._equipLocMemo[k] = nil end end
   end
+end
+
+M._canEquipMemo, M._equipLocMemo = {}, {}
+
+function M.WithMemo(fn, ...)
+  memoOpen()
+  local ok, a, b, c = pcall(fn, ...)
+  memoClose()
+  if not ok then error(a, 0) end
+  return a, b, c
 end
 
 -- The entries that are one build: TooltipLines is the hover itself; Compare and SpecRatings
@@ -227,20 +241,26 @@ local function itemStats(link, alloc)
           and v ~= 0 and v == v and v ~= math.huge and v ~= -math.huge then out[k] = v end
     end
   end
-  local plain = M.WithoutEnchant(link)
-  local clean = ask(C_Item and C_Item.GetItemStats, plain)
-  if type(clean) ~= "table" then clean = ask(GetItemStats, plain) end
-  if type(clean) == "table" then
-    for k, v in pairs(M.TooltipEnchant(link)) do
-      if type(k) == "string" and statName(k) and not isSecret(v) and type(v) == "number" and v ~= 0
-          and v == v and v ~= math.huge and v ~= -math.huge then
-        local base = clean[k]
-        -- A secret clean stat (the client hides the value in combat, marking it with
-        -- issecretvalue -- the value may still be a number) is never arithmetic'd on or
-        -- guessed from: the full link's own answer keeps the stat.
-        if not isSecret(base) then
-          if type(base) ~= "number" then base = 0 end
-          out[k] = base + v
+  local enchField = link:match("item:%d+:([^:]*)")
+  if enchField and enchField ~= "" and enchField ~= "0" then
+    local ench = M.TooltipEnchant(link)
+    if next(ench) ~= nil then
+      local plain = M.WithoutEnchant(link)
+      local clean = ask(C_Item and C_Item.GetItemStats, plain)
+      if type(clean) ~= "table" then clean = ask(GetItemStats, plain) end
+      if type(clean) == "table" then
+        for k, v in pairs(ench) do
+          if type(k) == "string" and statName(k) and not isSecret(v) and type(v) == "number" and v ~= 0
+              and v == v and v ~= math.huge and v ~= -math.huge then
+            local base = clean[k]
+            -- A secret clean stat (the client hides the value in combat, marking it with
+            -- issecretvalue -- the value may still be a number) is never arithmetic'd on or
+            -- guessed from: the full link's own answer keeps the stat.
+            if not isSecret(base) then
+              if type(base) ~= "number" then base = 0 end
+              out[k] = base + v
+            end
+          end
         end
       end
     end
@@ -252,26 +272,50 @@ local function itemStatsFresh(link) return itemStats(link, fresh) end
 M.ItemStats = memoized(itemStatsFresh)
 
 local function equipLoc(link)
+  if type(link) ~= "string" or isSecret(link) then return nil end
+  if memoDepth > 0 then
+    local hit = M._equipLocMemo[link]
+    if hit ~= nil then return hit or nil end
+  end
   local _, _, _, loc = ask(C_Item and C_Item.GetItemInfoInstant, link)
   if loc == nil then _, _, _, loc = ask(GetItemInfoInstant, link) end
-  return type(loc) == "string" and not isSecret(loc) and loc or nil
+  local res = type(loc) == "string" and not isSecret(loc) and loc or nil
+  if memoDepth > 0 then M._equipLocMemo[link] = res or false end
+  return res
 end
 
 -- CanUseItem checks the player's restrictions on passive gear too; IsUsableItem checks
 -- an item's usable action and can reject an ordinary belt. Missing APIs prove nothing.
 function M.CanEquipItem(link)
   if type(link) ~= "string" or isSecret(link) then return nil end
+  if memoDepth > 0 then
+    local hit = M._canEquipMemo[link]
+    if hit ~= nil then
+      if hit == NO_VALUE then return nil end
+      return hit
+    end
+  end
+  local res
   local canUse = C_PlayerInfo and C_PlayerInfo.CanUseItem
-  if type(canUse) ~= "function" then return true end
-  local id = ask(C_Item and C_Item.GetItemInfoInstant, link)
-  if isSecret(id) then return nil end
-  if id == nil then id = ask(GetItemInfoInstant, link) end
-  if isSecret(id) or type(id) ~= "number" or id ~= id or id <= 0 or id == math.huge then return nil end
-  local cached = ask(C_Item and C_Item.IsItemDataCachedByID, id)
-  if isSecret(cached) or cached == false then return nil end
-  local allowed = ask(canUse, id)
-  if not isSecret(allowed) and type(allowed) == "boolean" then return allowed end
-  return nil
+  if type(canUse) ~= "function" then
+    res = true
+  else
+    local id = ask(C_Item and C_Item.GetItemInfoInstant, link)
+    if not isSecret(id) then
+      if id == nil then id = ask(GetItemInfoInstant, link) end
+      if not isSecret(id) and type(id) == "number" and id == id and id > 0 and id ~= math.huge then
+        local cached = ask(C_Item and C_Item.IsItemDataCachedByID, id)
+        if not isSecret(cached) and cached ~= false then
+          local allowed = ask(canUse, id)
+          if not isSecret(allowed) and type(allowed) == "boolean" then res = allowed end
+        end
+      end
+    end
+  end
+  if memoDepth > 0 then
+    M._canEquipMemo[link] = res == nil and NO_VALUE or res
+  end
+  return res
 end
 
 local function equipped(slot)
@@ -1073,7 +1117,7 @@ for _, name in ipairs({ "CapExpire", "CapForget" }) do
   local base = M[name]
   if base then
     M[name] = function(...)
-      FX.ctxCache = {}
+      for k in pairs(FX.ctxCache) do FX.ctxCache[k] = nil end
       return base(...)
     end
   end
@@ -1877,13 +1921,14 @@ function M.ConsumableLines(link, alloc)
   local tree = mode == "auto" and autoTree(specs) or nil
   local rows = take("consumableRows")
   local buff = M.ExpandStats(c.stats, c.pct) -- the stats of the buff, its percentages as rating of this level
+  local words = take("consumableWords")
   for _, spec in ipairs(specs) do
     if specWanted(spec, mode, tree) then
       local measures
       if spec.role == "tank" then measures = TANK_MEASURES
       elseif spec.role == "healing" then measures = HEAL_MEASURES
       else measures = DAMAGE_MEASURES end
-      local words = {}
+      clear(words)
       for _, kind in ipairs(measures) do
         local measure = spec[kind]
         local gear = FX.gearWorth(measure)
@@ -2181,7 +2226,6 @@ local function hookTooltips()
     -- or one we never filled -- falls through to a fresh add.
     addedTo.watchClears(tooltip)
     local t = ask(GetTime)
-    local density = tooltipWantsFull() and "full" or "compact"
     local rec = addedTo[tooltip]
     if rec and rec.link == link then
       local n = ask(tooltip.NumLines, tooltip)
@@ -2190,6 +2234,7 @@ local function hookTooltips()
         return
       end
     end
+    local density = tooltipWantsFull() and "full" or "compact"
     -- the game compares by itself when the setting says so, or while Shift is held
     local gameCompares = TooltipUtil and ask(TooltipUtil.ShouldDoItemComparison, tooltip) == true
     -- A throwing client anywhere in the comparison must not cost the tooltip. The flag spans
@@ -2396,6 +2441,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     if M.CapExpire then M.CapExpire() end -- gear, auras, form or level changed: hit and expertise are read again
   end
 end)
+if BIT.Perf then BIT.Perf.Watch(loader, "OnEvent", "StatsInfo") end
 
 
 -- Shared internal table for StatsInfo's companion files (Enchants.lua, Options.lua).

@@ -95,7 +95,7 @@ end
 -- Called from inside the callers' protected drawing of the DoT marker: an error here must cost only the weapon icon,
 -- never the marker (a failed draw hides the marker silently), so it is caught here and logged once.
 function SwingIcon.Draw(o, health, value)
-  if not o then return end
+  if not o or (ns.db and not ns.db.swingKill) then return end
   local ok, err = pcall(draw, o, health, value)
   if not ok and not o.failed then
     o.failed = true

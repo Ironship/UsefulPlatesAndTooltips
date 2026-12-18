@@ -48,7 +48,12 @@ local announcedTarget
 local targets = {}
 local aliases = {}
 local targetChangedAt = {}
+local groupUnitsCache = {}
+local groupUnitsDirty = true
+local spellNameCache = {}
 local stats = { sent = 0, received = 0, refused = 0, lastRefusal = nil }
+local frame
+local eventsBound = nil
 
 local isSecret = BIT.IsSecret
 
@@ -198,7 +203,7 @@ end
 
 -- Adds party members' DoTs on the mob behind `key` to `list` (Core.lua dotBreakdown calls this).
 function party.addRemote(key, list)
-    if not enabled() or not isGuid(key) then return end
+    if not enabled() or next(party.remote) == nil or not isGuid(key) then return end
     local now = GetTime()
     for sender, mobs in pairs(party.remote) do
         local mobKey = senderMobKey(sender, mobs, key, now)
@@ -209,7 +214,11 @@ function party.addRemote(key, list)
                 local left = ticksLeftAt(d, now)
                 if left > 0 then
                     any = true
-                    local name = C_Spell and call(C_Spell.GetSpellName, d.spellID)
+                    local name = spellNameCache[d.spellID]
+                    if name == nil then
+                        name = (C_Spell and call(C_Spell.GetSpellName, d.spellID)) or false
+                        if name then spellNameCache[d.spellID] = name end
+                    end
                     list[#list + 1] = { name = name or ("Spell " .. d.spellID), spellID = d.spellID,
                         school = d.school, appliedAt = d.receivedAt, expiresAt = d.expiresAt,
                         damage = d.perTick * left, remote = true, sender = sender,
@@ -282,14 +291,16 @@ local function canSend()
 end
 
 local function groupUnits()
-    local units = {}
+    if not groupUnitsDirty then return groupUnitsCache end
+    wipe(groupUnitsCache)
+    groupUnitsDirty = false
     local raid = call(IsInRaid) == true
     for i = 1, raid and 40 or 4 do
         local unit = (raid and "raid" or "party") .. i
         local name = baseName(call(UnitName, unit))
-        if name then units[name] = unit end
+        if name then groupUnitsCache[name] = unit end
     end
-    return units
+    return groupUnitsCache
 end
 
 -- Tells peers which mob we are targeting so they can pair our GUID with theirs when the server gives each client a
@@ -381,6 +392,10 @@ end
 local function senderTick(now)
     announceTarget(now)
     settleTargets(now)
+    local dotsByTarget = ns.Internals and ns.Internals.dotsByTarget
+    if dotsByTarget and next(dotsByTarget) == nil and next(sent) == nil and next(pending) == nil then
+        return
+    end
     local own = ns.ownDots and ns.ownDots() or {}
     local current = {}
     for key, list in pairs(own) do
@@ -408,6 +423,18 @@ local function senderTick(now)
     end
 end
 
+local function syncEvents(on)
+    if not frame or eventsBound == on then return end
+    eventsBound = on
+    if on then
+        frame:RegisterEvent("CHAT_MSG_ADDON")
+        frame:RegisterEvent("UNIT_TARGET")
+    else
+        frame:UnregisterEvent("CHAT_MSG_ADDON")
+        frame:UnregisterEvent("UNIT_TARGET")
+    end
+end
+
 local function tick(now)
     local on = enabled()
     if on ~= wasEnabled then
@@ -415,6 +442,9 @@ local function tick(now)
         forgetAll()
         helloAt = -math.huge
         if on then ensurePrefix() end
+        syncEvents(on)
+    elseif eventsBound == nil then
+        syncEvents(on)
     end
     if not on or not canSend() then return end
     if next(party.peers) == nil then
@@ -503,6 +533,8 @@ local function onMessage(prefix, text, chan, sender)
 end
 
 local function onRoster()
+    groupUnitsDirty = true
+    syncEvents(enabled())
     if call(IsInGroup) ~= true then
         forgetAll()
         return
@@ -546,10 +578,8 @@ party._onUnitTarget = onUnitTarget
 party._tick = tick
 party._aliases = aliases
 
-local frame = CreateFrame("Frame")
-frame:RegisterEvent("CHAT_MSG_ADDON")
+frame = CreateFrame("Frame")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
-frame:RegisterEvent("UNIT_TARGET")
 frame:SetScript("OnEvent", function(self, event, ...)
     if ns.off then
         self:UnregisterAllEvents()
@@ -576,6 +606,7 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     elapsedSince = 0
     tick(GetTime())
 end)
+if ns.addDriver then ns.addDriver(frame) end
 if BIT.Perf then
     BIT.Perf.Watch(frame, "OnEvent", "DoTInfo.party")
     BIT.Perf.Watch(frame, "OnUpdate", "DoTInfo.party")

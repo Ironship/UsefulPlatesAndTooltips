@@ -25,10 +25,16 @@ local function trace(msg)
     if ns.trace then ns.trace(msg) end
 end
 
+local cachedPlayerClass, cachedUnitClassFn
 local function playerClass()
-    if type(UnitClass) ~= "function" then return nil end
-    local ok, _, token = pcall(UnitClass, "player")
-    if ok and not isSecret(token) and type(token) == "string" then return token end
+    local fn = UnitClass
+    if cachedPlayerClass and cachedUnitClassFn == fn then return cachedPlayerClass end
+    if type(fn) ~= "function" then return nil end
+    local ok, _, token = pcall(fn, "player")
+    if ok and not isSecret(token) and type(token) == "string" then
+        cachedPlayerClass, cachedUnitClassFn = token, fn
+        return token
+    end
     return nil
 end
 
@@ -260,14 +266,15 @@ end
 
 -- Amplifier multiplier for a single direct hit (Execute.lua: Eviscerate under Improved Kidney Shot,
 -- Hammer of Wrath / SW:D / Shadowburn under Curse of the Elements).
+local hitProbe = {}
 function Amps.HitFactor(key, name, schoolMask, now, namesOut)
     local amps = key and ampsByTarget[key]
     if not amps then return 1 end
     now = now or GetTime()
     local factor = 1
-    local probe = { name = name, school = schoolMask }
+    hitProbe.name, hitProbe.school = name, schoolMask
     for _, amp in pairs(amps) do
-        if not amp.forgotten and now <= amp.expiresAt and amp.factor ~= 1 and ampCovers(amp, probe) then
+        if not amp.forgotten and now <= amp.expiresAt and amp.factor ~= 1 and ampCovers(amp, hitProbe) then
             factor = factor * amp.factor
             if namesOut then namesOut[#namesOut + 1] = amp.name end
         end
@@ -598,20 +605,20 @@ function Talents.TickFactor(dot, when)
 end
 
 -- Combined hit multiplier for Execute.lua (amplifiers + Rend and Tear + active buffs + Fire Power).
-function Talents.HitFactor(unitOrKey, name, schoolMask, now)
+function Talents.HitFactor(unitOrKey, name, schoolMask, now, wantNames)
     now = now or GetTime()
     local key = unitOrKey
     if unitOrKey == "target" or unitOrKey == "focus" or (type(unitOrKey) == "string" and unitOrKey:find("^nameplate")) then
         key = ns.Internals and ns.Internals.unitKey and ns.Internals.unitKey(unitOrKey) or unitOrKey
     end
-    local names = {}
+    local names = (wantNames ~= false) and {} or nil
     local factor = Amps.HitFactor(key, name, schoolMask, now, names)
     local class = playerClass()
     if class == "DRUID" and schoolMask == PHYSICAL_SCHOOL and hasOwnBleed(key, now) then
         local bonus = Talents.BonusOf("Rend and Tear")
         if bonus > 0 then
             factor = factor * (1 + bonus)
-            names[#names + 1] = "Rend and Tear"
+            if names then names[#names + 1] = "Rend and Tear" end
         end
     elseif class == "MAGE" and schoolMask == FIRE_SCHOOL then
         local bonus = Talents.BonusOf("Fire Power")
@@ -619,16 +626,17 @@ function Talents.HitFactor(unitOrKey, name, schoolMask, now)
             local n = math.min(4, countFireDots(key, now))
             if n > 0 then
                 factor = factor * (1 + bonus * n)
-                names[#names + 1] = string.format("Fire Power x%d", n)
+                if names then names[#names + 1] = string.format("Fire Power x%d", n) end
             end
         end
     end
     for _, buff in pairs(activeBuffs) do
         if now <= buff.expiresAt and buffCovers(buff, schoolMask) then
             factor = factor * buff.factor
-            names[#names + 1] = buff.name
+            if names then names[#names + 1] = buff.name end
         end
     end
+    if not names then return factor, "" end
     return factor, table.concat(names, " + ")
 end
 

@@ -106,66 +106,122 @@ local function consumable(module, spellID)
     return entry, family, true
 end
 
--- allowSelf: the player's own buffs and casts, where a consumable's effect counts too. Returns the estimate, its family and
--- whether it is such an effect.
+local NOT_HOT = {}
+local estimateMemo, consumableMemo = {}, {}
+local auraCache, dirtyAuras = {}, {}
+local AURA_CACHE_TTL = 1.0
+
+local function clearMap(t)
+    for k in pairs(t) do t[k] = nil end
+end
+
+local function clearEstimateMemo()
+    clearMap(estimateMemo)
+    clearMap(consumableMemo)
+end
+
+-- allowSelf: the player's own buffs and casts, where a consumable's effect counts too. Returns a
+-- read-only memoized template (total, duration, consumable, mana, manaDuration), its family and whether consumable.
 local function estimate(spellID, allowSelf)
+    local memo = allowSelf and consumableMemo or estimateMemo
+    local hit = memo[spellID]
+    if hit ~= nil then
+        if hit == NOT_HOT then return nil end
+        return hit[1], hit[2], hit[3]
+    end
     local module = spellData()
     if not module then return end
     local ok, hot, family = pcall(module.ComputeHot, spellID)
     if not ok then report("HoT estimate failed for spell " .. spellID .. ": " .. tostring(hot)) return end
+    local entry, resolvedFamily, isCons
     if type(hot) ~= "table" then
-        if allowSelf then return consumable(module, spellID) end
-        return
+        if allowSelf then
+            entry, resolvedFamily, isCons = consumable(module, spellID)
+        end
+    else
+        if isSecret(hot.total) or isSecret(hot.duration) then return end
+        local total, duration = tonumber(hot.total), tonumber(hot.duration)
+        if not total or not duration or total <= 0 or duration <= 0
+            or total ~= total or duration ~= duration or total == math.huge or duration == math.huge then
+            report("Invalid HoT estimate for spell " .. spellID)
+            memo[spellID] = NOT_HOT
+            return
+        end
+        if isSecret(family) or type(family) ~= "string" or family == "" then family = spellID end
+        entry, resolvedFamily, isCons = { total = total, duration = duration }, family, false
     end
-    if isSecret(hot.total) or isSecret(hot.duration) then return end
-    local total, duration = tonumber(hot.total), tonumber(hot.duration)
-    if not total or not duration or total <= 0 or duration <= 0
-        or total ~= total or duration ~= duration or total == math.huge or duration == math.huge then
-        report("Invalid HoT estimate for spell " .. spellID)
-        return
+    if not entry then
+        memo[spellID] = NOT_HOT
+        return nil
     end
-    if isSecret(family) or type(family) ~= "string" or family == "" then family = spellID end
-    return { total = total, duration = duration }, family
+    memo[spellID] = { entry, resolvedFamily, isCons }
+    return entry, resolvedFamily, isCons
 end
 
 local function auraHots(unit)
     local fn = C_UnitAuras and (C_UnitAuras.GetBuffDataByIndex or C_UnitAuras.GetAuraDataByIndex)
     if type(fn) ~= "function" and type(UnitBuff) ~= "function" then return end
-    local list = {}
+    local now = GetTime()
+    local cached = auraCache[unit]
+    if cached and not dirtyAuras[unit] and now - cached.at < AURA_CACHE_TTL then
+        if cached.list then return cached.list end
+        return nil
+    end
+    dirtyAuras[unit] = nil
+    local list = cached and cached.list or {}
+    clearMap(list)
     for i = 1, 40 do
         local aura
         if type(fn) == "function" then
             local ok, data = pcall(fn, unit, i, "HELPFUL|PLAYER")
             if not ok or isSecret(data) then
                 report("Aura data unavailable for " .. unit .. "; retaining the last HoT estimate")
+                if cached then cached.at = now end
                 return
             end
-            if data == nil then return list end
+            if data == nil then
+                if not cached then cached = {}; auraCache[unit] = cached end
+                cached.list, cached.at = list, now
+                return list
+            end
             if type(data) ~= "table" then return end
             aura = data
         else
             local ok, name, _, _, _, duration, expires, source, _, _, id = pcall(UnitBuff, unit, i, "PLAYER")
             if not ok or isSecret(name) then return end
-            if name == nil then return list end
+            if name == nil then
+                if not cached then cached = {}; auraCache[unit] = cached end
+                cached.list, cached.at = list, now
+                return list
+            end
             aura = { spellId = id, duration = duration, expirationTime = expires, sourceUnit = source }
         end
         local id, source = aura.spellId, aura.sourceUnit
         if isSecret(id) or isSecret(source) then return end
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true) then
-            local hot, family = estimate(id, unit == "player")
-            if hot then
+            local tmpl, family = estimate(id, unit == "player")
+            if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
                 if isSecret(duration) or isSecret(expires) then return end
                 if type(duration) ~= "number" or type(expires) ~= "number" then return end
-                if duration > 0 and duration < math.huge and expires < math.huge and expires > GetTime() then
-                    -- Stacked drinks of one HoT (Lifebloom) heal per application.
-                    local applications = aura.applications
-                    if type(applications) == "number" and not isSecret(applications)
-                        and applications > 1 and applications < math.huge then
-                        hot.total = hot.total * applications
+                if duration > 0 and duration < math.huge and expires < math.huge and expires > now then
+                    -- Never mutate the memoized template; copy into per-unit entry.
+                    local total = tmpl.total
+                    if total then
+                        local applications = aura.applications
+                        if type(applications) == "number" and not isSecret(applications)
+                            and applications > 1 and applications < math.huge then
+                            total = total * applications
+                        end
                     end
-                    hot.expiresAt = expires
-                    list[family] = hot
+                    list[family] = {
+                        total = total,
+                        duration = tmpl.duration,
+                        mana = tmpl.mana,
+                        manaDuration = tmpl.manaDuration,
+                        consumable = tmpl.consumable,
+                        expiresAt = expires,
+                    }
                 end
             end
         end
@@ -312,7 +368,7 @@ function Hots.AmountFor(unit, horizon)
             if shown then sum = sum + hot.total * math.min(left, horizon) / hot.duration end
         end
     end
-    if next(list) == nil then
+    if next(list) == nil and next(active) ~= nil then
         for alias, value in pairs(active) do
             if value == list then active[alias] = nil end
         end
@@ -342,6 +398,9 @@ end
 
 function Hots.Reset()
     sent, active = {}, {}
+    clearMap(auraCache)
+    clearMap(dirtyAuras)
+    clearEstimateMemo()
 end
 
 -- ponytail: temporary /upt healdebug lines; remove once the in-game HoT overlay is confirmed.
@@ -394,15 +453,40 @@ end
 local frame = CreateFrame("Frame")
 for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
-    "PLAYER_REGEN_ENABLED", "UNIT_AURA" }) do
+    "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
+    "GROUP_ROSTER_UPDATE" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
+function Hots.Disable()
+    if frame and type(frame.UnregisterAllEvents) == "function" then
+        frame:UnregisterAllEvents()
+    end
+    Hots.Reset()
+end
 frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
+    if event == "UNIT_AURA" then
+        if not isSecret(unit) and type(unit) == "string" then
+            dirtyAuras[unit] = true
+            if unit == "player" then
+                clearEstimateMemo()
+                local db = settings()
+                local module = spellData()
+                if not ns.off and db and db.showHots ~= false and module and module.RefreshHealingBonus then
+                    module.RefreshHealingBonus()
+                end
+            end
+        end
+        return
+    end
+    if event == "PLAYER_TARGET_CHANGED" then dirtyAuras["target"] = true; return end
+    if event == "PLAYER_FOCUS_CHANGED" then dirtyAuras["focus"] = true; return end
+    if event == "GROUP_ROSTER_UPDATE" then clearMap(auraCache); clearMap(dirtyAuras); return end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_DEAD" then
         Hots.Reset()
     end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
-        or event == "PLAYER_REGEN_ENABLED" or (event == "UNIT_AURA" and not isSecret(unit) and unit == "player") then
+        or event == "PLAYER_REGEN_ENABLED" then
+        clearEstimateMemo()
         local db = settings()
         local module = spellData()
         if not ns.off and db and db.showHots ~= false and module and module.RefreshHealingBonus then

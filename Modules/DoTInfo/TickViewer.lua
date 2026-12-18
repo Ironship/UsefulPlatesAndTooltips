@@ -171,7 +171,7 @@ local function createRow(parent, index)
         else
             ns.forgetLearnedTick(row.entry.key)
         end
-        viewer:Refresh()
+        viewer:Refresh(true)
     end)
 
     row:SetScript("OnEnter", showTooltip)
@@ -314,13 +314,34 @@ local function createViewer()
         else
             ns.resetLearnedTicks()
         end
-        frame:Refresh()
+        frame:Refresh(true)
     end)
 
     frame.offset = 0
-    function frame:Refresh()
+    local lastMode, lastOffset, lastTickVer, lastCastCount, lastCastFirst
+    function frame:Refresh(force)
         local casts = self.mode == "casts"
+        local tickVer = ns._ticksDirtyVersion or 0
+        if not force and self.mode == lastMode and self.offset == lastOffset then
+            if not casts and tickVer == lastTickVer then return end
+            if casts then
+                local sdi = BIT.modules and BIT.modules.SpellDamageInfo
+                local hList = sdi and sdi.History and sdi.History.List and sdi.History.List()
+                local cCount = hList and #hList or 0
+                local cFirst = hList and hList[1]
+                if cCount == lastCastCount and cFirst == lastCastFirst then return end
+            end
+        end
         local entries = casts and castList() or ns.learnedTickList()
+        lastMode, lastOffset = self.mode, self.offset
+        if casts then
+            local sdi = BIT.modules and BIT.modules.SpellDamageInfo
+            local hList = sdi and sdi.History and sdi.History.List and sdi.History.List()
+            lastCastCount = hList and #hList or 0
+            lastCastFirst = hList and hList[1]
+        else
+            lastTickVer = tickVer
+        end
         self.headers.combo:SetText(casts and "" or headers.combo)
         self.headers.learned:SetText(BIT.L(casts and "Per cast" or "Per tick"))
         self.headers.total:SetText(BIT.L(casts and "Casts" or "Total"))
@@ -348,7 +369,7 @@ local function createViewer()
     end
     list:SetScript("OnMouseWheel", function(_, delta)
         frame.offset = frame.offset - delta
-        frame:Refresh()
+        frame:Refresh(true)
     end)
     -- New ticks are learned while it's open (in combat): keep it current.
     local sinceRefresh = 0
@@ -356,12 +377,12 @@ local function createViewer()
         sinceRefresh = sinceRefresh + elapsed
         if sinceRefresh < 1 then return end
         sinceRefresh = 0
-        self:Refresh()
+        self:Refresh(false)
     end)
     frame:SetScript("OnShow", function(self)
         sinceRefresh = 0
         takeKeys(self) -- Escape turned propagation off when it closed the window; and a fight may have begun since
-        self:Refresh()
+        self:Refresh(true)
     end)
     return frame
 end

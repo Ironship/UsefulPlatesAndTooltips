@@ -24,12 +24,13 @@ local requestUpdate = ns.Refresh
 -- addons put there. New rows grow the set by an AddLine at the end; surplus rows are blanked,
 -- not deleted. A native rebuild (ClearLines) drops the bookkeeping through OnTooltipCleared,
 -- so nothing stale is rewritten or hidden later.
-local tooltipLines = {}
-local tooltipClearedHooked = {}
+local tooltipLines = setmetatable({}, { __mode = "k" })
+local tooltipClearedHooked = setmetatable({}, { __mode = "k" })
 -- A pet action tooltip can reach us twice: through a tooltip data post-call (on clients that
 -- build tooltips from data, and again when the tooltip refreshes) and through the SetPetAction
 -- hook right after it. The post-call marks the tooltip so the hook does not add the lines again.
-local petLinesDone = {} -- [tooltip] = true
+local petLinesDone = setmetatable({}, { __mode = "k" }) -- [tooltip] = true
+local itemLinesDone = setmetatable({}, { __mode = "k" }) -- [tooltip] = last link handled
 
 -- Forget our rows when the native content of a tooltip is rebuilt (ClearLines fires
 -- OnTooltipCleared; the rows we added are gone with it), and drop a SetPetAction
@@ -40,6 +41,7 @@ local function forgetRowsOnClear(tooltip)
   pcall(tooltip.HookScript, tooltip, "OnTooltipCleared", function(t)
     tooltipLines[t] = nil
     petLinesDone[t] = nil
+    itemLinesDone[t] = nil
   end)
 end
 
@@ -192,15 +194,18 @@ local function isForbidden(frame)
   return not ok or isSecret(forbidden) or forbidden == true
 end
 
-local function addItemPoisonLines(tooltip)
+local function addItemPoisonLines(tooltip, data)
   if not ns.db.tooltip or isForbidden(tooltip) or type(tooltip.GetItem) ~= "function" then return end
   local ok, _, link = pcall(tooltip.GetItem, tooltip)
   if not ok or isSecret(link) or type(link) ~= "string" then return end
+  if itemLinesDone[tooltip] == link then return end
   local itemID = tonumber(link:match("item:(%d+)"))
   if not itemID then return end
+  forgetRowsOnClear(tooltip)
+  itemLinesDone[tooltip] = link
   local spellID = itemUseSpell(itemID)
   local text = spellID and getDescription(spellID) or nil
-  if not text then text = itemUseText(itemID) end
+  if not text then text = itemUseText(itemID, data) end
   local view = text and poisonView(text) or nil
   if not view and text then
     local lines = ns._percentItemLines(text)
@@ -336,11 +341,7 @@ local function hookTooltips()
     pcall(ItemRefTooltip.HookScript, ItemRefTooltip, "OnTooltipSetItem", addItemPoisonLines)
   end
   if type(hooksecurefunc) == "function" and GameTooltip and type(GameTooltip.SetPetAction) == "function" then
-    if type(GameTooltip.HookScript) == "function" then
-      -- SetPetAction clears the tooltip before the post-calls run, so a mark left by an earlier
-      -- tooltip is gone by then
-      pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function(tooltip) petLinesDone[tooltip] = nil end)
-    end
+    forgetRowsOnClear(GameTooltip)
     hooksecurefunc(GameTooltip, "SetPetAction", function(tooltip, slot)
       if isForbidden(tooltip) then return end
       if petLinesDone[tooltip] then
