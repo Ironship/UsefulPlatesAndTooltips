@@ -26,7 +26,7 @@ local function trace(msg)
 end
 
 local cachedPlayerClass, cachedUnitClassFn
-local function playerClass()
+local playerClass = BIT.PlayerClass or function()
     local fn = UnitClass
     if cachedPlayerClass and cachedUnitClassFn == fn then return cachedPlayerClass end
     if type(fn) ~= "function" then return nil end

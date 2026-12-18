@@ -10,7 +10,7 @@ local ns = BIT.Module("DoTInfo")
 
 local BAR_LENGTH = 10000
 local UPDATE_INTERVAL = 0.2
-local function clearTable(t)
+local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 local hitCache = {}

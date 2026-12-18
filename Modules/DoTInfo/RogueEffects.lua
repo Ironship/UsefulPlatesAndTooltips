@@ -5,7 +5,7 @@ local E = { spells = {} }
 ns.RogueEffects = E
 local retail = ns.Retail ~= nil
 local events, status, lastScan = nil, {}, nil
-local function clearTable(t)
+local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 local refreshSeen, scanSeen, removedIds = {}, {}, {}

@@ -3352,56 +3352,11 @@ local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
 -- layer: Edit Mode keeps a hidden selection frame (MEDIUM, level 1000) under every Blizzard unit frame whose own art
 -- is LOW, and the marker and skull followed it into the strata of the world map, above the map's art. The frame
 -- itself always counts, shown or not. (No new file-level local here: this file is at Lua's limit of 200.)
-ns._layerState = { topStrata = "BACKGROUND", topLevel = 0, visited = 0, sawSecret = false }
-function ns._layerVisitChildren(depth, ok, ...)
-    if not ok then return end
-    local st = ns._layerState
-    local n = select("#", ...)
-    for i = 1, n do
-        if st.visited > 300 then break end
-        ns._layerVisit(select(i, ...), depth + 1)
-    end
-end
-function ns._layerVisit(frame, depth)
-    if type(frame) ~= "table" then return end
-    local st = ns._layerState
-    st.visited = st.visited + 1
-    if st.visited > 300 then return end
-    if BIT.OwnOverlays[frame] then return end
-    if depth > 0 then
-        -- hidden only when the client says so: an unreadable or secret answer counts as shown
-        local okShown, isShown = pcall(frame.IsShown, frame)
-        if okShown and not isSecret(isShown) and isShown == false then return end
-    end
-    if type(frame.IsForbidden) == "function" then
-        local okF, forbidden = pcall(frame.IsForbidden, frame)
-        if not okF or isSecret(forbidden) or forbidden then return end
-    end
-    -- Some of Blizzard's frames report a secret strata/level in Forever; note it so updateLayering adds a margin.
-    local okS, strata = pcall(frame.GetFrameStrata, frame)
-    local okL, level = pcall(frame.GetFrameLevel, frame)
-    if okS and okL and not isSecret(strata) and not isSecret(level) and type(strata) == "string" and type(level) == "number" then
-        local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[st.topStrata] or 0
-        if rank > topRank then
-            st.topStrata, st.topLevel = strata, level
-        elseif rank == topRank and level > st.topLevel then
-            st.topLevel = level
-        end
-    else
-        st.sawSecret = true
-    end
-    if depth < 6 and type(frame.GetChildren) == "function" then
-        ns._layerVisitChildren(depth, pcall(frame.GetChildren, frame))
-    end
-end
 local function targetFrameTopLayer()
     local root = targetHost or healthBar
     -- Hidden custom frames resolve to nil. Never scan the entire UI as a fallback.
     if not root or root == UIParent then return end
-    local st = ns._layerState
-    st.topStrata, st.topLevel, st.visited, st.sawSecret = "BACKGROUND", 0, 0, false
-    ns._layerVisit(root, 0)
-    return st.topStrata, st.topLevel, st.visited, st.sawSecret
+    return BIT.TopLayer(root, 300)
 end
 
 -- Keeps our marker and skull above everything on the target frame. Checked while displaying (throttled)

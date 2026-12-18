@@ -265,7 +265,7 @@ ns.RuleFor = ruleFor
 -- Action buttons (the same bars SpellDamageInfo draws its numbers on, found independently)
 ---------------------------------------------------------------------------------------------
 
-local BAR_PREFIXES = {
+local BAR_PREFIXES = BIT.Plate and BIT.Plate.BAR_PREFIXES or {
   "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarLeftButton",
   "MultiBarRightButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button", "BonusActionButton",
   "MultiCastActionButton", "OverrideActionBarButton",
@@ -282,28 +282,8 @@ if type(BIT.Plate) == "table" and type(BIT.Plate.OnActionButtonSourcesChanged) =
   end)
 end
 
-local cachedLabLibs
-local function invalidateLabLibraries() cachedLabLibs = nil end
-local function labLibraries()
-  if cachedLabLibs then return cachedLabLibs end
-  local libs = {}
-  if type(LibStub) ~= "table" or type(LibStub.IterateLibraries) ~= "function" then
-    cachedLabLibs = libs
-    return libs
-  end
-  local ok, iter, state, key = pcall(LibStub.IterateLibraries, LibStub)
-  if not ok or type(iter) ~= "function" then
-    cachedLabLibs = libs
-    return libs
-  end
-  for name, lib in iter, state, key do
-    if type(name) == "string" and name:find("^LibActionButton%-1%.0") and type(lib) == "table" then
-      libs[#libs + 1] = lib
-    end
-  end
-  cachedLabLibs = libs
-  return libs
-end
+local invalidateLabLibraries = BIT.Plate and BIT.Plate.InvalidateLabLibraries or function() end
+local labLibraries = BIT.Plate and BIT.Plate.LabLibraries or function() return {} end
 
 local function onLabCreated() if scheduleRescan then scheduleRescan() end end
 local function onLabContentsChanged() if scheduleContentScan then scheduleContentScan() end end
@@ -317,27 +297,8 @@ local function addButton(b)
 end
 
 local function addAutoBarFrame(f)
-  if type(f) ~= "table" then return end
-  if type(f.IsForbidden) == "function" then
-    local okF, forb = pcall(f.IsForbidden, f)
-    if okF and forb then return end
-  end
-  if type(f.GetAttribute) ~= "function" then return end
   autoBarButtons[f] = true
   addButton(f)
-end
-
-local function addAutoBarBtn(btn)
-  if type(btn) ~= "table" then return end
-  local f = rawget(btn, "frame")
-  addAutoBarFrame(f)
-  local header = type(f) == "table" and rawget(f, "popupHeader") or nil
-  local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
-  if type(popups) == "table" then
-    for _, popup in pairs(popups) do
-      if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame")) end
-    end
-  end
 end
 
 local function onPlateCollect(b, getSlot)
@@ -347,23 +308,7 @@ local function onPlateCollect(b, getSlot)
   end
 end
 
-local allPrefixes
-local function barPrefixes()
-  if allPrefixes then return allPrefixes end
-  local prefixes, seenPrefix = {}, {}
-  local function addPrefix(p)
-    if type(p) == "string" and not seenPrefix[p] then
-      seenPrefix[p] = true
-      prefixes[#prefixes + 1] = p
-    end
-  end
-  if type(ActionButtonUtil) == "table" and type(ActionButtonUtil.ActionBarButtonNames) == "table" then
-    for _, p in ipairs(ActionButtonUtil.ActionBarButtonNames) do addPrefix(p) end
-  end
-  for _, p in ipairs(BAR_PREFIXES) do addPrefix(p) end
-  allPrefixes = prefixes
-  return prefixes
-end
+local barPrefixes = BIT.Plate and BIT.Plate.BarPrefixes or function() return BAR_PREFIXES end
 
 local function collectButtons()
   for _, prefix in ipairs(barPrefixes()) do
@@ -428,15 +373,8 @@ local function collectButtons()
   -- AutoBar: anchor and popup buttons that hold spells or spell macros.
   local ab = _G.AutoBar
   if type(ab) == "table" then
-    if type(ab.buttonList) == "table" then
-      for _, btn in pairs(ab.buttonList) do addAutoBarBtn(btn) end
-    end
-    if type(ab.barList) == "table" then
-      for _, bar in pairs(ab.barList) do
-        if type(bar) == "table" and type(bar.buttonList) == "table" then
-          for _, btn in pairs(bar.buttonList) do addAutoBarBtn(btn) end
-        end
-      end
+    if BIT.Plate and BIT.Plate.CollectAutoBarFrames then
+      BIT.Plate.CollectAutoBarFrames(ab, addAutoBarFrame)
     end
     if type(hooksecurefunc) == "function" then
       local abBtn = _G.AutoBarButton
@@ -536,7 +474,7 @@ local function rememberSpellId(name, id)
   return id
 end
 
-local function abReadAttr(button, key)
+local abReadAttr = BIT.Plate and BIT.Plate.ReadAttribute or function(button, key)
   local ok, v = pcall(button.GetAttribute, button, key)
   if ok and not isSecret(v) then return v end
   return nil

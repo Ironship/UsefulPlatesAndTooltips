@@ -129,10 +129,7 @@ local function refreshSwitch(page)
   end
 end
 
-local function playerClass()
-  if type(UnitClass) ~= "function" then return nil end
-  return select(2, UnitClass("player"))
-end
+local playerClass = BIT.PlayerClass
 
 local function tabTextColor(name, on)
   local irrelevant = name == "HunterRangeFinder" and playerClass() ~= "HUNTER"

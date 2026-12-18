@@ -812,10 +812,10 @@ local function poolFrames(pool, bars)
 end
 
 local groupBarsScratch, groupSeenScratch, groupOutScratch = {}, {}, {}
-local function clearArray(t)
+local clearArray = BIT.ClearArray or function(t)
     for i = #t, 1, -1 do t[i] = nil end
 end
-local function clearMap(t)
+local clearMap = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 

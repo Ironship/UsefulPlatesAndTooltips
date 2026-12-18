@@ -424,7 +424,7 @@ function Talents.ByKey(key)
     end
 end
 
-local function playerClass()
+local playerClass = BIT.PlayerClass or function()
     if type(UnitClass) ~= "function" then return nil end
     local ok, _, token = pcall(UnitClass, "player")
     if ok and not isSecret(token) and type(token) == "string" then return token end

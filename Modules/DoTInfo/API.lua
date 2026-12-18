@@ -26,7 +26,7 @@ local api = {}
 local lastSeen = {} -- unit token -> { key, ver, total, count } when last reported
 local seenUnits = {} -- scratch set of currently checked units
 local identityVersions = {} -- Forever's reusable fallback keys need their lifecycle too.
-local function clearTable(t)
+local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 bus.DeclareEvent(EVENT, "DoTInfo", ns.trace)

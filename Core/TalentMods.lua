@@ -24,15 +24,9 @@ local SCHOOL_BIT = { physical = 1, holy = 2, fire = 4, nature = 8, frost = 16, s
 
 local isSecret = BIT.IsSecret
 
--- Cached client check via BIT.IsRetail() (Core/Init.lua loads first).
+-- Cached client/class helpers from Core/Init.lua.
 local isRetail = BIT.IsRetail
-
-local function playerClass()
-  if type(UnitClass) ~= "function" then return nil end
-  local ok, _, token = pcall(UnitClass, "player")
-  if ok and not isSecret(token) and type(token) == "string" then return token end
-  return nil
-end
+local playerClass = BIT.PlayerClass
 
 -- "769,779-780,9754" -> { [769] = true, [779] = true, [780] = true, [9754] = true }, built once per list.
 local setCache = {}

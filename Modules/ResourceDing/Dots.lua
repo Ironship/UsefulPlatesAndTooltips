@@ -295,17 +295,13 @@ function Addon.RefreshDots()
   row:Show()
 end
 
-local POWER_TOKENS = {
-  ROGUE = "COMBO_POINTS", DRUID = "COMBO_POINTS", MONK = "CHI",
-  PALADIN = "HOLY_POWER", WARLOCK = "SOUL_SHARDS", MAGE = "ARCANE_CHARGES", EVOKER = "ESSENCE",
-}
-
 -- Called by Core.lua at ADDON_LOADED, once the settings are loaded: only then are events taken.
 function Addon.StartDots()
   if row then return end
-  local _, playerClass = UnitClass("player")
-  if not isSecret(playerClass) and type(playerClass) == "string" and Addon.RESOURCES and not Addon.RESOURCES[playerClass] then return end
-  local wantToken = (not isSecret(playerClass) and type(playerClass) == "string") and POWER_TOKENS[playerClass] or nil
+  local playerClass = BIT.PlayerClass and BIT.PlayerClass() or nil
+  local entry = playerClass and Addon.RESOURCES and Addon.RESOURCES[playerClass] or nil
+  if playerClass and Addon.RESOURCES and not entry then return end
+  local wantToken = entry and entry.token or nil
   row = CreateFrame("Frame", nil, UIParent)
   row:Hide()
   local events = CreateFrame("Frame")

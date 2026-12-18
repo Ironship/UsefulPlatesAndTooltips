@@ -112,16 +112,9 @@ local function spellName(id)
   return nil
 end
 
-local cachedPlayerClass, cachedUnitClassFn
-local function playerClass()
-  if cachedUnitClassFn ~= UnitClass or cachedPlayerClass == nil then
-    local _, class = UnitClass("player")
-    if type(class) == "string" then
-      cachedPlayerClass = class
-      cachedUnitClassFn = UnitClass
-    end
-  end
-  return cachedPlayerClass
+local playerClass = BIT.PlayerClass or function()
+  local _, class = UnitClass("player")
+  return type(class) == "string" and class or nil
 end
 
 -- The class's spell ids for now (a druid's by form).

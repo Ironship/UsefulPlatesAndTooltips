@@ -52,13 +52,13 @@ end
 Addon.IsClassic = isClassic
 
 Addon.RESOURCES = {
-  ROGUE = { name = "Combo Points", power = powerType("ComboPoints", 4), comboPoints = true },
-  DRUID = { name = "Combo Points", power = powerType("ComboPoints", 4), comboPoints = true },
-  MONK = { name = "Chi", power = powerType("Chi", 12), spec = 269 }, -- Windwalker
-  PALADIN = { name = "Holy Power", power = powerType("HolyPower", 9) },
-  WARLOCK = { name = "Soul Shards", power = powerType("SoulShards", 7) },
-  MAGE = { name = "Arcane Charges", power = powerType("ArcaneCharges", 16), spec = 62 }, -- Arcane
-  EVOKER = { name = "Essence", power = powerType("Essence", 19) },
+  ROGUE = { name = "Combo Points", power = powerType("ComboPoints", 4), token = "COMBO_POINTS", comboPoints = true },
+  DRUID = { name = "Combo Points", power = powerType("ComboPoints", 4), token = "COMBO_POINTS", comboPoints = true },
+  MONK = { name = "Chi", power = powerType("Chi", 12), token = "CHI", spec = 269 }, -- Windwalker
+  PALADIN = { name = "Holy Power", power = powerType("HolyPower", 9), token = "HOLY_POWER" },
+  WARLOCK = { name = "Soul Shards", power = powerType("SoulShards", 7), token = "SOUL_SHARDS" },
+  MAGE = { name = "Arcane Charges", power = powerType("ArcaneCharges", 16), token = "ARCANE_CHARGES", spec = 62 }, -- Arcane
+  EVOKER = { name = "Essence", power = powerType("Essence", 19), token = "ESSENCE" },
 }
 
 -- Vanilla has combo points and nothing else. Chi, Holy Power, Arcane Charges
@@ -302,18 +302,11 @@ local function nativeCanRepaintCombo()
   return ok and maximum ~= nil
 end
 
-local cachedPlayerClass, cachedUnitClassFn
-local function playerClass()
-  if cachedUnitClassFn ~= UnitClass or cachedPlayerClass == nil then
-    if type(UnitClass) == "function" then
-      local _, class = UnitClass("player")
-      if not isSecret(class) and type(class) == "string" then
-        cachedPlayerClass = class
-        cachedUnitClassFn = UnitClass
-      end
-    end
-  end
-  return cachedPlayerClass
+local playerClass = BIT.PlayerClass or function()
+  if type(UnitClass) ~= "function" then return nil end
+  local _, class = UnitClass("player")
+  if not isSecret(class) and type(class) == "string" then return class end
+  return nil
 end
 
 function Addon.GetResourceState()
@@ -579,10 +572,6 @@ listenFor("UNIT_MAXPOWER", "player")
 -- Classic's combo points change without any UNIT_POWER event, because they are
 -- not the player's power there. This is what fires instead.
 listenFor("UNIT_COMBO_POINTS", "player")
-local POWER_TOKENS = {
-  ROGUE = "COMBO_POINTS", DRUID = "COMBO_POINTS", MONK = "CHI",
-  PALADIN = "HOLY_POWER", WARLOCK = "SOUL_SHARDS", MAGE = "ARCANE_CHARGES", EVOKER = "ESSENCE",
-}
 local resetScheduled = false
 local function runDeferredReset()
   resetScheduled = false
@@ -619,9 +608,10 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
     end
   else
     local cls = playerClass()
-    if cls and Addon.RESOURCES and not Addon.RESOURCES[cls] then return end
+    local entry = cls and Addon.RESOURCES and Addon.RESOURCES[cls] or nil
+    if cls and Addon.RESOURCES and not entry then return end
     if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT") then
-      local want = cls and POWER_TOKENS[cls]
+      local want = entry and entry.token or nil
       if want and not isSecret(arg2) and type(arg2) == "string" and arg2 ~= want then return end
     end
     if event == "PLAYER_TARGET_CHANGED" or event == "COMBO_TARGET_CHANGED" then

@@ -55,47 +55,9 @@ local autoBarPopupHooked = setmetatable({}, { __mode = "k" })
 local autoBarSeen = false
 local collectDue, lastCollect = true, -100
 
-local cachedLabLibs
-local function invalidateLabLibraries() cachedLabLibs = nil end
-
-local function labLibraries()
-  if cachedLabLibs then return cachedLabLibs end
-  local libs = {}
-  if type(LibStub) ~= "table" or type(LibStub.IterateLibraries) ~= "function" then
-    cachedLabLibs = libs
-    return libs
-  end
-  local ok, iter, state, key = pcall(LibStub.IterateLibraries, LibStub)
-  if not ok or type(iter) ~= "function" then
-    cachedLabLibs = libs
-    return libs
-  end
-  for name, lib in iter, state, key do
-    if type(name) == "string" and name:find("^LibActionButton%-1%.0") and type(lib) == "table" then
-      libs[#libs + 1] = lib
-    end
-  end
-  cachedLabLibs = libs
-  return libs
-end
-
-local allPrefixes
-local function barPrefixes()
-  if allPrefixes then return allPrefixes end
-  local prefixes, seenPrefix = {}, {}
-  local function addPrefix(p)
-    if type(p) == "string" and not seenPrefix[p] then
-      seenPrefix[p] = true
-      prefixes[#prefixes + 1] = p
-    end
-  end
-  if type(ActionButtonUtil) == "table" and type(ActionButtonUtil.ActionBarButtonNames) == "table" then
-    for _, p in ipairs(ActionButtonUtil.ActionBarButtonNames) do addPrefix(p) end
-  end
-  for _, p in ipairs(BAR_PREFIXES) do addPrefix(p) end
-  allPrefixes = prefixes
-  return prefixes
-end
+local invalidateLabLibraries = BIT.Plate and BIT.Plate.InvalidateLabLibraries or function() end
+local labLibraries = BIT.Plate and BIT.Plate.LabLibraries or function() return {} end
+local barPrefixes = BIT.Plate and BIT.Plate.BarPrefixes or function() return {} end
 
 local collectSeen = {}
 local function addCollectedButton(b)
@@ -129,30 +91,11 @@ local function onAutoBarUpdateCount()
 end
 
 local function addAutoBarFrame(frame, isPopup)
-  if type(frame) ~= "table" then return end
-  if type(frame.IsForbidden) == "function" then
-    local okF, forb = pcall(frame.IsForbidden, frame)
-    if okF and forb then return end
-  end
-  if type(frame.GetAttribute) ~= "function" then return end
   autoBarButtons[frame] = true
   addCollectedButton(frame)
   if isPopup and not autoBarPopupHooked[frame] and type(frame.HookScript) == "function" then
     autoBarPopupHooked[frame] = true
     pcall(frame.HookScript, frame, "PostClick", onAutoBarRefresh)
-  end
-end
-
-local function addAutoBarButton(btn)
-  if type(btn) ~= "table" then return end
-  local frame = rawget(btn, "frame")
-  addAutoBarFrame(frame, false)
-  local header = type(frame) == "table" and rawget(frame, "popupHeader") or nil
-  local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
-  if type(popups) == "table" then
-    for _, popup in pairs(popups) do
-      if type(popup) == "table" then addAutoBarFrame(rawget(popup, "frame"), true) end
-    end
   end
 end
 
@@ -241,15 +184,8 @@ local function collectButtons()
   local ab = _G.AutoBar
   if type(ab) == "table" then
     autoBarSeen = true
-    if type(ab.buttonList) == "table" then
-      for _, btn in pairs(ab.buttonList) do addAutoBarButton(btn) end
-    end
-    if type(ab.barList) == "table" then
-      for _, bar in pairs(ab.barList) do
-        if type(bar) == "table" and type(bar.buttonList) == "table" then
-          for _, btn in pairs(bar.buttonList) do addAutoBarButton(btn) end
-        end
-      end
+    if BIT.Plate and BIT.Plate.CollectAutoBarFrames then
+      BIT.Plate.CollectAutoBarFrames(ab, addAutoBarFrame)
     end
     if type(hooksecurefunc) == "function" then
       if not autoBarHooked[ab] then
@@ -1157,6 +1093,11 @@ end
 local abSawSecret = false
 
 local function abReadAttr(button, key)
+  if BIT.Plate and BIT.Plate.ReadAttribute then
+    local v, sec = BIT.Plate.ReadAttribute(button, key)
+    if sec then abSawSecret = true end
+    return v
+  end
   local ok, v = pcall(button.GetAttribute, button, key)
   if ok then
     if isSecret(v) then abSawSecret = true; return nil end

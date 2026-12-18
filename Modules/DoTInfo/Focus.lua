@@ -60,8 +60,11 @@ local SLOW_LAYER_MS = 10
 -- and counting them pulled it out of the focus frame's layer. Edit Mode keeps a hidden selection frame (MEDIUM,
 -- level 1000) under every Blizzard unit frame whose own art is LOW, and the marker followed it into the strata of the
 -- world map, above the map's art.
-local topLayer
-do
+local topLayer = function(root)
+    if BIT.TopLayer then return BIT.TopLayer(root, MAX_LAYER_FRAMES) end
+    return "BACKGROUND", 0, 0, false
+end
+if not BIT.TopLayer then
     local bestStrata, bestLevel, visited, sawSecret
     local visit
     local function visitChildren(depth, okC, ...)
@@ -76,13 +79,11 @@ do
         if type(frame) ~= "table" then return end
         visited = visited + 1
         if visited > MAX_LAYER_FRAMES then return end
-        if BIT.OwnOverlays and BIT.OwnOverlays[frame] then return end -- our own mark on the bar is not the frame's art
+        if BIT.OwnOverlays and BIT.OwnOverlays[frame] then return end
         if depth > 0 then
-            -- hidden only when the client says so: an unreadable or secret answer counts as shown
             local okShown, isShown = pcall(frame.IsShown, frame)
             if okShown and not isSecret(isShown) and isShown == false then return end
         end
-        -- Some of Blizzard's frames report a secret strata/level; note it so updateLayering adds a margin above them.
         local okS, strata = pcall(frame.GetFrameStrata, frame)
         local okL, level = pcall(frame.GetFrameLevel, frame)
         if okS and okL and not isSecret(strata) and not isSecret(level) and type(level) == "number" then

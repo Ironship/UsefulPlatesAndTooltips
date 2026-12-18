@@ -111,7 +111,7 @@ local estimateMemo, consumableMemo = {}, {}
 local auraCache, dirtyAuras = {}, {}
 local AURA_CACHE_TTL = 1.0
 
-local function clearMap(t)
+local clearMap = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 

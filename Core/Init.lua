@@ -153,6 +153,86 @@ local function deepCopy(value, skipKeys)
   return out
 end
 
+local function clearMap(t)
+  for k in pairs(t) do t[k] = nil end
+end
+
+local function clearArray(t)
+  for i = #t, 1, -1 do t[i] = nil end
+end
+
+local cachedPlayerClass, cachedUnitClassFn
+local function playerClass()
+  local fn = UnitClass
+  if cachedPlayerClass and cachedUnitClassFn == fn then return cachedPlayerClass end
+  if type(fn) ~= "function" then return nil end
+  local ok, _, token = pcall(fn, "player")
+  if ok and not isSecret(token) and type(token) == "string" and token ~= "" then
+    cachedPlayerClass, cachedUnitClassFn = token, fn
+    return token
+  end
+  return nil
+end
+
+local STRATA_RANK = {
+  BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
+}
+
+-- Highest strata/level of `root` and visible descendants (zero-closure, zero-table walk).
+-- Hidden frames are skipped (depth > 0) so Edit Mode's hidden selection overlays don't lift marks above WorldMapFrame.
+local layerState = { topStrata = "BACKGROUND", topLevel = 0, visited = 0, maxFrames = 300, sawSecret = false, skip = nil }
+local visitLayerNode
+local function visitLayerChildren(depth, ok, ...)
+  if not ok then return end
+  local n = select("#", ...)
+  for i = 1, n do
+    if layerState.visited > layerState.maxFrames then break end
+    visitLayerNode(select(i, ...), depth + 1)
+  end
+end
+visitLayerNode = function(frame, depth)
+  if type(frame) ~= "table" then return end
+  layerState.visited = layerState.visited + 1
+  if layerState.visited > layerState.maxFrames then return end
+  if frame == layerState.skip or (BIT.OwnOverlays and BIT.OwnOverlays[frame]) then return end
+  if depth > 0 and type(frame.IsShown) == "function" then
+    local okShown, isShown = pcall(frame.IsShown, frame)
+    if okShown and not isSecret(isShown) and isShown == false then return end
+  end
+  if type(frame.IsForbidden) == "function" then
+    local okF, forbidden = pcall(frame.IsForbidden, frame)
+    if not okF or isSecret(forbidden) or forbidden then return end
+  end
+  local okS, strata = pcall(frame.GetFrameStrata, frame)
+  local okL, level = pcall(frame.GetFrameLevel, frame)
+  if okS and okL and not isSecret(strata) and not isSecret(level)
+      and type(strata) == "string" and type(level) == "number" then
+    local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[layerState.topStrata] or 0
+    if rank > topRank then
+      layerState.topStrata, layerState.topLevel = strata, level
+    elseif rank == topRank and level > layerState.topLevel then
+      layerState.topLevel = level
+    end
+  else
+    layerState.sawSecret = true
+  end
+  if depth < 6 and type(frame.GetChildren) == "function" then
+    visitLayerChildren(depth, pcall(frame.GetChildren, frame))
+  end
+end
+
+local function topLayer(root, maxFrames, skipFrame)
+  if not root or root == UIParent then return nil end
+  layerState.topStrata = "BACKGROUND"
+  layerState.topLevel = 0
+  layerState.visited = 0
+  layerState.maxFrames = maxFrames or 300
+  layerState.sawSecret = false
+  layerState.skip = skipFrame
+  visitLayerNode(root, 0)
+  return layerState.topStrata, layerState.topLevel, layerState.visited, layerState.sawSecret
+end
+
 -- Value-by-value look-settings change check (zero allocations when unchanged).
 -- Returns nil if `tbl`'s `keys` (plus optional extra1/extra2) match `applied`, else a snapshot to pass next time.
 local function settingsChanged(applied, tbl, keys, extra1, extra2)
@@ -283,6 +363,11 @@ BIT.InCombat = inCombat
 BIT.Clamp = clamp
 BIT.Trim = trim
 BIT.DeepCopy = deepCopy
+BIT.ClearMap = clearMap
+BIT.ClearArray = clearArray
+BIT.PlayerClass = playerClass
+BIT.STRATA_RANK = STRATA_RANK
+BIT.TopLayer = topLayer
 BIT.SettingsChanged = settingsChanged
 BIT.SpellCost = spellCost
 BIT.SpellCostOfType = spellCostOfType

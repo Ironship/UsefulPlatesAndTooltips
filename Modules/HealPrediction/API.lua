@@ -21,7 +21,7 @@ local dirtyUnits = {}
 
 local isSecret = BIT.IsSecret
 
-local function clearTable(t)
+local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 

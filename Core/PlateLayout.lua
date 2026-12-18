@@ -420,6 +420,98 @@ function Plate.CollectActionButtons(add)
   end
 end
 
+-- Shared action-bar discovery primitives used by SpellDamageInfo and TriggerGlow (single source of truth).
+Plate.BAR_PREFIXES = {
+  "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarLeftButton",
+  "MultiBarRightButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button", "BonusActionButton",
+  "MultiCastActionButton", "OverrideActionBarButton",
+}
+
+local cachedLabLibs, cachedBarPrefixes
+
+function Plate.InvalidateLabLibraries()
+  cachedLabLibs = nil
+end
+
+function Plate.LabLibraries()
+  if cachedLabLibs then return cachedLabLibs end
+  local libs = {}
+  if type(LibStub) == "table" and type(LibStub.IterateLibraries) == "function" then
+    local ok, iter, state, key = pcall(LibStub.IterateLibraries, LibStub)
+    if ok and type(iter) == "function" then
+      for name, lib in iter, state, key do
+        if type(name) == "string" and name:find("^LibActionButton%-1%.0") and type(lib) == "table" then
+          libs[#libs + 1] = lib
+        end
+      end
+    end
+  end
+  cachedLabLibs = libs
+  return libs
+end
+
+function Plate.BarPrefixes()
+  if cachedBarPrefixes then return cachedBarPrefixes end
+  local prefixes, seenPrefix = {}, {}
+  local function addPrefix(p)
+    if type(p) == "string" and not seenPrefix[p] then
+      seenPrefix[p] = true
+      prefixes[#prefixes + 1] = p
+    end
+  end
+  if type(ActionButtonUtil) == "table" and type(ActionButtonUtil.ActionBarButtonNames) == "table" then
+    for _, p in ipairs(ActionButtonUtil.ActionBarButtonNames) do addPrefix(p) end
+  end
+  for _, p in ipairs(Plate.BAR_PREFIXES) do addPrefix(p) end
+  cachedBarPrefixes = prefixes
+  return prefixes
+end
+
+function Plate.ReadAttribute(button, key)
+  local ok, v = pcall(button.GetAttribute, button, key)
+  if not ok then return nil, false end
+  if isSecret(v) then return nil, true end
+  return v, false
+end
+
+local function visitAutoBarFrame(frame, isPopup, onFrame)
+  if type(frame) ~= "table" then return end
+  if type(frame.IsForbidden) == "function" then
+    local okF, forb = pcall(frame.IsForbidden, frame)
+    if okF and forb then return end
+  end
+  if type(frame.GetAttribute) ~= "function" then return end
+  onFrame(frame, isPopup)
+end
+
+local function visitAutoBarButton(btn, onFrame)
+  if type(btn) ~= "table" then return end
+  local frame = rawget(btn, "frame")
+  visitAutoBarFrame(frame, false, onFrame)
+  local header = type(frame) == "table" and rawget(frame, "popupHeader") or nil
+  local popups = type(header) == "table" and rawget(header, "popupButtonList") or nil
+  if type(popups) == "table" then
+    for _, popup in pairs(popups) do
+      if type(popup) == "table" then visitAutoBarFrame(rawget(popup, "frame"), true, onFrame) end
+    end
+  end
+end
+
+function Plate.CollectAutoBarFrames(ab, onFrame)
+  if type(ab) ~= "table" or type(onFrame) ~= "function" then return end
+  if type(ab.buttonList) == "table" then
+    for _, btn in pairs(ab.buttonList) do visitAutoBarButton(btn, onFrame) end
+  end
+  if type(ab.barList) == "table" then
+    for _, bar in pairs(ab.barList) do
+      local list = type(bar) == "table" and rawget(bar, "buttonList") or nil
+      if type(list) == "table" then
+        for _, btn in pairs(list) do visitAutoBarButton(btn, onFrame) end
+      end
+    end
+  end
+end
+
 local function visibleHealthBar(bar)
   if isSecret(bar) or (type(bar) ~= "table" and type(bar) ~= "userdata") then return false end
   if safeMethod(bar, "IsForbidden") == true then return false end

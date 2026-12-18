@@ -25,7 +25,7 @@ local spellIDs = forever and {
 local MAX_STACKS = 5
 local COATINGS = { 25351, 11356, 11355, 2824, 2823 } -- the poison spells, highest rank first
 local targetEntry, byPlate, activeUnits, failedHosts = nil, setmetatable({}, { __mode = "k" }), {}, setmetatable({}, { __mode = "k" })
-local function clearTable(t)
+local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 local started, events = false, nil
