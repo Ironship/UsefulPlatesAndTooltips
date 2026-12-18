@@ -539,7 +539,7 @@ end
 -- Enemy nameplate execute icons
 ---------------------------------------------------------------------------
 
-local PLATE_LEVEL_ABOVE, FALLBACK_LEVEL = 22, 200
+local PLATE_LEVEL_ABOVE, FALLBACK_LEVEL = 32, 200
 local plateIcons = setmetatable({}, { __mode = "k" })
 local shownHosts = {}
 local spareHosts = {} -- swapped with shownHosts each pass to avoid per-pass table allocation
@@ -606,7 +606,7 @@ local function drawPlateIcon(host, plate, healthBar, pooled, health, hit)
     shownHosts[host] = ok or nil
     if ok then
         local readableHealth = not isSecret(health) and type(health) == "number" and health or nil
-        p.active = readableHealth == nil or hit >= readableHealth
+        p.active = readableHealth ~= nil and readableHealth > 0 and hit >= readableHealth
     else
         p.active = false
     end

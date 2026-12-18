@@ -118,6 +118,18 @@ BIT.RegisterLocale("ruRU", {
   ["Hunter rail overlaps combo dots."] = "Шкала охотника перекрывает точки серии приёмов.",
   ["Hunter rail overlaps shard diamonds."] = "Шкала охотника перекрывает ромбы осколков.",
   ["Combo dots overlap shard diamonds."] = "Точки серии приёмов перекрывают ромбы осколков.",
+  ["Range icon overlaps hunter rail."] = "Значок дистанции перекрывает шкалу охотника.",
+  ["Range icon overlaps combo dots."] = "Значок дистанции перекрывает точки серии приёмов.",
+  ["Range icon overlaps shard diamonds."] = "Значок дистанции перекрывает ромбы осколков.",
+  ["Execute icon overlaps hunter rail."] = "Значок казни перекрывает шкалу охотника.",
+  ["Execute icon overlaps combo dots."] = "Значок казни перекрывает точки серии приёмов.",
+  ["Execute icon overlaps shard diamonds."] = "Значок казни перекрывает ромбы осколков.",
+  ["DoT icon overlaps hunter rail."] = "Значок периодического урона перекрывает шкалу охотника.",
+  ["DoT icon overlaps combo dots."] = "Значок периодического урона перекрывает точки серии приёмов.",
+  ["DoT icon overlaps shard diamonds."] = "Значок периодического урона перекрывает ромбы осколков.",
+  ["Range icon overlaps execute icon."] = "Значок дистанции перекрывает значок казни.",
+  ["Range icon overlaps DoT icon."] = "Значок дистанции перекрывает значок периодического урона.",
+  ["Execute icon overlaps DoT icon."] = "Значок казни перекрывает значок периодического урона.",
   ["Nameplate lanes are clear."] = "Дорожки на табличках не перекрываются.",
 
   -- общие настройки и предпросмотр

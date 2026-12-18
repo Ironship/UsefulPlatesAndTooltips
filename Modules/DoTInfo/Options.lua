@@ -218,7 +218,19 @@ local function setVerdict(kind, text, detail)
         or style.icon)
     window.status:SetText(text)
     window.status:SetTextColor(style.text[1], style.text[2], style.text[3])
-    window.statusDetail:SetText(detail or "")
+    local hasDetail = type(detail) == "string" and detail ~= ""
+    window.status:ClearAllPoints()
+    if hasDetail then
+        window.status:SetPoint("TOPLEFT", badge, "TOPLEFT", 38, -4)
+        window.status:SetPoint("RIGHT", badge, "RIGHT", -10, 0)
+        window.statusDetail:SetText(detail)
+        window.statusDetail:Show()
+    else
+        window.status:SetPoint("LEFT", badge.icon, "RIGHT", 8, 0)
+        window.status:SetPoint("RIGHT", badge, "RIGHT", -10, 0)
+        window.statusDetail:SetText("")
+        window.statusDetail:Hide()
+    end
 end
 
 local function updatePreview()
@@ -747,9 +759,9 @@ local function buildPreview(pane)
         .. "The preview resumes after combat."))
     window.combatNote:Hide()
 
-    -- Verdict badge (242..272), right under the scene it describes: accent stripe, icon, verdict, numbers.
+    -- Verdict badge (242..278), right under the scene it describes: accent stripe, icon, verdict, numbers.
     local badge = CreateFrame("Frame", nil, pane, "BackdropTemplate")
-    badge:SetSize(CARD_WIDTH, 30)
+    badge:SetSize(CARD_WIDTH, 36)
     badge:SetPoint("TOP", scene, "BOTTOM", 0, -8)
     badge:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
     badge.accent = badge:CreateTexture(nil, "ARTWORK")
@@ -760,12 +772,14 @@ local function buildPreview(pane)
     badge.icon:SetSize(18, 18)
     badge.icon:SetPoint("LEFT", badge, "LEFT", 12, 0)
     window.statusDetail = badge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    window.statusDetail:SetPoint("BOTTOMLEFT", badge, "BOTTOMLEFT", 38, 4)
     window.statusDetail:SetPoint("RIGHT", badge, "RIGHT", -10, 0)
-    window.statusDetail:SetJustifyH("RIGHT")
+    window.statusDetail:SetJustifyH("LEFT")
+    window.statusDetail:SetWordWrap(false)
     window.statusDetail:SetTextColor(0.75, 0.75, 0.75)
     window.status = badge:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    window.status:SetPoint("LEFT", badge.icon, "RIGHT", 8, 0)
-    window.status:SetPoint("RIGHT", window.statusDetail, "LEFT", -8, 0)
+    window.status:SetPoint("TOPLEFT", badge, "TOPLEFT", 38, -4)
+    window.status:SetPoint("RIGHT", badge, "RIGHT", -10, 0)
     window.status:SetJustifyH("LEFT")
     window.status:SetWordWrap(false)
     window.statusBadge = badge
@@ -790,29 +804,42 @@ local function buildPreview(pane)
             tooltip = "Remaining damage of two sample DoTs, in % of the target's max health." })
     damage:SetPoint("TOPLEFT", health, "BOTTOMLEFT", 0, 0)
 
-    -- Single-row SIMULATE block matching BIT.Looks.Simulate in every other preview pane.
+    -- Two-row SIMULATE block so localized headings and button labels ("СИМУЛЯЦИЯ" / "Остановить" / "Вспышка") never clip or collide.
     local simBlock = CreateFrame("Frame", nil, pane)
     simBlock:SetPoint("TOPLEFT", damage, "BOTTOMLEFT", 6, -12)
     simBlock:SetPoint("RIGHT", pane, "RIGHT", -SIDE, 0)
-    simBlock:SetHeight(24)
+    simBlock:SetHeight(40)
     local simHead = simBlock:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    simHead:SetPoint("LEFT", simBlock, "LEFT", 0, 0)
+    simHead:SetPoint("TOPLEFT", simBlock, "TOPLEFT", 0, 0)
     simHead:SetText(BIT.L("SIMULATE"))
     local hc = BIT.UI.COLOR.heading
     simHead:SetTextColor(hc[1], hc[2], hc[3])
-    window.flashButton = pushButton(simBlock, "Flash", 64, function() ns.playFlash() end)
-    window.flashButton:SetHeight(20)
-    window.flashButton:SetPoint("RIGHT", simBlock, "RIGHT", 0, 0)
-    window.simulateButton = pushButton(simBlock, "Simulate", 82, function()
-        if simulation then stopSimulation() else startSimulation() end
-    end)
-    window.simulateButton:SetHeight(20)
-    window.simulateButton:SetPoint("RIGHT", window.flashButton, "LEFT", -6, 0)
     local simRule = simBlock:CreateTexture(nil, "ARTWORK")
     simRule:SetColorTexture(RULE[1], RULE[2], RULE[3], RULE[4])
     simRule:SetHeight(1)
-    simRule:SetPoint("LEFT", simHead, "RIGHT", 8, 0)
-    simRule:SetPoint("RIGHT", window.simulateButton, "LEFT", -8, 0)
+    simRule:SetPoint("TOPLEFT", simHead, "TOPRIGHT", 8, -5)
+    simRule:SetPoint("TOPRIGHT", simBlock, "TOPRIGHT", 0, -5)
+    window.flashButton = pushButton(simBlock, "Flash", 64, function() ns.playFlash() end)
+    window.flashButton:SetHeight(22)
+    window.flashButton:SetPoint("BOTTOMRIGHT", simBlock, "BOTTOMRIGHT", 0, 0)
+    window.simulateButton = pushButton(simBlock, "Simulate", 96, function()
+        if simulation then stopSimulation() else startSimulation() end
+    end)
+    do
+        local fs = type(window.simulateButton.GetFontString) == "function" and window.simulateButton:GetFontString() or nil
+        if fs and type(fs.GetStringWidth) == "function" then
+            local orig, maxW = window.simulateButton:GetText(), 96
+            for _, label in ipairs({ BIT.L("Simulate"), BIT.L("Stop") }) do
+                window.simulateButton:SetText(label)
+                local w = fs:GetStringWidth()
+                if type(w) == "number" then maxW = math.max(maxW, math.ceil(w) + 20) end
+            end
+            window.simulateButton:SetText(orig)
+            window.simulateButton:SetWidth(maxW)
+        end
+    end
+    window.simulateButton:SetHeight(22)
+    window.simulateButton:SetPoint("RIGHT", window.flashButton, "LEFT", -6, 0)
 
     BIT.UI.PreviewHint(pane, "While this window is open, the marker and kill icon are drawn here instead of on your target.", SIDE)
 end

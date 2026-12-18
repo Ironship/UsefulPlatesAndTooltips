@@ -180,6 +180,9 @@ local function build(content)
       UI.RequestReload(BIT.L("Type /reload in chat to reload the interface and save dumps to disk."))
     end
   end)
+  local rfs = type(reload.GetFontString) == "function" and reload:GetFontString() or nil
+  local rw = rfs and type(rfs.GetStringWidth) == "function" and rfs:GetStringWidth() or 0
+  reload:SetWidth(math.max(BUTTON_WIDTH, (type(rw) == "number" and math.ceil(rw) or 0) + 24))
   reload:SetPoint("TOPLEFT", 10, y)
   y = y - ROW - 4
   y = buildTraces(content, y)

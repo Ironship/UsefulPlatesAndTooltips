@@ -150,6 +150,7 @@ local function hideOverlay(o)
     if o.hot then pcall(o.hot.clip.Hide, o.hot.clip) end
     if o.overDirect then pcall(o.overDirect.clip.Hide, o.overDirect.clip) end
     if o.overHot then pcall(o.overHot.clip.Hide, o.overHot.clip) end
+    if o.labelHost then pcall(o.labelHost.Hide, o.labelHost) end
 end
 
 local function usableBar(frame)
@@ -228,20 +229,30 @@ local function keepPlateAbove(o, healthBar)
             pcall(layer.clip.SetFrameStrata, layer.clip, strata)
         end
         if type(layer.clip.SetFrameLevel) == "function" then
-            pcall(layer.clip.SetFrameLevel, layer.clip, lvl + offset)
+            pcall(layer.clip.SetFrameLevel, layer.clip, math.min(lvl + offset, 9999))
         end
         if strata and type(layer.bar.SetFrameStrata) == "function" then
             pcall(layer.bar.SetFrameStrata, layer.bar, strata)
         end
         if type(layer.bar.SetFrameLevel) == "function" then
-            pcall(layer.bar.SetFrameLevel, layer.bar, lvl + offset + 1)
+            pcall(layer.bar.SetFrameLevel, layer.bar, math.min(lvl + offset + 1, 9999))
         end
     end
-    raise(o.others, 4)
-    raise(o, 6)
-    raise(o.hot, 8)
-    raise(o.overHot, 10)
-    raise(o.overDirect, 12)
+    -- Unified plate ladder: ShieldsInfo(full) +1, CastPrediction +5/+6, DoTInfo +8/+9,
+    -- RogueAuras +11..+14, HealPrediction +15..+25 (labelHost +25), ShieldsInfo(edge) +26.
+    raise(o.others, 15)
+    raise(o, 17)
+    raise(o.hot, 19)
+    raise(o.overHot, 21)
+    raise(o.overDirect, 23)
+    if o.labelHost then
+        if strata and type(o.labelHost.SetFrameStrata) == "function" then
+            pcall(o.labelHost.SetFrameStrata, o.labelHost, strata)
+        end
+        if type(o.labelHost.SetFrameLevel) == "function" then
+            pcall(o.labelHost.SetFrameLevel, o.labelHost, math.min(lvl + 25, 9999))
+        end
+    end
     o.barStrata, o.barLevel = strata, lvl
 end
 
@@ -266,6 +277,11 @@ local function overlayFor(healthBar, plate)
                 if o.hot then pcall(o.hot.clip.SetParent, o.hot.clip, parent) end
                 if o.overDirect then pcall(o.overDirect.clip.SetParent, o.overDirect.clip, parent) end
                 if o.overHot then pcall(o.overHot.clip.SetParent, o.overHot.clip, parent) end
+                if o.labelHost then
+                    pcall(o.labelHost.SetParent, o.labelHost, parent)
+                    pcall(o.labelHost.ClearAllPoints, o.labelHost)
+                    pcall(o.labelHost.SetAllPoints, o.labelHost, healthBar)
+                end
                 o.parent = parent
                 o.layoutSignature, o.layW, o.barLevel, o.barStrata = nil, nil, nil, nil
             end
@@ -274,14 +290,21 @@ local function overlayFor(healthBar, plate)
     end
     if not isPlate and plainAsk(InCombatLockdown) == true and plainAsk(healthBar.IsProtected, healthBar) == true then return nil end
     local ok, built = pcall(function()
-        local others = newLayer(parent, healthBar, isPlate and 4 or 1, false)
-        local own = newLayer(parent, healthBar, isPlate and 6 or 2, true)
-        local hot = newLayer(parent, healthBar, isPlate and 8 or 3, false)
+        local others = newLayer(parent, healthBar, isPlate and 7 or 1, false)
+        local own = newLayer(parent, healthBar, isPlate and 9 or 2, true)
+        local hot = newLayer(parent, healthBar, isPlate and 11 or 3, false)
         -- Overheal bands (Show overheal): their clips sit past the bar's far end (layoutOverlay
         -- anchors them), so only the part of each band beyond full health is ever visible.
-        local overHot = newLayer(parent, healthBar, isPlate and 10 or 4, false, true)
-        local overDirect = newLayer(parent, healthBar, isPlate and 12 or 5, false, true)
-        return { clip = own.clip, bar = own.bar, label = own.label, others = others, hot = hot,
+        local overHot = newLayer(parent, healthBar, isPlate and 13 or 4, false, true)
+        local overDirect = newLayer(parent, healthBar, isPlate and 15 or 5, false, true)
+        -- Unclipped host for own.label created after overDirect so parent.children[1..5] stay stable
+        -- and own.bar.fontString / own.bar.children[2] stay intact in mock tests.
+        local labelHost = CreateFrame("Frame", nil, parent)
+        labelHost:SetAllPoints(healthBar)
+        labelHost:SetFrameLevel(math.min(plainLevel(healthBar) + (isPlate and 17 or 7), 9999))
+        labelHost:Hide()
+        pcall(own.label.SetParent, own.label, labelHost)
+        return { clip = own.clip, bar = own.bar, label = own.label, labelHost = labelHost, others = others, hot = hot,
             overDirect = overDirect, overHot = overHot,
             parent = parent, isPlate = isPlate, plate = isPlate and plate or nil, unit = nil, height = nil, colors = nil }
     end)
@@ -457,7 +480,8 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         end
         layer.bar:SetWidth(width)
         if fullHeight then
-            local bottomY = (yOffset == 0 or (barAnchor and (barAnchor == ownFill or barAnchor == othersFill))) and 0 or bottomInset
+            -- Only ownFill/othersFill already carry bottomInset on their BOTTOM edge; o.hot.clip is pinned to healthBar.BOTTOM.
+            local bottomY = (barAnchor and (barAnchor == ownFill or barAnchor == othersFill)) and 0 or bottomInset
             if reversed then
                 layer.bar:SetPoint("BOTTOMRIGHT", anchor,
                     anchorPoint == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, bottomY)
@@ -613,6 +637,7 @@ local function setLabel(o, incoming, hot, everyone)
         and (C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function")
         and (everyone or incoming) or nil
     local shown = db().showText and ((amount and amount > 0) or secretAmount ~= nil)
+    if o.labelHost then pcall(o.labelHost.SetShown, o.labelHost, shown and true or false) end
     o.label:SetShown(shown and true or false)
     if shown then
         o.label:ClearAllPoints()
@@ -644,6 +669,7 @@ local function setLabel(o, incoming, hot, everyone)
                 end
             else
                 o.label:SetShown(false)
+                if o.labelHost then o.labelHost:SetShown(false) end
             end
         else
             o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
@@ -990,19 +1016,31 @@ local function hideMana()
     if manaOverlay then manaOverlay.clip:Hide() end
 end
 
-local function applyManaOverlay(o, fill, width, alpha, amount, maxMana, reversed)
-    if o.fill ~= fill or o.width ~= width or o.reversed ~= reversed then
+local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed, vertical)
+    if o.fill ~= fill or o.span ~= span or o.reversed ~= reversed or o.vertical ~= vertical then
         o.bar:ClearAllPoints()
+        o.bar:SetOrientation(vertical and "VERTICAL" or "HORIZONTAL")
         o.bar:SetReverseFill(reversed)
-        if reversed then
-            o.bar:SetPoint("TOPRIGHT", fill, "TOPLEFT")
-            o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT")
+        if vertical then
+            if reversed then
+                o.bar:SetPoint("TOPLEFT", fill, "BOTTOMLEFT")
+                o.bar:SetPoint("TOPRIGHT", fill, "BOTTOMRIGHT")
+            else
+                o.bar:SetPoint("BOTTOMLEFT", fill, "TOPLEFT")
+                o.bar:SetPoint("BOTTOMRIGHT", fill, "TOPRIGHT")
+            end
+            o.bar:SetHeight(span)
         else
-            o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
-            o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+            if reversed then
+                o.bar:SetPoint("TOPRIGHT", fill, "TOPLEFT")
+                o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT")
+            else
+                o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
+                o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+            end
+            o.bar:SetWidth(span)
         end
-        o.bar:SetWidth(width)
-        o.fill, o.width, o.reversed = fill, width, reversed
+        o.fill, o.span, o.reversed, o.vertical = fill, span, reversed, vertical
     end
     if o.alpha ~= alpha then
         o.bar:SetStatusBarColor(0.3, 0.6, 1, alpha)
@@ -1039,19 +1077,22 @@ local function updateMana()
         o.clip:ClearAllPoints()
         o.clip:SetAllPoints(host)
         if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(o.bar, host, true) end
-        o.host, o.fill, o.reversed = host, nil, nil
+        o.host, o.fill, o.span, o.reversed, o.vertical = host, nil, nil, nil, nil
     end
-    local lvl = plainLevel(host) + 2
+    -- Sit strictly above CastPrediction's ManaCost overlay (level + 4 / + 5) to avoid frame-level ties.
+    local lvl = math.min(plainLevel(host) + 6, 9999)
     if o.level ~= lvl then
         o.clip:SetFrameLevel(lvl)
-        if type(o.bar.SetFrameLevel) == "function" then pcall(o.bar.SetFrameLevel, o.bar, lvl + 1) end
+        if type(o.bar.SetFrameLevel) == "function" then pcall(o.bar.SetFrameLevel, o.bar, math.min(lvl + 1, 9999)) end
         o.level = lvl
     end
-    local width = healthBarWidth(host)
+    local orientation = ask(host.GetOrientation, host)
+    local vertical = not isSecret(orientation) and orientation == "VERTICAL"
+    local span = vertical and healthBarHeight(host) or healthBarWidth(host)
     local reversed = plainAsk(host.GetReverseFill, host) == true
-    local ok = pcall(applyManaOverlay, o, fill, width, alpha, amount, maxMana, reversed)
+    local ok = pcall(applyManaOverlay, o, fill, span, alpha, amount, maxMana, reversed, vertical)
     if not ok then
-        o.fill, o.width, o.alpha, o.reversed = nil, nil, nil, nil
+        o.fill, o.span, o.alpha, o.reversed, o.vertical = nil, nil, nil, nil, nil
     end
     o.clip:SetShown(ok)
 end

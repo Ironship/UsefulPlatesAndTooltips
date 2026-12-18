@@ -293,8 +293,22 @@ end
 -- The live HUD is the scene frame itself (buildScene under UIParent); the driver is
 -- the polling frame. Both stay nil while the module is off or the class is not Hunter.
 local hud, driver
+local reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra, reanchorStrata, reanchorLevel = nil, nil, nil, nil, nil, nil
 function M.OwnsNameplate(plate)
-    return hud ~= nil and hud:IsShown() and hud:GetParent() == plate
+    if not (hud ~= nil and hud:IsShown()) then return false end
+    if reanchorPlate ~= nil and reanchorPlate == plate then return true end
+    local parent = hud:GetParent()
+    if parent == plate then return true end
+    if BIT.Plate and type(BIT.Plate.WidgetHost) == "function" then
+        return parent == BIT.Plate.WidgetHost(plate)
+    end
+    return false
+end
+
+function M.LabelAboveHeight(plate)
+    if not (hud ~= nil and hud:IsShown()) then return 0 end
+    if plate ~= nil and not M.OwnsNameplate(plate) then return 0 end
+    return tonumber(hud.labelAboveHeight) or 0
 end
 
 local band = nil
@@ -381,16 +395,49 @@ local function hunterHealthBarOf(plate)
 end
 
 -- Last anchor seat: SetParent/SetPoint only move on change, never every poll.
-local reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = nil, nil, nil, nil
+local function syncHunterLayer(bar, host)
+    local strata, lvl
+    if type(bar.GetFrameStrata) == "function" then
+        local ok, s = pcall(bar.GetFrameStrata, bar)
+        if ok and not isSecret(s) and type(s) == "string" then strata = s end
+    end
+    if not strata and type(host.GetFrameStrata) == "function" then
+        local ok, s = pcall(host.GetFrameStrata, host)
+        if ok and not isSecret(s) and type(s) == "string" then strata = s end
+    end
+    if type(bar.GetFrameLevel) == "function" then
+        local ok, l = pcall(bar.GetFrameLevel, bar)
+        if ok and not isSecret(l) and type(l) == "number" then lvl = l end
+    end
+    if not lvl and type(host.GetFrameLevel) == "function" then
+        local ok, l = pcall(host.GetFrameLevel, host)
+        if ok and not isSecret(l) and type(l) == "number" then lvl = l end
+    end
+    if strata and reanchorStrata ~= strata and type(hud.SetFrameStrata) == "function" then
+        pcall(hud.SetFrameStrata, hud, strata)
+        reanchorStrata = strata
+    end
+    local targetLvl = math.min((lvl or 200) + 36, 9999)
+    if reanchorLevel ~= targetLvl and type(hud.SetFrameLevel) == "function" then
+        pcall(hud.SetFrameLevel, hud, targetLvl)
+        reanchorLevel = targetLvl
+    end
+end
 
 local function reanchorHunterHud()
     if not hud or not settings then return end
     local function screenFallback()
         if reanchorKey ~= "screen" then
             if hud:GetParent() ~= UIParent then hud:SetParent(UIParent) end
+            if reanchorStrata ~= "MEDIUM" and type(hud.SetFrameStrata) == "function" then
+                pcall(hud.SetFrameStrata, hud, "MEDIUM")
+            end
+            if type(hud.SetFrameLevel) == "function" then
+                pcall(hud.SetFrameLevel, hud, 1)
+            end
             hud:ClearAllPoints()
             hud:SetPoint("CENTER", UIParent, "CENTER", finiteNum(settings.x, DEFAULTS.x), finiteNum(settings.y, DEFAULTS.y))
-            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = "screen", nil, nil, nil
+            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra, reanchorStrata, reanchorLevel = "screen", nil, nil, nil, "MEDIUM", nil
         end
         return true
     end
@@ -398,7 +445,7 @@ local function reanchorHunterHud()
         if reanchorKey ~= "unseated" then
             if hud:GetParent() ~= UIParent then hud:SetParent(UIParent) end
             hud:ClearAllPoints()
-            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = "unseated", nil, nil, nil
+            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra, reanchorStrata, reanchorLevel = "unseated", nil, nil, nil, nil, nil
         end
         return false
     end
@@ -411,13 +458,15 @@ local function reanchorHunterHud()
     if offset < -140 then offset = -140 elseif offset > 80 then offset = 80 end
     local bar = hunterHealthBarOf(plate)
     if not bar then return noPlate() end
+    local host = (BIT.Plate and type(BIT.Plate.WidgetHost) == "function" and BIT.Plate.WidgetHost(plate)) or plate
     local extraTop = hud.labelAboveHeight or 0
-    if reanchorKey ~= bar or reanchorPlate ~= plate or reanchorOffset ~= offset or reanchorExtra ~= extraTop then
-        if hud:GetParent() ~= plate then hud:SetParent(plate) end
+    if reanchorKey ~= bar or reanchorPlate ~= plate or reanchorOffset ~= offset or reanchorExtra ~= extraTop or hud:GetParent() ~= host then
+        if hud:GetParent() ~= host then hud:SetParent(host) end
         hud:ClearAllPoints()
         hud:SetPoint("TOP", bar, "BOTTOM", 0, -offset + extraTop)
         reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = bar, plate, offset, extraTop
     end
+    syncHunterLayer(bar, host)
     return true
 end
 
@@ -828,7 +877,7 @@ local function resetPosition()
     if not settings then return end
     settings.x, settings.y = DEFAULTS.x, DEFAULTS.y
     -- Forget the current anchor so an attached rail is re-seated by the attach setting, not left on the screen spot.
-    reanchorKey, reanchorOffset, reanchorExtra = nil, nil, nil
+    reanchorKey, reanchorOffset, reanchorExtra, reanchorStrata, reanchorLevel = nil, nil, nil, nil, nil
     if hud then
         position()
         if not reanchorHunterHud() then hideUnseatedHud() end

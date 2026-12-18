@@ -592,14 +592,37 @@ end
 local function fitToBar(entry, geometry)
     local top, bottom = 0, 0
     if forever and BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(entry.bar) end
+    local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
+    local ownScale = ask(geometry.GetEffectiveScale, geometry)
+    local ratio = 1
+    if type(barScale) == "number" and barScale > 0 and barScale < math.huge
+        and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then
+        ratio = barScale / ownScale
+    end
     geometry:ClearAllPoints()
     if top == 0 and bottom == 0 then
         geometry:SetAllPoints(entry.bar)
     else
-        geometry:SetPoint("TOPLEFT", entry.bar, "TOPLEFT", 0, -top)
-        geometry:SetPoint("BOTTOMRIGHT", entry.bar, "BOTTOMRIGHT", 0, bottom)
+        geometry:SetPoint("TOPLEFT", entry.bar, "TOPLEFT", 0, -top * ratio)
+        geometry:SetPoint("BOTTOMRIGHT", entry.bar, "BOTTOMRIGHT", 0, bottom * ratio)
     end
-    return top, bottom
+    return top, bottom, ratio
+end
+
+-- Assigns a stable vertical slot per spec key on an entry so multiple native labels/counts never overlap.
+local function slotFor(entry, mapField, countField, key)
+    local map = entry[mapField]
+    if not map then
+        map = {}
+        entry[mapField] = map
+    end
+    local slot = map[key]
+    if slot == nil then
+        slot = entry[countField] or 0
+        map[key] = slot
+        entry[countField] = slot + 1
+    end
+    return slot
 end
 
 local function createNativeDamage(entry, spec, config, signature)
@@ -611,7 +634,7 @@ local function createNativeDamage(entry, spec, config, signature)
         if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " duration formatting unavailable") end
         return
     end
-    local scale, base, container, formatter, initialized, initializerError, lane, insetTop, insetBottom
+    local scale, base, container, formatter, initialized, initializerError, lane, insetTop, insetBottom, insetRatio
     local ok, err = pcall(function()
         -- This plain HP scale stays outside restricted aura buttons. Its fill supplies native geometry.
         for _, key in ipairs({ spec.key .. "Scale", spec.key .. "Base" }) do
@@ -628,7 +651,7 @@ local function createNativeDamage(entry, spec, config, signature)
         scale, base = entry[spec.key .. "Scale"], entry[spec.key .. "Base"]
         -- Diagnostic (nativeShowAll): the native segment gets its own thin row under the bar and starts at its left edge, so
         -- its length can be compared by eye with the plain segment of the same DoT on the bar.
-        insetTop, insetBottom = 0, 0
+        insetTop, insetBottom, insetRatio = 0, 0, 1
         lane = forever and ((spec.gated == true and not gateReplace()) or (not spec.gated and ns.db.nativeShowAll == true))
         local rowTop = -(LANE_GAP + (spec.gated and 1 or 0) * (LANE_HEIGHT + LANE_GAP))
         if forever then -- Retail's bars are only ever placed when they are made
@@ -637,7 +660,7 @@ local function createNativeDamage(entry, spec, config, signature)
                     geometry:ClearAllPoints()
                     geometry:SetPoint("TOPLEFT", entry.bar, "BOTTOMLEFT", 0, rowTop)
                     geometry:SetPoint("BOTTOMRIGHT", entry.bar, "BOTTOMRIGHT", 0, rowTop - LANE_HEIGHT)
-                else insetTop, insetBottom = fitToBar(entry, geometry) end
+                else insetTop, insetBottom, insetRatio = fitToBar(entry, geometry) end
             end
         end
         container = CreateFrame("AuraContainer", nil, entry.parent, "CustomAuraContainerTemplate")
@@ -646,11 +669,11 @@ local function createNativeDamage(entry, spec, config, signature)
         if forever then
             -- The segment's frames are made right below, as children of this one: it gets the strata and the level it will
             -- keep first, or they stay at the plate's own level, under its health bar, and a segment drawn over the bar
-            -- is covered by it. Nameplate segments sit at +10 (above plain w.marker at +5 and its child bars at +6, still
-            -- under the kill icon window at +20).
+            -- is covered by it. Nameplate segments sit at +11 (above plain w.marker at +8 and its child bars/clip at +9,
+            -- still under CastPrediction's kill icon at +20 and DoTInfo's at +22).
             local barStrata, barLevel = ask(entry.bar.GetFrameStrata, entry.bar), ask(entry.bar.GetFrameLevel, entry.bar)
             if type(barStrata) == "string" then container:SetFrameStrata(barStrata) end
-            container:SetFrameLevel(type(barLevel) == "number" and barLevel + ((entry.onPlate or (spec.gated and gateReplace())) and 10 or 5) or 200)
+            container:SetFrameLevel(type(barLevel) == "number" and barLevel + ((entry.onPlate or (spec.gated and gateReplace())) and 11 or 5) or 200)
         end
         formatter = C_StringUtil.CreateNumericRuleFormatter()
         formatter:SetBreakpoints({ { threshold = 0, format = "" } })
@@ -684,6 +707,8 @@ local function createNativeDamage(entry, spec, config, signature)
                     timer:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                     timer:SetStatusBarColor(0.2, 1, 0.2, 0.9)
                     if ns.stylePoisonSegment then ns.stylePoisonSegment(timer, entry.bar, config) end
+                    local fontSize = config.labelSize or 11
+                    local rowStep = fontSize + 2
                     if spec.gated then
                         -- Experiment: no native timer. The segment is as long as the scale bar says (the plain DoT's
                         -- remaining damage, from Lua) and is shown only while the aura is there: the game shows and
@@ -692,9 +717,10 @@ local function createNativeDamage(entry, spec, config, signature)
                         timer:SetValue(1)
                     else
                     local label = button:CreateFontString(nil, "OVERLAY")
-                    label:SetFont("Fonts\\FRIZQT__.TTF", config.labelSize or 11, "OUTLINE")
+                    label:SetFont("Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
                     if ns.colorOf then label:SetTextColor(ns.colorOf(config.labelColor)) else label:SetTextColor(0.2, 1, 0.2) end
-                    label:SetPoint("BOTTOMRIGHT", entry.bar, "TOPRIGHT", -2, 2)
+                    local labelSlot = slotFor(entry, "labelSlots", "labelSlotCount", spec.key)
+                    label:SetPoint("BOTTOMRIGHT", entry.bar, "TOPRIGHT", -2, 2 + labelSlot * rowStep)
                     button:SetDurationText(label, { textFormat = {
                         formatString = "{}", components = {
                             { property = property.RemainingPercent, formatter = formatter },
@@ -706,9 +732,10 @@ local function createNativeDamage(entry, spec, config, signature)
                     if config.stacksText then
                         -- The game fills this with the stack count; Lua never reads it.
                         local count = button:CreateFontString(nil, "OVERLAY")
-                        count:SetFont("Fonts\\FRIZQT__.TTF", config.labelSize or 11, "OUTLINE")
+                        count:SetFont("Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
                         count:SetTextColor(1, 1, 1)
-                        count:SetPoint("BOTTOMLEFT", entry.bar, "TOPLEFT", 2, 2)
+                        local countSlot = slotFor(entry, "countSlots", "countSlotCount", spec.key)
+                        count:SetPoint("BOTTOMLEFT", entry.bar, "TOPLEFT", 2, 2 + countSlot * rowStep)
                         button:SetApplicationCount(count)
                     end
                 end)
@@ -729,7 +756,7 @@ local function createNativeDamage(entry, spec, config, signature)
     end
     if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " damage display ready") end
     return { container = container, scale = scale, base = base, formatter = formatter, signature = signature, spec = spec, lane = lane,
-        insetTop = insetTop, insetBottom = insetBottom }
+        insetTop = insetTop, insetBottom = insetBottom, insetRatio = insetRatio }
 end
 
 -- Name under which plain DoTs and Nameplates.lua plans index this spec (localized for real cast spells).
@@ -893,8 +920,13 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
         if forever and not damage.lane and BIT.Plate and BIT.Plate.BarInset then
             -- The frame may not have been laid out when the segment was made: the inset is asked again (cached 1 s).
             local top, bottom = BIT.Plate.BarInset(entry.bar)
-            if top ~= damage.insetTop or bottom ~= damage.insetBottom then
-                damage.insetTop, damage.insetBottom = fitToBar(entry, damage.base)
+            local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
+            local ownScale = ask(damage.base.GetEffectiveScale, damage.base)
+            local ratio = (type(barScale) == "number" and barScale > 0 and barScale < math.huge
+                and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
+                and (barScale / ownScale) or 1
+            if top ~= damage.insetTop or bottom ~= damage.insetBottom or ratio ~= damage.insetRatio then
+                damage.insetTop, damage.insetBottom, damage.insetRatio = fitToBar(entry, damage.base)
                 if not damage.width then damage.scale:SetAllPoints(damage.base) end
             end
         end
@@ -964,7 +996,7 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
     if not usable(container) then return end
     -- Nameplate addons re-level health bars while active; keep native projections above them.
     local level, strata = barLevel, barStrata
-    level = type(level) == "number" and level + ((forever and state.spec and (entry.onPlate or (state.spec.gated and gateReplace()))) and 10 or 5) or 200
+    level = type(level) == "number" and level + ((forever and state.spec and (entry.onPlate or (state.spec.gated and gateReplace()))) and 11 or 5) or 200
     if forever and state.spec and state.spec.gated and gateReplace() and ns.db.nativeShowAll == true then
         level, strata = level + 40, "HIGH" -- probing: above whatever else the plate draws
     end

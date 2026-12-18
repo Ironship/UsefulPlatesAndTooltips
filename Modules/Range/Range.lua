@@ -312,7 +312,10 @@ local function anchorOnPlate(mark, plate, bar)
       and BIT.Plate.HunterOwnsNameplate(plate) then
       local hunterOffset = type(BIT.Plate.ReadOffsets) == "function" and select(1, BIT.Plate.ReadOffsets()) or -52
       local barH = (bar and ask(bar.GetHeight, bar)) or 13
-      local minAbove = math.max(0, -(tonumber(hunterOffset) or -52) - barH) + 6
+      if type(barH) ~= "number" or barH <= 0 then barH = 13 end
+      local labelAbove = type(BIT.Plate.HunterLabelAboveHeight) == "function"
+        and BIT.Plate.HunterLabelAboveHeight(plate) or 0
+      local minAbove = math.max(0, -(tonumber(hunterOffset) or -52) + labelAbove - barH) + 6
       if oy < minAbove then oy = minAbove end
     end
     mark:SetPoint("BOTTOM", host, "TOP", ox, oy)

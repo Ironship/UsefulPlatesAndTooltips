@@ -4043,6 +4043,8 @@ function ns.LethalKillDamage(unit, forPlate)
     if not db or type(unit) ~= "string" or db.showMarkers == false then return 0 end
     if forPlate then
         if db.nameplateMode ~= "markerIcon" then return 0 end
+    elseif unit == "focus" then
+        if db.focusMode ~= "markerIcon" then return 0 end
     else
         if db.showSkull == false then return 0 end
     end
@@ -4053,7 +4055,8 @@ function ns.LethalKillDamage(unit, forPlate)
     local entries = dotBreakdown(unitKey(unit))
     if type(entries) ~= "table" or #entries == 0 then return 0 end
     if ns.shielded and ns.shielded(unit, entries) then return 0 end
-    local dmg = ns.lethalDamage and ns.lethalDamage(entries, false) or 0
+    local withSwing = db.swingKill == true and ns.SwingIcon ~= nil and (forPlate or unit == "focus" or ns.swing ~= nil)
+    local dmg = ns.lethalDamage and ns.lethalDamage(entries, withSwing) or 0
     return (type(dmg) == "number" and dmg > 0) and dmg or 0
 end
 ns.print = print

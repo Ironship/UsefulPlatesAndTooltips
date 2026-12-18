@@ -15,6 +15,7 @@ BIT.Plate = Plate
 -- Body heights of the live widgets. The hunter rail is the row of dots plus its icons;
 -- the resource rows are one dot tall (ResourceDing's default dot size).
 Plate.HUNTER_RAIL_HEIGHT = 16
+Plate.HUNTER_LABEL_HEIGHT = 15
 Plate.DOT_ROW_HEIGHT = 14
 Plate.SHARD_ROW_HEIGHT = 14
 Plate.SHIELD_EDGE = 4
@@ -1231,6 +1232,21 @@ function Plate.HunterOwnsNameplate(plate)
   return true
 end
 
+-- Extra height of the hunter rail's zone text above its markers on a plate (or saved estimate when no plate).
+function Plate.HunterLabelAboveHeight(plate)
+  if plate then
+    local hunter = BIT.modules and BIT.modules.HunterRangeFinder
+    if hunter and type(hunter.LabelAboveHeight) == "function" then
+      local ok, h = pcall(hunter.LabelAboveHeight, plate)
+      if ok and not isSecret(h) and type(h) == "number" and h >= 0 then return h end
+    end
+    return 0
+  end
+  local hs = moduleSettings("HunterRangeFinder")
+  if hs and hs.showRangeText == false then return 0 end
+  return Plate.HUNTER_LABEL_HEIGHT
+end
+
 -- DoTInfo has a marker's worth of damage on this unit. Shields use it to yield the fill.
 function Plate.DotOnUnit(unit)
   if type(unit) ~= "string" then return false end
@@ -1239,6 +1255,22 @@ function Plate.DotOnUnit(unit)
   if type(dot) ~= "table" or type(dot.HasMarker) ~= "function" then return false end
   local ok, on = pcall(dot.HasMarker, unit)
   return ok and on == true
+end
+
+-- CastPrediction has a marker aimed at this unit or plate. Shields use it to yield the fill.
+function Plate.CastOnUnit(unit, plate, bar)
+  if type(BIT.IsRunning) == "function" and not BIT.IsRunning("CastPrediction") then return false end
+  local cast = BIT.modules and BIT.modules.CastPrediction
+  if type(cast) ~= "table" then return false end
+  if type(plate) == "table" and type(bar) == "table" and type(cast.nameplateDamageBase) == "function" then
+    local ok, dmg = pcall(cast.nameplateDamageBase, plate, bar)
+    if ok and not isSecret(dmg) and type(dmg) == "number" and dmg > 0 then return true end
+  end
+  if type(unit) == "string" and not isSecret(unit) and type(cast.apiAimedAt) == "function" then
+    local ok, on = pcall(cast.apiAimedAt, unit)
+    if ok and on == true then return true end
+  end
+  return false
 end
 
 -- A refresh is due when time left is still positive and inside the largest of one tick,
@@ -1252,6 +1284,23 @@ function Plate.RefreshDue(remaining, duration, interval)
   local portion = duration > 0 and duration * 0.25 or 0
   local window = math.max(interval, 3, portion)
   return remaining <= window
+end
+
+local NOMINAL_BAR_HEIGHT = 13
+
+local function iconRow(enabled, pos, size, oy, gapAbove, gapBelow)
+  pos = pos or "right"
+  size = tonumber(size) or 22
+  oy = tonumber(oy) or 0
+  local offset, side
+  if pos == "above" then
+    offset, side = -(NOMINAL_BAR_HEIGHT + (gapAbove or 4) + oy + size), "center"
+  elseif pos == "below" then
+    offset, side = (gapBelow or 4) - oy, "center"
+  else
+    offset, side = -(NOMINAL_BAR_HEIGHT / 2 + oy + size / 2), pos
+  end
+  return { on = enabled == true, offset = offset, height = size, position = pos, side = side }
 end
 
 -- Available indicator rows on this character, independent of whether a target
@@ -1287,14 +1336,32 @@ function Plate.Rows()
   local hasDiamonds = on("ResourceDing") and rd.enabled ~= false and rd.shardDiamonds ~= false
     and class == "WARLOCK" and (classicShards or hasPoints)
   local hs = moduleSettings("HunterRangeFinder") or {}
+  local hunterOn = on("HunterRangeFinder") and class == "HUNTER" and hs.attachToPlate ~= false
+  local hunterLabelAbove = (hunterOn and hs.showRangeText ~= false) and Plate.HUNTER_LABEL_HEIGHT or 0
+  local rs = moduleSettings("Range") or {}
+  local rangeOn = on("Range") and rs.frameFirst ~= true and (rs.showIn ~= false or rs.showOut ~= false)
+  local rangePos = rs.position or "right"
+  local rangeOy = tonumber(rs.offset) or 0
+  if rangeOn and hunterOn and rangePos == "above" then
+    -- Mirror Range.lua's automatic lift above the hunter rail and its zone text.
+    local minAbove = math.max(0, -hunter + hunterLabelAbove - NOMINAL_BAR_HEIGHT) + 6
+    if rangeOy < minAbove then rangeOy = minAbove end
+  end
+  local dotDB = (type(BIT.PortedDB) == "function" and BIT.PortedDB("DoTInfo")) or UsefulPlatesAndTooltips_DoTInfoDB or {}
+  local dotOn = on("DoTInfo") and dotDB.nameplateMode ~= "off"
+  local execOn = dotOn and dotDB.execShow == true and dotDB.execPlates ~= false
+  local dotIconOn = dotOn and (dotDB.nameplateMode == "markerIcon" or dotDB.nameplateMode == "iconOnly")
   return {
-    hunter = { on = on("HunterRangeFinder") and class == "HUNTER" and hs.attachToPlate ~= false,
-      offset = hunter, height = Plate.HUNTER_RAIL_HEIGHT },
+    hunter = { on = hunterOn,
+      offset = hunter - hunterLabelAbove, height = Plate.HUNTER_RAIL_HEIGHT + hunterLabelAbove, side = "center" },
     dots = { on = on("ResourceDing") and rd.enabled ~= false and rd.dots ~= false and hasPoints
       and not hasDiamonds and (class ~= "DRUID" or catForm),
-      offset = dots, height = size },
+      offset = dots, height = size, side = "center" },
     shards = { on = hasDiamonds,
-      offset = shards, height = size },
+      offset = shards, height = size, side = "center" },
+    range = iconRow(rangeOn, rangePos, rs.size or 22, rangeOy, 0, 4),
+    execute = iconRow(execOn, dotDB.execPlatePosition or "right", dotDB.execPlateSize or 22, dotDB.execPlateOffsetY or 0, 4, 4),
+    dotIcon = iconRow(dotIconOn, dotDB.nameplateIconPosition or "left", dotDB.nameplateIconSize or 22, dotDB.plateIconOffsetY or 0, 4, 4),
   }
 end
 
@@ -1302,13 +1369,30 @@ function Plate.ClashText(rows)
   rows = rows or Plate.Rows()
   local parts = {}
   local function check(a, b, text)
-    if a.on and b.on and Plate.Clash(a.offset, a.height, b.offset, b.height) then
+    if not a or not b or not a.on or not b.on then return end
+    if a.side and b.side and a.side ~= b.side then return end
+    if Plate.Clash(a.offset, a.height, b.offset, b.height) then
       parts[#parts + 1] = text
     end
   end
   check(rows.hunter, rows.dots, BIT.L("Hunter rail overlaps combo dots."))
   check(rows.hunter, rows.shards, BIT.L("Hunter rail overlaps shard diamonds."))
   check(rows.dots, rows.shards, BIT.L("Combo dots overlap shard diamonds."))
+  check(rows.range, rows.hunter, BIT.L("Range icon overlaps hunter rail."))
+  check(rows.range, rows.dots, BIT.L("Range icon overlaps combo dots."))
+  check(rows.range, rows.shards, BIT.L("Range icon overlaps shard diamonds."))
+  check(rows.execute, rows.hunter, BIT.L("Execute icon overlaps hunter rail."))
+  check(rows.execute, rows.dots, BIT.L("Execute icon overlaps combo dots."))
+  check(rows.execute, rows.shards, BIT.L("Execute icon overlaps shard diamonds."))
+  check(rows.dotIcon, rows.hunter, BIT.L("DoT icon overlaps hunter rail."))
+  check(rows.dotIcon, rows.dots, BIT.L("DoT icon overlaps combo dots."))
+  check(rows.dotIcon, rows.shards, BIT.L("DoT icon overlaps shard diamonds."))
+  -- Range(right) automatically docks beside Execute(right) in Range.lua.
+  if not (rows.range and rows.execute and rows.range.position == "right" and rows.execute.position == "right") then
+    check(rows.range, rows.execute, BIT.L("Range icon overlaps execute icon."))
+  end
+  check(rows.range, rows.dotIcon, BIT.L("Range icon overlaps DoT icon."))
+  check(rows.execute, rows.dotIcon, BIT.L("Execute icon overlaps DoT icon."))
   if #parts == 0 then return BIT.L("Nameplate lanes are clear.") end
   return table.concat(parts, " ")
 end

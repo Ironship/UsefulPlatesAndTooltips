@@ -93,6 +93,16 @@ local function build(content)
   local cardTop = y
   local cy = 10
 
+  local function fitRow(row, rightEdge)
+    local cardW = type(card.GetWidth) == "function" and card:GetWidth() or 0
+    local needed = (rightEdge or 0) + 12
+    if cardW > 0 and needed > cardW then
+      row:SetWidth(needed)
+    else
+      row:SetPoint("RIGHT", card, "RIGHT", -6, 0)
+    end
+  end
+
   -------------------------------------------------------------------------------------------
   -- Section 1: This character
   -------------------------------------------------------------------------------------------
@@ -145,6 +155,7 @@ local function build(content)
   end)
   activeBtn:SetPoint("LEFT", activeRow, "LEFT", activeRow.layout.label, 0)
   activeRow:SetPoint("TOPLEFT", 0, -cy)
+  fitRow(activeRow, activeRow.layout.label + activeBtn:GetWidth())
   cy = cy + ROW + 2
 
   -- One-click shortcut between shared Default and this character's own profile.
@@ -199,6 +210,7 @@ local function build(content)
     artBtn:SetPoint("LEFT", artRow, "LEFT", artRow.layout.label, 0)
     artBtn:SetLabel(BIT.Art.Label())
     artRow:SetPoint("TOPLEFT", 0, -cy)
+    fitRow(artRow, artRow.layout.label + artBtn:GetWidth())
     cy = cy + ROW + 6
     BIT.Art.Subscribe(function()
       if artBtn then artBtn:SetLabel(BIT.Art.Label()) end
@@ -317,6 +329,7 @@ local function build(content)
   local blankCreateBtn = fitButton(UI.Button(newRow, BIT.L("Blank"), 68, function() createAndSwitch(false) end), 68)
   blankCreateBtn:SetPoint("LEFT", copyCreateBtn, "RIGHT", 6, 0)
   newRow:SetPoint("TOPLEFT", 0, -cy)
+  fitRow(newRow, newRow.layout.label + 160 + 6 + copyCreateBtn:GetWidth() + 6 + blankCreateBtn:GetWidth())
   cy = cy + ROW + 2
 
   -- Copy settings from another profile into the selected profile
@@ -356,6 +369,7 @@ local function build(content)
   end), 72)
   copyDoBtn:SetPoint("LEFT", copyPickBtn, "RIGHT", 6, 0)
   copyRow:SetPoint("TOPLEFT", 0, -cy)
+  fitRow(copyRow, copyRow.layout.label + 200 + 6 + copyDoBtn:GetWidth())
   cy = cy + ROW + 2
 
   -- Delete an unused profile
@@ -397,6 +411,7 @@ local function build(content)
   end), 72)
   delDoBtn:SetPoint("LEFT", delPickBtn, "RIGHT", 6, 0)
   delRow:SetPoint("TOPLEFT", 0, -cy)
+  fitRow(delRow, delRow.layout.label + 200 + 6 + delDoBtn:GetWidth())
   cy = cy + ROW + 10
 
   -- Reset current profile

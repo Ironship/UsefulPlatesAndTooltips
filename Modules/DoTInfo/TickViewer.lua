@@ -13,8 +13,8 @@ if ns.Retail then return end
 local ROW_HEIGHT, VISIBLE_ROWS = 32, 11
 -- Column x positions and widths in a row; numbers are right-aligned in theirs.
 local COLUMNS = {
-    spell = { 44, 212 }, combo = { 258, 48 }, learned = { 310, 66 }, tooltip = { 380, 66 }, bonus = { 450, 58 },
-    total = { 512, 70 },
+    spell = { 44, 212 }, combo = { 260, 108 }, learned = { 374, 104 }, tooltip = { 484, 80 }, bonus = { 570, 62 },
+    total = { 638, 92 },
 }
 local SPELL_LINK_COLOR = { 0.44, 0.84, 1 }
 local viewer
@@ -277,6 +277,7 @@ local function createViewer()
         header:SetPoint("BOTTOMLEFT", list, "TOPLEFT", COLUMNS[column][1], 4)
         header:SetWidth(COLUMNS[column][2])
         header:SetJustifyH(column == "spell" and "LEFT" or column == "combo" and "CENTER" or "RIGHT")
+        header:SetWordWrap(false)
         header:SetText(text)
     end
 
@@ -292,7 +293,6 @@ local function createViewer()
     empty:SetText(BIT.L("Nothing learned yet. Tick sizes are learned as your DoTs tick on your targets."))
 
     local count = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    count:SetPoint("BOTTOMLEFT", 16, 18)
     local forgetAll = pushButton(frame, "Forget all", 100, function()
         if frame.mode == "casts" then
             local sdi = BIT.modules and BIT.modules.SpellDamageInfo
@@ -311,6 +311,12 @@ local function createViewer()
         frame:Refresh()
     end)
     toggle:SetPoint("RIGHT", forgetAll, "LEFT", -8, 0)
+    count:SetPoint("LEFT", frame, "BOTTOMLEFT", 16, 23)
+    count:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
+    count:SetHeight(28)
+    count:SetJustifyH("LEFT")
+    count:SetJustifyV("MIDDLE")
+    count:SetWordWrap(true)
     frame.toggle = toggle
 
     frame.offset = 0
@@ -357,6 +363,9 @@ local function createViewer()
         empty:SetText(BIT.L(casts and "Nothing recorded yet. Casts are recorded after each fight, once the damage meter can be read."
             or "Nothing learned yet. Tick sizes are learned as your DoTs tick on your targets."))
         toggle:SetText(BIT.L(casts and "Show DoT ticks" or "Show casts and heals"))
+        local toggleFs = type(toggle.GetFontString) == "function" and toggle:GetFontString() or nil
+        local toggleW = toggleFs and type(toggleFs.GetStringWidth) == "function" and toggleFs:GetStringWidth() or 0
+        if type(toggleW) == "number" then toggle:SetWidth(math.max(170, math.ceil(toggleW) + 20)) end
         local maxOffset = math.max(0, #entries - VISIBLE_ROWS)
         self.offset = math.max(0, math.min(self.offset, maxOffset))
         for i, row in ipairs(self.rows) do

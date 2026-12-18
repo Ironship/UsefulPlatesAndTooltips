@@ -84,7 +84,11 @@ local function applyBuild(host, inCombat, protected)
   end
   local level = read(host.GetFrameLevel, host)
   if type(level) == "number" then
-    overlay.clip:SetFrameLevel(level + 2)
+    -- Strictly above HealPrediction's updateMana overlay (level + 2 / +3).
+    overlay.clip:SetFrameLevel(level + 4)
+    if overlay.bar and type(overlay.bar.SetFrameLevel) == "function" then
+      overlay.bar:SetFrameLevel(level + 5)
+    end
   end
 end
 
@@ -149,7 +153,13 @@ local function show(cost)
   local hostRev = read(host.GetReverseFill, host) == true
   local segRev = (isRetail() ~= hostRev)
   local span = orient == "VERTICAL" and read(host.GetHeight, host) or read(host.GetWidth, host)
-  local spanSize = type(span) == "number" and span > 0 and span or 100
+  local spanSize = type(span) == "number" and span > 0 and span < math.huge and span or 100
+  local hostScale = read(host.GetEffectiveScale, host)
+  local ownScale = read(o.bar.GetEffectiveScale, o.bar)
+  if type(hostScale) == "number" and hostScale > 0 and hostScale < math.huge
+    and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then
+    spanSize = spanSize * (hostScale / ownScale)
+  end
   local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost)
   if ok then o.clip:Show() else hide() end
 end

@@ -6,7 +6,7 @@ local Addon = BIT.Module("ResourceDing")
 local PANE_WIDTH = 290
 local ROW_HEIGHT = 26
 local SETTINGS_LAYOUT = BIT.Looks.LAYOUT -- one geometry for every module's rows (Core/LookRows.lua)
-local PREVIEW_LAYOUT = BIT.Looks.PREVIEW_LAYOUT
+local PREVIEW_LAYOUT = { label = 116, control = 130 }
 local DISABLED_ALPHA = 0.35
 local MAX_POINTS = 5
 
@@ -220,7 +220,7 @@ function updateLivePreview()
       below = math.max(below, math.max(0, shardOffset + size - 6))
     end
     local sceneH = select(2, pcall(scene.GetHeight, scene))
-    sceneH = type(sceneH) == "number" and sceneH or 180
+    sceneH = type(sceneH) == "number" and sceneH or 132
     scene.plate.frame:SetPoint("TOP", scene, "TOP", 0, -(sceneH / 2 - 18 + (above - below) / 2))
   end
   scene.dotsRow:SetShown(showDots)
@@ -282,7 +282,10 @@ function updateLivePreview()
     caption = points >= MAX_POINTS and BIT.L("Sample: %d of %d combo points (full)") or BIT.L("Sample: %d of %d combo points")
   end
   scene.caption:SetText(string.format(caption, points, MAX_POINTS))
-  if scene.pointsControl then scene.pointsControl.label:SetText(shards and BIT.L("Soul shards") or BIT.L("Combo points")) end
+  if scene.pointsControl then
+    scene.pointsControl.label:SetText(shards and BIT.L("Soul shards") or BIT.L("Combo points"))
+    if BIT.UI and BIT.UI.FitRow then BIT.UI.FitRow(scene.pointsControl, BIT.Looks.ROW_HEIGHT) end
+  end
   if scene.diamondsControl then scene.diamondsControl:SetShown(shards) end
 end
 
@@ -291,10 +294,10 @@ local function buildLivePreview(pane)
 
   -- The scene and the mock enemy nameplate come from the shared preview kit (built from the
   -- client's own atlases), so the dots sit under a plate that reads like the game's own HUD.
-  local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 180)
+  local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 132)
   scene:SetPoint("TOP", pane, "TOP", 0, -44)
   local plate = BIT.UI.Preview.Nameplate(scene, { width = 190, health = 62 })
-  plate.frame:SetPoint("TOP", scene, "TOP", 0, -57)
+  plate.frame:SetPoint("TOP", scene, "TOP", 0, -48)
   scene.plate = plate
   scene.healthBar = plate.bar
   scene.dotsRow = CreateFrame("Frame", nil, scene)
@@ -306,14 +309,14 @@ local function buildLivePreview(pane)
   scene.caption:SetJustifyH("CENTER")
   previewScene = scene
 
-  local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -14)
+  local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -10)
 
   local points = sliderRow(pane, "Combo points", 0, MAX_POINTS, 1,
     function() return previewState.points end,
     function(value) previewState.points = value; updateLivePreview() end,
     { layout = PREVIEW_LAYOUT, tooltip = "How many combo points or soul shards the sample shows." })
   scene.pointsControl = points
-  points:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -6)
+  points:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
   local size = sliderRow(pane, "Dot size (saved)", 8, 24, 1,
     function() return Addon.db.dotSize end,
     function(value) applySetting("dotSize", value) end,
@@ -334,7 +337,7 @@ local function buildLivePreview(pane)
   -- SIMULATE: the points come in one by one, then the finisher spends them.
   local savedPoints
   local simulate = BIT.Looks.Simulate(pane, diamonds, {
-    x = 6, y = -8, length = 8,
+    x = 6, y = -6, length = 8,
     text = "The points come in one by one, then the finisher spends them.",
     start = function() savedPoints = previewState.points end,
     frame = function(t)

@@ -149,15 +149,51 @@ local function fitResetButton()
   if type(w) == "number" then window.reset:SetWidth(math.max(140, math.ceil(w) + 24)) end
 end
 
+local function fitCaption(caption)
+  if not caption or type(caption.GetFont) ~= "function" then return end
+  local font, size, flags = caption:GetFont()
+  if not caption.baseFontSize then caption.baseFontSize = size end
+  if not (font and caption.baseFontSize) then return end
+  caption:SetFont(font, caption.baseFontSize, flags)
+  if caption.SetWordWrap then caption:SetWordWrap(false) end
+  caption:SetWidth(0)
+  local w = caption.GetUnboundedStringWidth and caption:GetUnboundedStringWidth()
+    or (caption.GetStringWidth and caption:GetStringWidth() or 0)
+  caption:SetWidth(CAPTION_WIDTH)
+  if caption.SetWordWrap then caption:SetWordWrap(true) end
+  if type(w) == "number" and w > CAPTION_WIDTH then
+    caption:SetFont(font, math.max(6, caption.baseFontSize * CAPTION_WIDTH / w), flags)
+  end
+end
+
+local function relayoutSettings()
+  if not (window and window.settingsArea and window.rowOrder) then return end
+  local area, y = window.settingsArea, 0
+  for _, entry in ipairs(window.rowOrder) do
+    local row = entry.row
+    if entry.gapBefore then y = y + entry.gapBefore end
+    if row.standard and BIT.UI and BIT.UI.FitRow then
+      BIT.UI.FitRow(row, ROW_HEIGHT)
+    end
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", area, "TOPLEFT", 0, -2 - y)
+    if row.fullWidth then row:SetPoint("RIGHT", area, "RIGHT", -6, 0) end
+    y = y + (row.standard and row:GetHeight() or ROW_HEIGHT)
+  end
+  if window.settingsColumn then window.settingsColumn:Fit(y + 14) end
+end
+
 local function updatePreview()
   if not window then return end
   for widget, key in pairs(localized) do widget:SetText(L[key]) end
   fitResetButton()
   for _, mock in ipairs(window.mocks) do
+    fitCaption(mock.caption)
     local mainText, mainColor, sideText, sideColor, layout = sampleText(mock.sample)
     if db().button == "off" then mainText = nil end
     ns.DrawNumber(mock, mock.main, mock.side, mainText, mainColor, sideText, false, sideColor, layout)
   end
+  relayoutSettings()
   window.offNote:SetShown(db().button == "off")
 end
 
@@ -208,6 +244,7 @@ local function mockButton(pane, sample, x, y)
   caption:SetWidth(CAPTION_WIDTH)
   caption:SetJustifyH("CENTER")
   localizedText(caption, sample.name)
+  fitCaption(caption)
   mock.caption = caption
   return mock
 end
@@ -227,13 +264,16 @@ local function buildPreview(pane)
     window.mocks[i] = mockButton(pane, sample, gap + shift + col * (span + gap), 44 + row * (span + 56))
   end
 
+  local hint, hintRule = BIT.UI.PreviewHint(pane, "", 12)
+  localizedText(hint, "OPT_PREVIEW_HINT")
+
   window.offNote = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  window.offNote:SetPoint("TOP", pane, "TOP", 0, -44 - span - 36)
+  window.offNote:SetPoint("BOTTOMLEFT", hintRule, "TOPLEFT", 0, 12)
+  window.offNote:SetPoint("BOTTOMRIGHT", hintRule, "TOPRIGHT", 0, 12)
+  window.offNote:SetJustifyH("CENTER")
+  window.offNote:SetWordWrap(true)
   localizedText(window.offNote, "OPT_PREVIEW_OFF")
   window.offNote:Hide()
-
-  local hint = BIT.UI.PreviewHint(pane, "", 12)
-  localizedText(hint, "OPT_PREVIEW_HINT")
 end
 
 ---------------------------------------------------------------------------------------------
@@ -313,12 +353,20 @@ local function heading(parent, key)
 end
 
 local function buildSettings(area)
-  local rows, y = {}, 0
+  local rows, rowOrder, y, pendingGap = {}, {}, 0, nil
+  window.rowOrder = rowOrder
+  window.settingsArea = area
+  local function gap(n)
+    pendingGap = (pendingGap or 0) + n
+    y = y + n
+  end
   local function place(key, row)
     row:SetPoint("TOPLEFT", area, "TOPLEFT", 0, -2 - y)
     if row.fullWidth then row:SetPoint("RIGHT", area, "RIGHT", -6, 0) end
     y = y + (row.standard and row:GetHeight() or ROW_HEIGHT)
     rows[key] = row
+    rowOrder[#rowOrder + 1] = { row = row, gapBefore = pendingGap }
+    pendingGap = nil
   end
   place("headNumbers", heading(area, "OPT_H_NUMBERS"))
   place("button", choice(area, "button", L.OPT_BUTTON, {
@@ -342,7 +390,7 @@ local function buildSettings(area)
   }, { tooltip = L.OPT_SIDE_TIP, enabledIf = numbersShown }))
   place("skipUtilityBars", checkbox(area, "skipUtilityBars", L.OPT_SKIP_BARS,
     { tooltip = L.OPT_SKIP_BARS_TIP, enabledIf = numbersShown }))
-  y = y + 8
+  gap(8)
   place("headEstimate", heading(area, "OPT_H_ESTIMATE"))
   -- On Retail the descriptions already hold the player's stats, so both estimates stand down.
   local notRetail = function() return not ns.IsRetail() end
@@ -352,12 +400,12 @@ local function buildSettings(area)
     { tooltip = L.OPT_TALENTS_TIP, retailNote = true, enabledIf = notRetail }))
   place("weapon", checkbox(area, "weapon", L.OPT_WEAPON, { tooltip = L.OPT_WEAPON_TIP }))
   place("reduction", checkbox(area, "reduction", L.OPT_REDUCTION, { tooltip = L.OPT_REDUCTION_TIP }))
-  y = y + 8
+  gap(8)
   place("headTooltip", heading(area, "OPT_H_TOOLTIP"))
   place("tooltip", checkbox(area, "tooltip", L.OPT_TOOLTIP, { tooltip = L.OPT_TOOLTIP_TIP }))
   place("showEfficiency", checkbox(area, "showEfficiency", L.OPT_EFFICIENCY,
     { tooltip = L.OPT_EFFICIENCY_TIP, enabledIf = function() return db().tooltip end }))
-  y = y + 8
+  gap(8)
   -- which kinds of number the buttons show (the weapon and the red reduction numbers have their own boxes above)
   place("headKinds", heading(area, "OPT_H_KINDS"))
   place("showDamage", checkbox(area, "showDamage", L.OPT_SHOW_DAMAGE, { tooltip = L.OPT_SHOW_DAMAGE_TIP, enabledIf = numbersShown }))
@@ -366,7 +414,7 @@ local function buildSettings(area)
   place("showHot", checkbox(area, "showHot", L.OPT_SHOW_HOT, { tooltip = L.OPT_SHOW_HOT_TIP, enabledIf = numbersShown }))
   place("showMana", checkbox(area, "showMana", L.OPT_SHOW_MANA, { tooltip = L.OPT_SHOW_MANA_TIP, enabledIf = numbersShown }))
   place("showAbsorb", checkbox(area, "showAbsorb", L.OPT_SHOW_ABSORB, { tooltip = L.OPT_SHOW_ABSORB_TIP, enabledIf = numbersShown }))
-  y = y + 8
+  gap(8)
   place("headHistory", heading(area, "OPT_H_HISTORY"))
   place("useHistory", checkbox(area, "useHistory", L.OPT_HISTORY, { tooltip = L.OPT_HISTORY_TIP }))
   local forget = BIT.Looks.Rows.Button(area, L.OPT_HISTORY_ROW, L.OPT_HISTORY_CLEAR, function()
@@ -376,7 +424,7 @@ local function buildSettings(area)
   end, rowOpts(L.OPT_HISTORY_ROW, { tooltip = L.OPT_HISTORY_CLEAR_TIP }))
   localizedText(forget.widget, "OPT_HISTORY_CLEAR")
   place("historyClear", forget)
-  y = y + 8
+  gap(8)
   place("interfaceLang", choice(area, "interfaceLang", L.OPT_LANGUAGE, {
     { id = "auto", label = L.LANG_AUTO },
     { id = "en", label = L.LANG_EN },
@@ -405,6 +453,7 @@ local function buildContent(top)
   local column = BIT.UI.ScrollColumn(area)
   column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
   column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
+  window.settingsColumn = column
   local endY
   window.rows, endY = buildSettings(column.content)
   column:Fit(endY + 14)

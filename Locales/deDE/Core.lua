@@ -117,6 +117,18 @@ BIT.RegisterLocale("deDE", {
   ["Hunter rail overlaps combo dots."] = "Die Jägerleiste überlappt die Combopunkte.",
   ["Hunter rail overlaps shard diamonds."] = "Die Jägerleiste überlappt die Splitter-Rauten.",
   ["Combo dots overlap shard diamonds."] = "Die Combopunkte überlappen die Splitter-Rauten.",
+  ["Range icon overlaps hunter rail."] = "Das Reichweitensymbol überlappt die Jägerleiste.",
+  ["Range icon overlaps combo dots."] = "Das Reichweitensymbol überlappt die Combopunkte.",
+  ["Range icon overlaps shard diamonds."] = "Das Reichweitensymbol überlappt die Splitter-Rauten.",
+  ["Execute icon overlaps hunter rail."] = "Das Hinrichten-Symbol überlappt die Jägerleiste.",
+  ["Execute icon overlaps combo dots."] = "Das Hinrichten-Symbol überlappt die Combopunkte.",
+  ["Execute icon overlaps shard diamonds."] = "Das Hinrichten-Symbol überlappt die Splitter-Rauten.",
+  ["DoT icon overlaps hunter rail."] = "Das DoT-Symbol überlappt die Jägerleiste.",
+  ["DoT icon overlaps combo dots."] = "Das DoT-Symbol überlappt die Combopunkte.",
+  ["DoT icon overlaps shard diamonds."] = "Das DoT-Symbol überlappt die Splitter-Rauten.",
+  ["Range icon overlaps execute icon."] = "Das Reichweitensymbol überlappt das Hinrichten-Symbol.",
+  ["Range icon overlaps DoT icon."] = "Das Reichweitensymbol überlappt das DoT-Symbol.",
+  ["Execute icon overlaps DoT icon."] = "Das Hinrichten-Symbol überlappt das DoT-Symbol.",
   ["Nameplate lanes are clear."] = "Die Bahnen der Namensplaketten sind frei.",
 
   -- the shared rows and the preview

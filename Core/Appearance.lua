@@ -842,10 +842,22 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   advanced:Hide()
   panel.advanced = advanced
   local ax, ay = x, -8
+  local function fitButton(button, minWidth, maxWidth)
+    if not button or type(button.GetFontString) ~= "function" then return button end
+    local fs = button:GetFontString()
+    local w = fs and type(fs.GetStringWidth) == "function" and fs:GetStringWidth() or 0
+    if type(w) == "number" then
+      local fitted = math.max(minWidth or 160, math.ceil(w) + 24)
+      if maxWidth and fitted > maxWidth then fitted = maxWidth end
+      button:SetWidth(fitted)
+    end
+    return button
+  end
   local advancedButton
   advancedButton = BIT.UI.Button(panel, BIT.L("Advanced"), 160, function()
     panel:SetAdvanced(not panel.advancedOpen)
   end)
+  fitButton(advancedButton, 160, width - 24)
   advancedButton:SetPoint("TOPLEFT", x, y)
   y = y - 30
   controls.advancedButton = advancedButton
@@ -938,13 +950,15 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   ax = x
 
   -- Validated RGB edit fields, used only when the native picker is unavailable.
+  -- Extra vertical room keeps the R/G/B/A column headers strictly inside rgbFrame below the last swatch row.
+  ay = ay - 4
   local rgbRole
   local rgbFrame = CreateFrame("Frame", nil, advanced)
   rgbFrame:Hide()
-  rgbFrame:SetSize(width - 24, 26)
+  rgbFrame:SetSize(width - 24, 38)
   rgbFrame:SetPoint("TOPLEFT", ax, ay)
   local rgbTitle = rgbFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  rgbTitle:SetPoint("LEFT", 0, 0)
+  rgbTitle:SetPoint("LEFT", 0, -6)
   local rgbBoxes = {}
   local function commitRgb()
     if not rgbRole then return end
@@ -1007,7 +1021,7 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     rgbFrame:Show()
     if panel.layout then panel.layout() end
   end
-  ay = ay - 36
+  ay = ay - 48
   if capabilities.font then
     local fontLabel = advanced:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     fontLabel:SetPoint("TOPLEFT", ax, ay)
@@ -1111,11 +1125,12 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
       if key ~= "colors" then commit(key, v) end
     end
   end)
+  fitButton(presetButton, 160, width - 24)
   presetButton:SetPoint("TOPLEFT", x, y)
   local resetButton = BIT.UI.Button(panel, BIT.L("Reset this module's appearance"), 300, function()
     Style.Reset(scopeKey())
   end)
-  if width < 500 then
+  if width < 500 or presetButton:GetWidth() > width - 220 then
     resetButton:SetPoint("TOPLEFT", presetButton, "BOTTOMLEFT", 0, -6)
     resetButton:SetWidth(width - 24)
     y = y - 62
@@ -1255,6 +1270,7 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     panel:SetSize(width, h)
     if controls.advancedButton then
       controls.advancedButton:SetText(BIT.L(panel.advancedOpen and "Hide advanced" or "Advanced"))
+      fitButton(controls.advancedButton, 160, width - 24)
     end
     if type(panel.onLayout) == "function" then panel.onLayout() end
   end

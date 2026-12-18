@@ -334,6 +334,8 @@ local function overlayFor(healthBar)
     styleOverlay(b)
     -- The frame's own HealthBarMask keeps the fill inside the visible bar.
     if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(b, healthBar, true) end
+    BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
+    BIT.OwnOverlays[b] = true
     b:Hide()
     return b
   end)
@@ -423,18 +425,50 @@ end
 -- type() cannot reveal a combat-secret value, so a secret absorb (or health pool)
 -- flows on without one Lua comparison; only a proven-plain reading may be
 -- compared, and a depleted plain shield hides like any missing one.
-local function applyBar(o, unit, healthBar, absorb, maxHealth)
+local function syncBarLayer(o, healthBar, isPlate, edge)
+  local level = ask(healthBar.GetFrameLevel, healthBar)
+  if isSecret(level) or type(level) ~= "number" or level ~= level then level = 200 end
+  -- On plates: sit at +1 below DoT/Cast (+5..+9) and HealPrediction (+15..+25) in full mode,
+  -- or at +26 above them (and below kill icons at +28..+31) when yielding to a 4 px top edge.
+  local targetLevel = math.min(level + ((isPlate and edge) and 26 or 1), 9999)
+  if isPlate then
+    local strata = ask(healthBar.GetFrameStrata, healthBar)
+    if not isSecret(strata) and type(strata) == "string" and o.barStrata ~= strata
+        and type(o.bar.SetFrameStrata) == "function" then
+      pcall(o.bar.SetFrameStrata, o.bar, strata)
+      o.barStrata = strata
+    end
+  end
+  if o.barLevel ~= targetLevel and type(o.bar.SetFrameLevel) == "function" then
+    pcall(o.bar.SetFrameLevel, o.bar, targetLevel)
+    o.barLevel = targetLevel
+  end
+end
+
+local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
   -- EUI can change fill direction on the same bar when its profile changes.
   local orientation = ask(healthBar.GetOrientation, healthBar)
   if isSecret(orientation) or (orientation ~= "VERTICAL" and orientation ~= "HORIZONTAL") then
     orientation = "HORIZONTAL"
   end
-  local reverse = ask(healthBar.GetReverseFill, healthBar)
-  if isSecret(reverse) or type(reverse) ~= "boolean" then reverse = orientation == "VERTICAL" end
+  local rawRev = ask(healthBar.GetReverseFill, healthBar)
+  local reverse
+  if orientation == "VERTICAL" and (isSecret(rawRev) or type(rawRev) ~= "boolean") then
+    reverse = true
+  elseif BIT.Plate and type(BIT.Plate.FillsReversed) == "function" then
+    reverse = BIT.Plate.FillsReversed(healthBar)
+  else
+    reverse = not isSecret(rawRev) and rawRev == true
+  end
   if o.orientation ~= orientation then o.bar:SetOrientation(orientation); o.orientation = orientation end
   if o.reverse ~= reverse then o.bar:SetReverseFill(reverse); o.reverse = reverse end
+  local isPlate = type(plate) == "table" or o.plate == true
   local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(unit)
-  applyOverlayMode(o, dotOn == true, orientation == "VERTICAL")
+  local castOn = isPlate and BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
+    and BIT.Plate.CastOnUnit(unit, plate, healthBar)
+  local edge = (dotOn == true) or (castOn == true)
+  applyOverlayMode(o, edge, orientation == "VERTICAL")
+  syncBarLayer(o, healthBar, isPlate, edge)
   o.bar:SetMinMaxValues(0, maxHealth)
   o.bar:SetValue(absorb)
   if not o.shown then
@@ -444,7 +478,7 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth)
   paintNumber(o, o.bar, healthBar, absorb, (settings or DEFAULTS).showNumber and NUMBER_UNITS[unit] or false)
 end
 
-local function updateBar(unit, healthBar, enabled)
+local function updateBar(unit, healthBar, enabled, plate)
   local o = type(healthBar) == "table" and overlays[healthBar] or nil
   if not o and enabled and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
       and plainAsk(InCombatLockdown) ~= true then
@@ -471,7 +505,8 @@ local function updateBar(unit, healthBar, enabled)
     if not o then return end
   end
   o.current = true
-  local ok = pcall(applyBar, o, unit, healthBar, absorb, maxHealth)
+  if type(plate) == "table" then o.plate = true end
+  local ok = pcall(applyBar, o, unit, healthBar, absorb, maxHealth, plate)
   if not ok then
     o.shown = true
     hideOverlay(o)
@@ -788,7 +823,7 @@ local function updateAll()
   if settings.nameplates then
     for _, np in ipairs(nameplateBars()) do
       seen[np.bar] = true
-      updateBar(np.unit, np.bar, settings.nameplates)
+      updateBar(np.unit, np.bar, settings.nameplates, np.plate)
       local o = overlays[np.bar]
       if o then o.plate = true; o.party = false end
     end

@@ -21,7 +21,7 @@ local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
 local PREVIEW_WIDTH = 290
 local ROW_HEIGHT = 26
 local SETTINGS_LAYOUT = BIT.Looks.LAYOUT -- one geometry for every module's rows (Core/LookRows.lua)
-local PREVIEW_LAYOUT = { label = 86, control = 146 }
+local PREVIEW_LAYOUT = { label = 80, control = 110 }
 local DISABLED_ALPHA = 0.35
 
 -- The TRY IT switch: every band the rail can show, nearest first (the order the dots light).
@@ -253,8 +253,16 @@ local function addTab(name)
         line:SetPoint("TOPLEFT", self.inner, "TOPLEFT", 0, -self.y)
         line:SetPoint("RIGHT", self.inner, "RIGHT", -4, 0)
         line:SetJustifyH("LEFT")
+        if type(line.SetWordWrap) == "function" then line:SetWordWrap(true) end
         line:SetText(text)
-        place(line, nil, 46)
+        local measured = 0
+        if type(line.GetStringHeight) == "function" then
+            local ok, sh = pcall(line.GetStringHeight, line)
+            if ok and type(sh) == "number" and sh > 0 then measured = math.ceil(sh) + 10 end
+        end
+        local chars = type(text) == "string" and select(2, text:gsub("[^\128-\191]", "")) or 0
+        local estimated = math.ceil(math.max(1, chars) / 65) * 14 + 10
+        place(line, nil, math.max(46, measured, estimated))
         return line
     end
     function tab:gap(height) self:Gap(height) end

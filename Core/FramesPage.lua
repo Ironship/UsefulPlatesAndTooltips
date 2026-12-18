@@ -47,10 +47,9 @@ local function frameRow(parent, spec)
   box:SetScript("OnEditFocusLost", function(self)
     if strtrim(self:GetText() or "") ~= Frames.Get(spec.key) then save(self:GetText()) end
   end)
-  local pickWidth = spec.noPick and 0 or 58
-  box:SetWidth(row.layout.control - pickWidth)
+  box:SetWidth(row.layout.control)
   if not spec.noPick then
-    local pick = UI.Button(row, BIT.L("Pick"), 52, function()
+    local pick = UI.Button(row, BIT.L("Pick"), 56, function()
       tell(spec.kind == "bar"
         and BIT.L("Click the health bar (you may need to move this window). Right-click cancels.")
         or BIT.L("Click where the kill icon should go (you may need to move this window). Right-click cancels."))
@@ -60,8 +59,12 @@ local function frameRow(parent, spec)
         tell(string.format(BIT.L("Picked %s."), path))
       end)
     end)
+    local fs = type(pick.GetFontString) == "function" and pick:GetFontString() or nil
+    local textW = fs and type(fs.GetStringWidth) == "function" and fs:GetStringWidth() or 0
+    local pickW = math.max(56, (type(textW) == "number" and math.ceil(textW) or 0) + 24)
+    pick:SetWidth(pickW)
     pick:SetPoint("LEFT", box, "RIGHT", 6, 0)
-    box:SetWidth(row.layout.control - 52 - 6)
+    box:SetWidth(math.max(80, row.layout.control - pickW - 6))
   end
   function row:Refresh()
     if not box:HasFocus() then box:SetText(Frames.Get(spec.key)) end

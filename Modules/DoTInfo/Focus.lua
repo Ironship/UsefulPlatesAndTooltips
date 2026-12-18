@@ -139,7 +139,7 @@ local function updateLayering(w, bar, now)
         if ok and sawSecret then
             -- Secret strata/levels in Forever cannot be compared (DoesItDie PR #56): add a safe margin above them.
             if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
-            level = math.min(level + 1000, MAX_LEVEL - 4)
+            level = math.min(level + 1000, MAX_LEVEL - 12)
         end
         if ok and (strata ~= topStrata or level ~= topLevel) then
             topStrata, topLevel = strata, level
@@ -158,10 +158,11 @@ local function updateLayering(w, bar, now)
     w.marker:SetFrameStrata(topStrata)
     if w.clip then w.clip:SetFrameStrata(topStrata) end
     w.iconWindow:SetFrameStrata(topStrata)
-    w.marker:SetFrameLevel(math.min(topLevel + 1, MAX_LEVEL - 4))
-    if w.clip then w.clip:SetFrameLevel(math.min(topLevel + 2, MAX_LEVEL - 3)) end
-    w.iconWindow:SetFrameLevel(math.min(topLevel + 3, MAX_LEVEL - 2))
-    w.iconBar:SetFrameLevel(math.min(topLevel + 4, MAX_LEVEL - 1))
+    -- Above CastPrediction's focus overlay (topLevel + 2..6), matching target-frame ordering.
+    w.marker:SetFrameLevel(math.min(topLevel + 8, MAX_LEVEL - 4))
+    if w.clip then w.clip:SetFrameLevel(math.min(topLevel + 9, MAX_LEVEL - 3)) end
+    w.iconWindow:SetFrameLevel(math.min(topLevel + 10, MAX_LEVEL - 2))
+    w.iconBar:SetFrameLevel(math.min(topLevel + 11, MAX_LEVEL - 1))
 end
 
 -- The marker can only be moved onto the focus bar out of combat, and a marker that stays on the screen is never drawn on

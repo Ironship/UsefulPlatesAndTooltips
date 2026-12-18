@@ -578,17 +578,19 @@ local function buildPreview(pane)
     pane.healthSlider = healthSlider
 
     local spellRow = CreateFrame("Frame", nil, pane)
-    spellRow:SetHeight(ROW_HEIGHT)
+    spellRow:SetHeight(44)
     spellRow:SetPoint("TOPLEFT", healthSlider, "BOTTOMLEFT", 6, -2)
     spellRow:SetPoint("RIGHT", pane, "RIGHT", -SIDE, 0)
     local spellLabel = spellRow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    spellLabel:SetPoint("LEFT", 0, 0)
+    spellLabel:SetPoint("TOPLEFT", 0, 0)
     spellLabel:SetText(BIT.L("Sample spell"))
-    pane.spellButton = BIT.UI.Button(spellRow, currentSpell().name, 150, function()
+    pane.spellButton = BIT.UI.FitButton(spellRow, currentSpell().name, PREVIEW_WIDTH - 2 * SIDE, function()
         preview.spell = preview.spell % #SAMPLE_SPELLS + 1
         updatePreview()
     end)
-    pane.spellButton:SetPoint("RIGHT", spellRow, "RIGHT", 0, 0)
+    pane.spellButton:ClearAllPoints()
+    pane.spellButton:SetPoint("TOPLEFT", spellRow, "TOPLEFT", 0, -18)
+    pane.spellButton:SetPoint("TOPRIGHT", spellRow, "TOPRIGHT", 0, -18)
 
     -- SIMULATE: a cast lands (the health drops by its estimate), then a lethal one shows the kill icon.
     local function estimateOf(spell)

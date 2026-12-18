@@ -65,6 +65,7 @@ BIT.RegisterLocale("deDE", {
   ["30-35 yd"] = "30-35 m",
   ["35+ yd"] = "35+ m",
   ["MELEE"] = "NAHKAMPF",
+  ["DEAD"] = "TOTZONE",
   ["DEAD ZONE"] = "TOTZONE",
   ["Y10  8-10 yd"] = "Y10  8-10 m",
   ["Y15  10-15 yd"] = "Y15  10-15 m",

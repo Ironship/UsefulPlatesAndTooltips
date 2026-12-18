@@ -1384,7 +1384,18 @@ local function layoutDamage(markerBar, clip, host)
     local vertical = read(host.GetOrientation, host) == "VERTICAL"
     local reverse = read(host.GetReverseFill, host) == true
     local top, bottom = 0, 0
-    if not vertical and BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(host) end
+    if not vertical and BIT.Plate and BIT.Plate.BarInset then
+        top, bottom = BIT.Plate.BarInset(host)
+        if top ~= 0 or bottom ~= 0 then
+            local hostScale = number(read(host.GetEffectiveScale, host))
+            local ownScale = number(read(markerBar.GetEffectiveScale, markerBar))
+            if hostScale and hostScale > 0 and hostScale < math.huge
+                and ownScale and ownScale > 0 and ownScale < math.huge then
+                local ratio = hostScale / ownScale
+                top, bottom = top * ratio, bottom * ratio
+            end
+        end
+    end
     if markerBar._geoHost == host and markerBar._geoFill == fill
         and markerBar._geoW == width and markerBar._geoH == height
         and markerBar._geoVert == vertical and markerBar._geoRev == reverse
@@ -2271,7 +2282,9 @@ local function drawFrameWidgets(w, entry, now)
         w.killBar:SetSize(CFG.KILL_BAR_LENGTH, size)
         w.killIcon:SetSize(size, size)
     end
-    setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value)
+    local dotLethal = (unit == "focus" and BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
+        and BIT.Plate.DotKillDamage(unit, false) or 0
+    setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value, w.killWindow, w.killIcon, dotLethal)
     w.killWindow:SetShown(settings.showKillIcon)
 end
 
@@ -2453,11 +2466,11 @@ local function keepPlateAbove(w)
         w.iconWindow:SetFrameStrata(strata)
         w.iconBar:SetFrameStrata(strata)
     end
-    -- The icon sits well above: plate decorations beside the bar (the level badge) must not cover it.
-    w.clip:SetFrameLevel(level + 5)
-    w.marker:SetFrameLevel(level + 6)
-    w.iconWindow:SetFrameLevel(level + 20)
-    w.iconBar:SetFrameLevel(level + 21)
+    -- The icon sits well above: plate overlays (+5..+26) and decorations must not cover it.
+    w.clip:SetFrameLevel(math.min(level + 5, 9999))
+    w.marker:SetFrameLevel(math.min(level + 6, 9999))
+    w.iconWindow:SetFrameLevel(math.min(level + 28, 9999))
+    w.iconBar:SetFrameLevel(math.min(level + 29, 9999))
 end
 
 local function drawPlate(w, damage, maxHealth, health, state)

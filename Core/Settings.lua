@@ -585,14 +585,30 @@ local function createWindow()
     local function profileDisplay(name)
       return name == BIT.Profiles.DEFAULT and BIT.L("Default (shared)") or name
     end
-    local function profileButtonText()
+    local PROFILE_BTN_MIN_W, PROFILE_BTN_MAX_W = 158, 200
+    local function applyProfileButtonText(btn)
       local active = BIT.Profiles.Active()
-      local shown = active == BIT.Profiles.DEFAULT and BIT.L("Default") or active
-      shown = truncateUtf8(shown, 13)
+      local raw = active == BIT.Profiles.DEFAULT and BIT.L("Default") or active
       local suffix = BIT.Profiles.PendingReload() and " *" or ""
-      return string.format(BIT.L("Profile: %s"), shown) .. suffix
+      local fmt = BIT.L("Profile: %s")
+      local label = btn.label
+      local maxChars = 13
+      btn:SetLabel(string.format(fmt, truncateUtf8(raw, maxChars)) .. suffix)
+      local function measure()
+        if not label then return 0 end
+        local w = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
+        return type(w) == "number" and w or 0
+      end
+      local w = measure()
+      local maxTextW = PROFILE_BTN_MAX_W - 32
+      while w > maxTextW and maxChars > 3 do
+        maxChars = maxChars - 1
+        btn:SetLabel(string.format(fmt, truncateUtf8(raw, maxChars)) .. suffix)
+        w = measure()
+      end
+      btn:SetWidth(math.min(PROFILE_BTN_MAX_W, math.max(PROFILE_BTN_MIN_W, math.ceil(w) + 32)))
     end
-    local profileBtn = UI.DropdownButton(window, 158, function(self)
+    local profileBtn = UI.DropdownButton(window, PROFILE_BTN_MIN_W, function(self)
       if not (BIT.Looks and BIT.Looks.PickList) then
         selectTab("Profiles")
         return
@@ -642,7 +658,7 @@ local function createWindow()
     end)
     profileBtn:SetHeight(TITLE_BTN_H)
     profileBtn:SetPoint("TOPLEFT", window, "TOPLEFT", 10, TITLE_BTN_Y)
-    profileBtn:SetLabel(profileButtonText())
+    applyProfileButtonText(profileBtn)
     profileBtn:HookScript("OnEnter", function(self)
       if not GameTooltip then return end
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -658,7 +674,7 @@ local function createWindow()
     end)
     profileBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     window.profileButton = profileBtn
-    window.refreshProfileButton = function() profileBtn:SetLabel(profileButtonText()) end
+    window.refreshProfileButton = function() applyProfileButtonText(profileBtn) end
     titleBarControls[#titleBarControls + 1] = profileBtn
   end
 
@@ -720,11 +736,15 @@ local function createWindow()
   end)
   language:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   window.languageButton = language
-  local reload = UI.FitButton(window, BIT.L("Reload UI"), 88, function()
+  local reload = UI.Button(window, BIT.L("Reload UI"), 88, function()
     UI.RequestReload()
   end)
   reload:SetNormalFontObject("GameFontNormalSmall")
   reload:SetHighlightFontObject("GameFontHighlightSmall")
+  reload:SetText(BIT.L("Reload UI"))
+  local rfs = type(reload.GetFontString) == "function" and reload:GetFontString() or nil
+  local rw = rfs and type(rfs.GetStringWidth) == "function" and rfs:GetStringWidth() or 0
+  reload:SetWidth(math.max(88, (type(rw) == "number" and math.ceil(rw) or 0) + 20))
   reload:SetHeight(TITLE_BTN_H)
   reload:SetPoint("RIGHT", language, "LEFT", -6, 0)
   reload:Hide()

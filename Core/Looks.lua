@@ -789,6 +789,7 @@ local function build()
         button.swatch:SetPoint("LEFT", 8, 0)
         button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         button.text:SetJustifyH("LEFT")
+        button.text:SetWordWrap(false)
         button:SetPoint("TOPLEFT", menu, "TOPLEFT", 1, -4 - (i - 1) * ROW_HEIGHT)
         button:SetPoint("RIGHT", menu, "RIGHT", -1, 0)
         menu.buttons[i] = button
@@ -832,10 +833,12 @@ local function build()
                 button.text:ClearAllPoints()
                 if entry.header then
                     button.text:SetPoint("LEFT", 6, 0)
+                    button.text:SetPoint("RIGHT", -6, 0)
                     button.text:SetText("|cff888888" .. BIT.L(entry.label) .. "|r")
                 else
                     local label = entry.literal and entry.label or BIT.L(entry.label)
                     button.text:SetPoint("LEFT", hasSwatch and ((entry.rgb and 28) or (icons and 30) or 54) or 8, 0)
+                    button.text:SetPoint("RIGHT", -8, 0)
                     button.text:SetText(entry.id == current and ("|cffffd100" .. label .. "|r") or label)
                 end
                 button:SetEnabled(not entry.header)

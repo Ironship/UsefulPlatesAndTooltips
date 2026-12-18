@@ -270,8 +270,8 @@ local function buildLivePreview(pane)
   scene.kits = {
     player = BIT.UI.Preview.PlayerFrame(scene, { name = "You" }),
     target = BIT.UI.Preview.TargetFrame(scene, { name = "Murloc Raider" }),
-    party = BIT.UI.Preview.PartyBar(scene, { name = "Kaya" }),
-    nameplate = BIT.UI.Preview.Nameplate(scene, { name = "Murloc Raider" }),
+    party = BIT.UI.Preview.PartyBar(scene, { name = "Kaya", width = 192 }),
+    nameplate = BIT.UI.Preview.Nameplate(scene, { name = "Murloc Raider", width = 214 }),
   }
   for id, kit in pairs(scene.kits) do
     local m = findMock(id)

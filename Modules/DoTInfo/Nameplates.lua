@@ -225,11 +225,12 @@ local function keepAbove(w)
         w.clip:SetFrameStrata(strata)
         w.iconWindow:SetFrameStrata(strata)
     end
-    -- The icon sits well above: plate decorations beside the bar (the level badge) must not cover it.
-    w.marker:SetFrameLevel(level + 5)
-    w.clip:SetFrameLevel(level + 6)
-    w.iconWindow:SetFrameLevel(level + 20)
-    w.iconBar:SetFrameLevel(level + 21)
+    -- Above CastPrediction's plate marker (+5/+6) and kill icon (+28/+29), below RogueAuras (+11)
+    -- for fill markers (+8/+9) and below Execute (+32/+33) for kill icons (+30/+31).
+    w.marker:SetFrameLevel(math.min(level + 8, 9999))
+    w.clip:SetFrameLevel(math.min(level + 9, 9999))
+    w.iconWindow:SetFrameLevel(math.min(level + 30, 9999))
+    w.iconBar:SetFrameLevel(math.min(level + 31, 9999))
 end
 
 -- Nameplates have their own look (plate* settings), separate from the target marker: enemy plates are red.
