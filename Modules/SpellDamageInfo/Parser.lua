@@ -1104,7 +1104,17 @@ end
 -- Does any pack's list of that kind of wording occur in the text?
 local function anyPack(t, kind)
   for _, code in ipairs(order) do
-    if hasAny(t, packs[code].healing[kind]) then return true end
+    local list = packs[code].healing[kind]
+    if list then
+      for _, w in ipairs(list) do
+        if sub(w, 1, 1) == "^" then
+          local prefix = sub(w, 2)
+          if sub(t, 1, #prefix) == prefix then return true end
+        elseif find(t, w, 1, true) then
+          return true
+        end
+      end
+    end
   end
   return false
 end
@@ -1115,10 +1125,13 @@ local function healingInfoPrepared(t)
   if anyPack(t, "targets") then
     info.targets = 2
   end
+  local selfOnly = not info.targets and anyPack(t, "selfOnly")
   if anyPack(t, "channel") then
     info.reason = "channel"
   elseif anyPack(t, "trigger") then
     info.reason = "trigger"
+  elseif selfOnly then
+    info.reason = "self"
   elseif anyPack(t, "stack") then
     info.reason = "stack-or-expiration"
   elseif anyPack(t, "pet") then

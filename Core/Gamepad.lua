@@ -142,7 +142,8 @@ local function candidates(host)
   visit(host)
   table.sort(out, function(a, b)
     local ax, ay = a:GetCenter(); local bx, by = b:GetCenter()
-    if not ay or not by then return false end
+    if (ay == nil) ~= (by == nil) then return ay ~= nil end
+    if ay == nil then return false end
     local rowA, rowB = math.floor(ay / 6), math.floor(by / 6)
     if rowA ~= rowB then return rowA > rowB end
     return (ax or 0) < (bx or 0)
@@ -177,12 +178,9 @@ function UI.Navigate(host, key)
     return true
   else
     -- Click preserves the client's CheckButton toggle and OnClick hooks.
-    -- Mark synthetic clicks so UI.RequestReload never calls protected C_UI.Reload() without a hardware click.
-    if BIT.UI then BIT.UI._syntheticClick = true end
     local ok, err = pcall(function()
       if node.Click then node:Click("LeftButton") else script(node, "OnClick", "LeftButton") end
     end)
-    if BIT.UI then BIT.UI._syntheticClick = false end
     if not ok then error(err, 0) end
     if not visible(node) then UI.Clear() end
   end

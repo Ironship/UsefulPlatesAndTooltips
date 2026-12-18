@@ -28,18 +28,65 @@ local function plainName(name)
 end
 
 local function fullName(unit)
-    local name, realm = ask(UnitFullName or UnitName, unit)
+    local fn = UnitFullName or UnitName
+    if type(fn) ~= "function" then return nil end
+    local ok, name, realm = pcall(fn, unit)
+    if not ok or isSecret(name) then return nil end
     name = plainName(name)
-    if not name then return end
+    if not name then return nil end
     if name:find("-", 1, true) then return name end
+    if isSecret(realm) then realm = nil end
     realm = plainName(realm) or plainName(ask(GetNormalizedRealmName)) or plainName(ask(GetRealmName))
     if realm then return name .. "-" .. realm end
+    return name
+end
+
+local function plateTokenFor(unit)
+    if isSecret(unit) or type(unit) ~= "string" then return nil end
+    if unit:match("^nameplate%d+$") then return unit end
+    if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+        local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+        if ok and not isSecret(plate) and type(plate) == "table" then
+            local tok = plate.namePlateUnitToken
+            if (isSecret(tok) or type(tok) ~= "string" or not tok:match("^nameplate%d+$"))
+                and not isSecret(plate.UnitFrame) and type(plate.UnitFrame) == "table" then
+                tok = plate.UnitFrame.unit
+            end
+            if not isSecret(tok) and type(tok) == "string" and tok:match("^nameplate%d+$") then
+                return tok
+            end
+        end
+    end
+    return nil
 end
 
 local function unitIdentity(unit)
     local guid = ask(UnitGUID, unit)
+    if type(guid) ~= "string" then guid = nil end
+    if guid == nil and not isSecret(unit) and type(unit) == "string" and not unit:match("^nameplate%d+$")
+        and type(UnitIsUnit) == "function" then
+        local visible = BIT.Plate and BIT.Plate.VisibleUnits
+        if type(visible) == "table" then
+            for plateUnit in pairs(visible) do
+                if not isSecret(plateUnit) and type(plateUnit) == "string" and ask(UnitIsUnit, plateUnit, unit) == true then
+                    local pg = ask(UnitGUID, plateUnit)
+                    if type(pg) == "string" then guid = pg break end
+                end
+            end
+        else
+            for i = 1, 40 do
+                local plateUnit = "nameplate" .. i
+                if ask(UnitIsUnit, plateUnit, unit) == true then
+                    local pg = ask(UnitGUID, plateUnit)
+                    if type(pg) == "string" then guid = pg break end
+                end
+            end
+        end
+    end
     local playerName = (unit == "player" or ask(UnitIsPlayer, unit) == true) and fullName(unit) or nil
-    return type(guid) == "string" and guid or playerName, playerName
+    local plateToken = plateTokenFor(unit)
+    local plateKey = plateToken and ("plate:" .. plateToken) or nil
+    return guid or playerName or plateKey, playerName, plateKey
 end
 
 local function debugValue(value)
@@ -99,7 +146,7 @@ local function consumable(module, spellID)
     end
     if type(mana) == "table" and plainPositive(mana.total) and plainPositive(mana.duration) then
         entry.mana, entry.manaDuration = mana.total, mana.duration
-        entry.duration = entry.duration or mana.duration
+        entry.duration = math.max(entry.duration or 0, mana.duration)
     end
     if not entry.total and not entry.mana then return end
     local family = (not isSecret(name) and type(name) == "string" and name ~= "") and name or spellID
@@ -207,12 +254,13 @@ local function auraHots(unit)
             end
             aura = { spellId = id, duration = duration, expirationTime = expires, sourceUnit = source }
         end
-        local id, source = aura.spellId, aura.sourceUnit
-        if isSecret(id) or isSecret(source) then
+        local id, source, fromPlayer = aura.spellId, aura.sourceUnit, aura.isFromPlayerOrPlayerPet
+        if isSecret(id) or isSecret(source) or (source == nil and isSecret(fromPlayer)) then
             if cached then cached.spare = list end
             return
         end
-        if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true) then
+        if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true
+            or (source == nil and fromPlayer ~= false)) then
             local tmpl, family = estimate(id, unit == "player")
             if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
@@ -247,15 +295,27 @@ local function auraHots(unit)
     if cached then cached.spare = list end
 end
 
+local function canAssistPlayer(unit, hasKnownActive)
+    if unit == "player" then return true end
+    if isSecret(unit) or type(unit) ~= "string" then return false end
+    local ok, v = pcall(UnitCanAssist, "player", unit)
+    if not ok then return false end
+    if not isSecret(v) then return v == true end
+    return ask(UnitCanAttack, "player", unit) ~= true
+        and (hasKnownActive == true
+            or ask(UnitIsFriend, "player", unit) == true
+            or unit:match("^party%d+$") ~= nil
+            or unit:match("^raid%d+$") ~= nil)
+end
+
 -- Resolve bare names against known friendlies; same-name players on different realms are ambiguous.
 local function recipientKey(targetName)
     if isSecret(targetName) then return end
     local named = plainName(targetName)
     if named then
-        local found, alias, ambiguous
+        local found, alias, foundPlateKey, ambiguous
         local function consider(unit)
-            if ask(UnitExists, unit) ~= true
-                or (unit ~= "player" and ask(UnitCanAssist, "player", unit) ~= true) then return end
+            if ask(UnitExists, unit) ~= true or not canAssistPlayer(unit, false) then return end
             local name = fullName(unit)
             local matched = name and (name == named or (not named:find("-", 1, true) and name:match("^[^-]+") == named))
             if not matched then
@@ -265,10 +325,17 @@ local function recipientKey(targetName)
                     and targetName == first .. " " .. second
             end
             if matched then
-                local key, playerName = unitIdentity(unit)
+                local key, playerName, plateKey = unitIdentity(unit)
+                if not key and (unit:match("^party%d+$") or unit:match("^raid%d+$")) then
+                    key = "group:" .. unit
+                end
                 if not key then ambiguous = true return end
                 if found and found ~= key and (not alias or alias ~= playerName) then ambiguous = true end
-                if not found or key ~= playerName then found, alias = key, playerName end
+                if not found or key ~= playerName then
+                    found, alias, foundPlateKey = key, playerName, plateKey or foundPlateKey
+                elseif plateKey and not foundPlateKey then
+                    foundPlateKey = plateKey
+                end
             end
         end
         for _, unit in ipairs({ "player", "pet", "target", "focus", "targettarget", "mouseover" }) do consider(unit) end
@@ -278,13 +345,15 @@ local function recipientKey(targetName)
             for i = 1, 40 do consider("nameplate" .. i) end
         end
         if ambiguous then return end
-        if found then return found, alias end
+        if found then return found, alias, foundPlateKey end
         if named:find("-", 1, true) then return named, named end
         return
     end
     -- ponytail: an unnamed cast uses the game's default target/self assumption, not a macro parser.
-    if ask(UnitExists, "target") == true and ask(UnitCanAssist, "player", "target") == true then
-        return unitIdentity("target")
+    if ask(UnitExists, "target") == true then
+        local ok, assist = pcall(UnitCanAssist, "player", "target")
+        if ok and isSecret(assist) then return nil end
+        if ok and assist == true then return unitIdentity("target") end
     end
     return unitIdentity("player")
 end
@@ -312,8 +381,8 @@ function Hots.OnSent(targetName, castGUID, spellID)
         sent[key].ambiguous = true
         return
     end
-    local recipient, name = recipientKey(targetName)
-    sent[key] = { key = recipient, name = name, at = now }
+    local recipient, name, plateKey = recipientKey(targetName)
+    sent[key] = { key = recipient, name = name, plateKey = plateKey, at = now }
     lastSent = string.format("%s target=%s -> %s", debugValue(spellID), debugValue(targetName), debugValue(recipient))
     lastSentIdentity = debugIdentity("player")
 end
@@ -327,11 +396,12 @@ function Hots.OnSucceeded(castGUID, spellID)
     local db = settings()
     if ns.off or not db or not anyOn(db) or isSecret(spellID) or type(spellID) ~= "number" then return end
     local hot, family, own = estimate(spellID, true)
+    local now = GetTime()
     if hot and own then
         -- an item's effect is the player's own, whoever is selected
-        local ownKey, ownName = unitIdentity("player")
-        entry = { key = ownKey, name = ownName, at = GetTime() }
-    elseif not entry or entry.ambiguous or GetTime() - entry.at > MAX_PENDING_SECONDS then
+        local ownKey, ownName, ownPlateKey = unitIdentity("player")
+        entry = { key = ownKey, name = ownName, plateKey = ownPlateKey, at = now }
+    elseif not entry or entry.ambiguous or now - entry.at > MAX_PENDING_SECONDS then
         lastCast = spellID .. ": no matching SENT (key " .. tostring(key) .. ")"
         return
     end
@@ -342,7 +412,10 @@ function Hots.OnSucceeded(castGUID, spellID)
         return
     end
     lastCast = spellID .. ": " .. string.format("%.0f", hot.total or hot.mana or 0) .. " on " .. tostring(entry.key)
-    local list = active[entry.key] or (entry.name and active[entry.name]) or {}
+    local list = active[entry.key]
+        or (entry.name and active[entry.name])
+        or (entry.plateKey and active[entry.plateKey])
+        or {}
     active[entry.key] = list
     -- Never mutate the memoized template returned by estimate(); copy per cast/recipient.
     list[family] = {
@@ -351,25 +424,85 @@ function Hots.OnSucceeded(castGUID, spellID)
         mana = hot.mana,
         manaDuration = hot.manaDuration,
         consumable = hot.consumable,
-        expiresAt = GetTime() + hot.duration,
+        expiresAt = now + hot.duration,
+        castAt = now,
+        seenInAura = false,
+        seenOnPlate = false,
     }
     if entry.name then active[entry.name] = list end
+    if entry.plateKey then active[entry.plateKey] = list end
+    for u in pairs(auraCache) do dirtyAuras[u] = true end
     if ns.afterRefresh then pcall(ns.afterRefresh) end
+end
+
+local function dropActiveList(list)
+    if next(active) == nil then return end
+    for alias, value in pairs(active) do
+        if value == list then active[alias] = nil end
+    end
 end
 
 -- The unit's running effects, from its readable own buffs, else the last known ones; nil when there are none.
 local function listFor(unit)
     if unit ~= "player" and ask(UnitIsUnit, unit, "player") == true then unit = "player" end
-    if unit ~= "player" and ask(UnitCanAssist, "player", unit) ~= true then return nil end
-    local key, name = unitIdentity(unit)
-    local list = auraHots(unit)
-    if list then
-        if key then active[key] = list end
-        if name then active[name] = list end
-    else
-        list = (key and active[key]) or (name and active[name])
+    local key, name, plateKey = unitIdentity(unit)
+    local isPlate = not isSecret(unit) and type(unit) == "string" and unit:match("^nameplate%d+$") ~= nil
+    local isGroup = not isSecret(unit) and type(unit) == "string"
+        and (unit:match("^party%d+$") ~= nil or unit:match("^raid%d+$") ~= nil)
+    local existing = (key and active[key]) or (name and active[name]) or (plateKey and active[plateKey])
+        or (isGroup and active["group:" .. unit]) or nil
+    if not existing and isPlate and type(UnitIsUnit) == "function" then
+        for alias, list in pairs(active) do
+            if type(alias) == "string" then
+                local groupUnit = alias:match("^group:(.+)$")
+                if groupUnit and ask(UnitIsUnit, groupUnit, unit) == true then
+                    existing = list
+                    break
+                end
+            end
+        end
     end
-    return list, unit
+    if not canAssistPlayer(unit, existing ~= nil) then return nil end
+    local scanned = auraHots(unit)
+    if scanned == nil then return existing, unit end
+    local now = GetTime()
+    if not existing and next(scanned) ~= nil then
+        existing = {}
+    end
+    if existing then
+        for family, s in pairs(scanned) do
+            local prev = existing[family]
+            existing[family] = {
+                total = s.total,
+                duration = s.duration,
+                mana = s.mana,
+                manaDuration = s.manaDuration,
+                consumable = s.consumable,
+                expiresAt = s.expiresAt,
+                castAt = prev and prev.castAt or nil,
+                seenInAura = true,
+                seenOnPlate = (prev and prev.seenOnPlate) or isPlate,
+            }
+        end
+        for family, old in pairs(existing) do
+            if scanned[family] == nil then
+                local keepPending = not old.seenInAura and old.castAt and (now - old.castAt) < 1.5
+                local keepNonPlate = isPlate and not old.seenOnPlate
+                if not keepPending and not keepNonPlate then
+                    existing[family] = nil
+                end
+            end
+        end
+        if next(existing) ~= nil then
+            if key then active[key] = existing end
+            if name then active[name] = existing end
+            if plateKey then active[plateKey] = existing end
+        else
+            dropActiveList(existing)
+            existing = nil
+        end
+    end
+    return existing, unit
 end
 
 -- The healing still to come from your own heals over time on this unit's frame, over the next
@@ -393,11 +526,7 @@ function Hots.AmountFor(unit, horizon)
             if shown then sum = sum + hot.total * math.min(left, horizon) / hot.duration end
         end
     end
-    if next(list) == nil and next(active) ~= nil then
-        for alias, value in pairs(active) do
-            if value == list then active[alias] = nil end
-        end
-    end
+    if next(list) == nil then dropActiveList(list) end
     if sum <= 0 then return nil end
     return sum
 end
@@ -411,12 +540,15 @@ function Hots.ManaFor(unit, horizon)
     if unit ~= "player" or not list then return nil end
     horizon = tonumber(horizon) or 4
     local now, sum = GetTime(), 0
-    for _, hot in pairs(list) do
+    for family, hot in pairs(list) do
         local left = hot.expiresAt - now
-        if left > 0 and hot.mana and hot.manaDuration then
+        if left <= 0 then
+            list[family] = nil
+        elseif hot.mana and hot.manaDuration then
             sum = sum + hot.mana * math.min(left, horizon) / hot.manaDuration
         end
     end
+    if next(list) == nil then dropActiveList(list) end
     if sum <= 0 then return nil end
     return sum
 end
@@ -431,6 +563,7 @@ end
 -- ponytail: temporary /upt healdebug lines; remove once the in-game HoT overlay is confirmed.
 function Hots.Debug(unit)
     unit = unit or "player"
+    if unit ~= "player" and ask(UnitIsUnit, unit, "player") == true then unit = "player" end
     local s = debugValue
     local lines = {}
     local db = settings()
@@ -441,31 +574,33 @@ function Hots.Debug(unit)
     for i = 1, 40 do
         local ok, d, src, id, dur, exp
         if type(fn) == "function" then
-            ok, d = pcall(fn, unit, i, "HELPFUL")
+            ok, d = pcall(fn, unit, i, "HELPFUL|PLAYER")
             if not ok then lines[#lines + 1] = "aura " .. i .. " error: " .. s(d) break end
             if isSecret(d) then lines[#lines + 1] = "aura " .. i .. ": SECRET table" break end
             if type(d) ~= "table" then break end
             src, id, dur, exp = d.sourceUnit, d.spellId, d.duration, d.expirationTime
         elseif type(UnitBuff) == "function" then
             local name, _
-            ok, name, _, _, _, dur, exp, src, _, _, id = pcall(UnitBuff, unit, i)
+            ok, name, _, _, _, dur, exp, src, _, _, id = pcall(UnitBuff, unit, i, "PLAYER")
             if not ok or isSecret(name) or name == nil then break end
         else
             break
         end
-        local hot = (not isSecret(id) and type(id) == "number") and estimate(id) or nil
+        local hot = (not isSecret(id) and type(id) == "number") and estimate(id, unit == "player") or nil
         local remaining = s(exp)
         if not isSecret(exp) and type(exp) == "number" then
             remaining = string.format("%.1f", exp - GetTime())
         end
         lines[#lines + 1] = string.format("aura %d: id=%s src=%s dur=%s exp=%s est=%s", i, s(id), s(src), s(dur),
             remaining,
-            hot and string.format("%.0f/%ss", hot.total, hot.duration) or "nil")
+            hot and string.format("%.0f/%ss", hot.total or hot.mana or 0, hot.duration) or "nil")
     end
     local list = auraHots(unit)
     local n = 0
     if list then for _ in pairs(list) do n = n + 1 end end
     local rejuv = estimate(774)
+    local idKey, idName, idPlateKey = unitIdentity(unit)
+    lines[#lines + 1] = string.format("identity: key=%s name=%s plateKey=%s", s(idKey), s(idName), s(idPlateKey))
     lines[#lines + 1] = "own HoTs from auras: " .. (list and n or "nil (unreadable)") .. "; last cast: " .. lastCast
         .. "; Rejuv(774) estimate: " .. (rejuv and string.format("%.0f", rejuv.total) or "nil")
     lines[#lines + 1] = "last sent: " .. lastSent
@@ -479,7 +614,7 @@ local frame = CreateFrame("Frame")
 for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
-    "GROUP_ROSTER_UPDATE" }) do
+    "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
 function Hots.Disable()
@@ -503,9 +638,33 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         end
         return
     end
+    if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+        if not isSecret(unit) and type(unit) == "string" and unit:match("^nameplate%d+$") then
+            auraCache[unit] = nil
+            dirtyAuras[unit] = true
+            local pk = "plate:" .. unit
+            active[pk] = nil
+            for _, entry in pairs(sent) do
+                if entry.key == pk or entry.plateKey == pk then
+                    entry.ambiguous = true
+                    entry.plateKey = nil
+                end
+            end
+        end
+        return
+    end
     if event == "PLAYER_TARGET_CHANGED" then dirtyAuras["target"] = true; return end
     if event == "PLAYER_FOCUS_CHANGED" then dirtyAuras["focus"] = true; return end
-    if event == "GROUP_ROSTER_UPDATE" then clearMap(auraCache); clearMap(dirtyAuras); return end
+    if event == "GROUP_ROSTER_UPDATE" then
+        clearMap(auraCache)
+        clearMap(dirtyAuras)
+        for alias in pairs(active) do
+            if type(alias) == "string" and alias:match("^group:") then
+                active[alias] = nil
+            end
+        end
+        return
+    end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_DEAD" then
         Hots.Reset()
     end

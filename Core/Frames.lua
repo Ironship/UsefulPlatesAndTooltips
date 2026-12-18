@@ -362,21 +362,7 @@ local function createPickFrame()
   end
 
   -- Runs 20 times a second over frames we do not own: an error stops picking (reported once) instead of repeating.
-  local sinceCheck = 0
-  pickFrame:SetScript("OnUpdate", function(_, elapsed)
-    sinceCheck = sinceCheck + elapsed
-    if not picker or sinceCheck < 0.05 then return end
-    sinceCheck = 0
-    local ok, err = pcall(update)
-    if not ok then
-      Frames.StopPick()
-      BIT.Say(string.format(BIT.L("Frame pick stopped after an error: %s. You can still type a frame name."), tostring(err)))
-    end
-  end)
-
-  -- The click that picks. (GLOBAL_MOUSE_DOWN may not exist on every client; a path can be typed instead.)
-  pcall(pickFrame.RegisterEvent, pickFrame, "GLOBAL_MOUSE_DOWN")
-  pickFrame:SetScript("OnEvent", function(_, _, button)
+  local function finishPick(button)
     if not picker then return end
     local current = picker
     Frames.StopPick()
@@ -394,14 +380,53 @@ local function createPickFrame()
       return
     end
     current.onPick(path)
+  end
+
+  -- The click that picks. (GLOBAL_MOUSE_DOWN may not exist on every client; fall back to edge-latched polling.)
+  local hasGlobalMouse = pcall(pickFrame.RegisterEvent, pickFrame, "GLOBAL_MOUSE_DOWN")
+  pickFrame:SetScript("OnEvent", function(_, _, button)
+    finishPick(button)
   end)
+
+  local sinceCheck = 0
+  pickFrame:SetScript("OnUpdate", function(_, elapsed)
+    if not picker then return end
+    if not hasGlobalMouse and type(IsMouseButtonDown) == "function" then
+      local leftDown = IsMouseButtonDown("LeftButton") and true or false
+      local rightDown = IsMouseButtonDown("RightButton") and true or false
+      if rightDown and not picker.rightWasDown then
+        finishPick("RightButton")
+        return
+      end
+      if leftDown and not picker.leftWasDown then
+        finishPick("LeftButton")
+        return
+      end
+      picker.leftWasDown = leftDown
+      picker.rightWasDown = rightDown
+    end
+    sinceCheck = sinceCheck + elapsed
+    if sinceCheck < 0.05 then return end
+    sinceCheck = 0
+    local ok, err = pcall(update)
+    if not ok then
+      Frames.StopPick()
+      BIT.Say(string.format(BIT.L("Frame pick stopped after an error: %s. You can still type a frame name."), tostring(err)))
+    end
+  end)
+
+  if BIT.UI and type(BIT.UI.CloseOnEscape) == "function" then
+    BIT.UI.CloseOnEscape(pickFrame, Frames.StopPick)
+  end
 end
 
 -- kind: "bar" or "anchor". onPick(path) runs when a saveable frame is clicked. (The Pick button's own click
 -- cannot count: its mouse-down came before this.)
 function Frames.StartPick(kind, onPick)
   if not pickFrame then createPickFrame() end
-  picker = { kind = kind, onPick = onPick }
+  local leftDown = type(IsMouseButtonDown) == "function" and (IsMouseButtonDown("LeftButton") and true or false) or false
+  local rightDown = type(IsMouseButtonDown) == "function" and (IsMouseButtonDown("RightButton") and true or false) or false
+  picker = { kind = kind, onPick = onPick, leftWasDown = leftDown, rightWasDown = rightDown }
   pickFrame:Show()
 end
 

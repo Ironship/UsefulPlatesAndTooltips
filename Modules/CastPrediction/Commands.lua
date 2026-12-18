@@ -17,8 +17,11 @@ if BIT.RegisterCommand then
         if cmd == "" or cmd == "options" or cmd == "config" then
             if BIT.OpenSettings then BIT.OpenSettings("CastPrediction") end
         elseif cmd == "line" then
-            ns._settings().showMarker = not ns._settings().showMarker
-            print(ns._settings().showMarker and BIT.L("Health bar marker ON.") or BIT.L("Health bar marker OFF."))
+            local settings = ns._settings()
+            if not settings then if BIT.SayOff then BIT.SayOff("CastPrediction") end; return end
+            settings.showMarker = not settings.showMarker
+            print(settings.showMarker and BIT.L("Health bar marker ON.") or BIT.L("Health bar marker OFF."))
+            if safeRefresh then safeRefresh() end
         elseif cmd == "reset" then
             ns.resetLearned()
         elseif cmd == "census" or cmd == "census clear" then
@@ -65,8 +68,10 @@ if BIT.RegisterCommand then
         elseif cmd == "layers" then
             ns.dumpLayers()
         elseif cmd == "debug" then
-            ns._settings().debug = not ns._settings().debug
-            print("Debug " .. (ns._settings().debug and "ON" or "OFF") .. ".")
+            local settings = ns._settings()
+            if not settings then if BIT.SayOff then BIT.SayOff("CastPrediction") end; return end
+            settings.debug = not settings.debug
+            print("Debug " .. (settings.debug and "ON" or "OFF") .. ".")
         elseif cmd == "help" then
             print(BIT.L("/upt castpred - open the settings; line - toggle the marker; talents - what the talent tree "
                 .. "answers; auras - what buffs/debuffs are readable; learned - what the hits taught; census - read the whole talent tree into the saved settings (census clear removes it); reset - forget learned factors; debug - echo the trace log"))
@@ -90,6 +95,7 @@ end
 
 if BIT.RegisterCommand then
     BIT.RegisterCommand("castprobe", function()
+        if not ns._settings() then if BIT.SayOff then BIT.SayOff("CastPrediction") end; return end
         local spellID, channel = probeSpellID()
         if not spellID then
             print("No spell is being cast right now.")

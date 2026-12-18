@@ -172,7 +172,7 @@ local function healAmountOK(before, after)
   if sub(s, 1, 3) == "vie" and not match(sub(s, 4, 4), "[a-z\128-\255]") then return true end
   -- Regrowth: "Soigne une cible amie pour 80 à 94 puis pour 91 points supplémentaires pendant 21 sec": the amount
   -- follows "pour" and nothing but a duration comes after it
-  if find(before, " pour $") then
+  if find(before, " pour $") or find(before, " de $") then
     s = stripFillers(after, { "points ", "point ", "suppl" .. E .. "mentaires ", "suppl" .. E .. "mentaire " })
     return s == "" or find(s, "^pendant") ~= nil or find(s, "^#") ~= nil or find(s, "^[%. ]*$") ~= nil
   end
@@ -523,9 +523,11 @@ Parser.RegisterPack("fr", {
     channel = { "canalis", "instantan" .. E .. "ment et toutes les" },
     trigger = { "cliquer", "la prochaine fois", "chance" },
     stack = { "cumul", "expire" },
+    selfOnly = { "vous rend ", "vos points de vie", "votre maximum de points de vie", "rester assis" },
     pet = { "familier", "mascotte" },
     target = { " " .. A .. " la cible", " " .. A .. " une cible alli" .. E .. "e", " " .. A .. " une cible amie", "soigne la cible",
-      "la cible de ", " " .. A .. " un alli" .. E },
+      "la cible de ", " " .. A .. " un alli" .. E,
+      "soigne une cible alli" .. E .. "e", "soigne une cible amie", "la cible", "alli" .. E .. "s bless" .. E .. "s" },
   },
   lower = lower,
   detect = detect,

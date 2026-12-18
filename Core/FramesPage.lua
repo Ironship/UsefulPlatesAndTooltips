@@ -23,6 +23,8 @@ local ROWS = {
     .. "the icon sits on that bar. Fine-tune with the offsets on the Kill icon tab." },
   { key = "focus", label = "Focus health bar", kind = "bar", tooltip = "The same for the focus frame. Empty: "
     .. "Blizzard's, or EllesmereUI's when it shows its own." },
+  { key = "player", label = "Player health bar", kind = "bar", tooltip = "The same for the player frame (used by "
+    .. "ShieldsInfo and HealPrediction). Empty: Blizzard's, or EllesmereUI's when it shows its own." },
   { key = "plate", label = "Nameplate health bar", kind = "bar", noPick = true, tooltip = "Most nameplate addons' "
     .. "bars are found automatically (Plater, EllesmereUI, Platynator, ...). If the marker does not show on "
     .. "yours, type the keys from Blizzard's nameplate to its bar, like unitFrame.healthBar. /dotinfo plates "

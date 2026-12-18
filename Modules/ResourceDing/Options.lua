@@ -159,7 +159,8 @@ function applySetting(key, value, quiet)
     if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "manaPercent" then
     db.manaPercent = value
-    db.manaLevels[Addon.manaClass] = value -- this class's level only
+    if type(db.manaLevels) ~= "table" then db.manaLevels = {} end
+    if Addon.manaClass ~= nil then db.manaLevels[Addon.manaClass] = value end -- this class's level only
     if Addon.ResetMana then Addon.ResetMana() end
   end
   if not quiet then
@@ -426,11 +427,12 @@ local function buildTabs()
 
   local dots = addTab("Combo")
   dots:checkbox("dots", "Show the points as dots under the target's nameplate",
-    { tooltip = "Your class resource as circles below the target's health bar. Warlocks use these when shard diamonds are off." })
+    { enabledIf = function(db) return db.enabled ~= false end,
+      tooltip = "Your class resource as circles below the target's health bar. On Retail, warlocks use these when shard diamonds are off; on Forever, warlock Soul Shards are bag items and use the Shards tab." })
   dots:slider("dotSize", "Dot / diamond size", 8, 24, 1,
-    { enabledIf = function(db) return db.dots or db.shardDiamonds end, tooltip = "How big the circles and the shard diamonds are." })
+    { enabledIf = function(db) return db.enabled ~= false and (db.dots or db.shardDiamonds) end, tooltip = "How big the circles and the shard diamonds are." })
   dots:slider("dotOffset", "Dot height above the bar", -140, 80, 1,
-    { up = true, enabledIf = function(db) return db.dots end, tooltip = "How high the dots sit above the health bar. Positive is up, negative is under the bar. The same seat as the hunter rail." })
+    { up = true, enabledIf = function(db) return db.enabled ~= false and db.dots end, tooltip = "How high the dots sit above the health bar. Positive is up, negative is under the bar. The same seat as the hunter rail." })
   plateClashRow = dots:note(BIT.L("Nameplate lanes"))
   if plateClashRow and plateClashRow.text and BIT.Plate and type(BIT.Plate.ClashText) == "function" then
     plateClashRow.text:SetText(BIT.Plate.ClashText())
@@ -439,19 +441,22 @@ local function buildTabs()
 
   local shards = addTab("Shards")
   shards:checkbox("shards", "Sound when a shard comes in",
-    { tooltip = "One cue for a new whole Soul Shard: player power on Retail, bag items on Classic. This also announces the last shard when the bar fills." })
+    { enabledIf = function(db) return db.enabled ~= false end,
+      tooltip = "One cue for a new whole Soul Shard: player power on Retail, bag items on Classic. This also announces the last shard when the bar fills." })
   shards:checkbox("shardDiamonds", "Purple diamonds under the target",
-    { tooltip = "Each Soul Shard as a purple diamond below the target's health bar." })
+    { enabledIf = function(db) return db.enabled ~= false end,
+      tooltip = "Each Soul Shard as a purple diamond below the target's health bar." })
   shards:slider("shardOffset", "Shard height above the bar", -140, 80, 1,
-    { up = true, enabledIf = function(db) return db.shardDiamonds end, tooltip = "How high the diamonds sit above the health bar. Positive is up, negative is under the bar; they move independently of the dots." })
+    { up = true, enabledIf = function(db) return db.enabled ~= false and db.shardDiamonds end, tooltip = "How high the diamonds sit above the health bar. Positive is up, negative is under the bar; they move independently of the dots." })
   shards:gap()
 
   local mana = addTab("Mana")
   mana:checkbox("mana", "Sound when mana reaches the level",
-    { tooltip = "One cue when your mana climbs back to the level." })
-  mana:slider("manaPercent", "Mana level, %", 50, 100, 5, { suffix = "%", enabledIf = function(db) return db.mana end })
+    { enabledIf = function(db) return db.enabled ~= false end,
+      tooltip = "One cue when your mana climbs back to the level." })
+  mana:slider("manaPercent", "Mana level, %", 50, 100, 5, { suffix = "%", enabledIf = function(db) return db.enabled ~= false and db.mana end })
   mana:sound("manaSound", "Sound at the level", "UsefulPlatesAndTooltips_ResourceDingManaSoundDropdown",
-    { enabledIf = function(db) return db.mana end })
+    { enabledIf = function(db) return db.enabled ~= false and db.mana end })
   mana:gap()
 
   local sound = addTab("Sound")

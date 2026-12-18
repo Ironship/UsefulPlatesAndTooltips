@@ -403,8 +403,18 @@ local function specialEN(t)
   local every
   n, every, dur = match(t, "regenerates [^%.]- for (" .. NUM .. ") every (" .. NUM .. ") sec[a-z]* for (" .. NUM .. ") sec")
   if n then return { hot = { total = num(n) * floor(num(dur) / num(every) + 0.5), duration = num(dur) } } end
-  n, dur = match(t, "restore (" .. NUM .. ") health over (" .. NUM .. ") sec")
-  if n then return { hot = { total = num(n), duration = num(dur) } } end
+  if not find(t, "remain seated", 1, true) and not find(t, "while eating", 1, true)
+    and not find(t, "mana", 1, true) and not find(t, "stone", 1, true)
+    and not find(t, "your ", 1, true) then
+    n, dur = match(t, "restores? (" .. NUM .. ") health over (" .. NUM .. ") sec")
+    if not n then
+      n, dur = match(t, "restores? (" .. NUM .. ") health to [a-z ]-target over (" .. NUM .. ") sec")
+    end
+    if not n then
+      n, dur = match(t, "restoring (" .. NUM .. ") health over (" .. NUM .. ") sec")
+    end
+    if n then return { hot = { total = num(n), duration = num(dur) } } end
+  end
   local per
   n, per = match(t, "causing (" .. NUM .. ") damage and converting each extra point of rage into (" .. NUM .. ") additional damage")
   if n then return { direct = D(n), school = "physical", perRage = num(per) } end
@@ -512,9 +522,13 @@ Parser.RegisterPack("en", {
     channel = { "channel", "while you focus", "instantly and every" },
     trigger = { "click", "next time", "chance" },
     stack = { "stack", "expires" },
+    selfOnly = { "heals you ", "healing you ", "your own health", "your health", "of your maximum health",
+      "remain seated", "while eating", "first aid" },
     pet = { "your pet" },
     target = { "heals the target", "heals a friendly target", "heals the friendly target", "heal your target",
-      "heals all friendly", "heals all party" },
+      "heals all friendly", "heals all party", "friendly target, healing", "the target with ", "wraps the target",
+      "surrounds the target", "an ally's injuries", "injured allies within", "health to the target",
+      "health to a friendly target", "^restores " },
   },
   normaliseNumbers = normaliseNumbers,
   rewrite = rewrite,

@@ -270,7 +270,9 @@ end
 function UI.RequestReload(fallbackMessage)
   if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
   if BIT.Say then
-    BIT.Say(fallbackMessage or BIT.L("Changes saved. Type /reload to apply."))
+    local msg = (type(fallbackMessage) == "string" and fallbackMessage ~= "") and fallbackMessage
+      or BIT.L("Changes saved. Type /reload to apply.")
+    BIT.Say(msg)
   end
   return false
 end

@@ -452,11 +452,11 @@ BIT.RegisterTab("StatsInfo", {
     -- TRY IT: preview-only display sliders for inspecting the sample tooltip at different text sizes and scales.
     local tryIt = BIT.Looks.TryItHeader(card, pane, 4, -10)
     local tryLayout = BIT.Looks.PREVIEW_LAYOUT
-    local fontSlider = Rows.Slider(card, "Font size", 6, 48, 1,
+    local fontSlider = Rows.Slider(card, "Font size", MIN_FONT, MAX_FONT, 1,
       styleGet("fontSize", 12), styleSet("fontSize"),
       { layout = tryLayout, suffix = " px",
         tooltip = "Preview only: changes the font size of the sample card without touching the live game tooltip." })
-    local scaleSlider = Rows.Slider(card, "Scale", 0.5, 3, 0.05,
+    local scaleSlider = Rows.Slider(card, "Scale", MIN_SCALE, MAX_SCALE, 0.05,
       styleGet("scale", 1), styleSet("scale"),
       { layout = tryLayout, display = function(v) return string.format("%.2fx", v) end,
         tooltip = "Preview only: zooms the sample tooltip and bag slots without touching the live game UI." })
@@ -509,6 +509,7 @@ BIT.RegisterTab("StatsInfo", {
       end
       if quiet then return end
       if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
+      if type(M.RefreshWorldMarkers) == "function" then M.RefreshWorldMarkers() end
       refreshControls()
       renderPreview()
     end
@@ -653,7 +654,7 @@ BIT.RegisterTab("StatsInfo", {
     arrows:check("bagMarkers", "Arrows on bag items",
       { tooltip = "Green up for an upgrade, red down only when every path is worse. The Help tab explains them." })
     arrows:check("bagSpecIcons", "The beneficiary spec icon on an up arrow",
-      { enabledIf = function(s) return s.bagMarkers end,
+      { enabledIf = arrowsOn,
         tooltip = "+N for the rest of the specs it is an upgrade for, ~ for the approximate healer score. "
           .. "Needs the arrows on." })
     arrows:check("questMarkers", "Quest reward arrows",
@@ -765,6 +766,7 @@ BIT.RegisterTab("StatsInfo", {
       if not active then return end
       for _, key in ipairs(active.keys) do apply(key, DEFAULTS[key], true) end
       if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
+      if type(M.RefreshWorldMarkers) == "function" then M.RefreshWorldMarkers() end
       refreshControls()
       renderPreview()
     end)

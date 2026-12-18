@@ -946,6 +946,27 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   local rgbTitle = rgbFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   rgbTitle:SetPoint("LEFT", 0, 0)
   local rgbBoxes = {}
+  local function commitRgb()
+    if not rgbRole then return end
+    local vals = {}
+    for _, n in ipairs({ "R", "G", "B", "A" }) do
+      local num = tonumber(rgbBoxes[n]:GetText()) or 0
+      vals[n] = math.max(0, math.min(255, math.floor(num + 0.5)))
+    end
+    commitColor(rgbRole, vals.R / 255, vals.G / 255, vals.B / 255, vals.A / 255)
+  end
+  local function syncRgbBoxes(style)
+    if not rgbRole then return end
+    local c = (style or currentStyle()).colors[rgbRole]
+    if not c then return end
+    local map = { R = c[1], G = c[2], B = c[3], A = c[4] }
+    for _, n in ipairs({ "R", "G", "B", "A" }) do
+      local box = rgbBoxes[n]
+      if box and not (type(box.HasFocus) == "function" and box:HasFocus()) then
+        box:SetText(string.format("%d", math.floor(map[n] * 255 + 0.5)))
+      end
+    end
+  end
   for i, name in ipairs({ "R", "G", "B", "A" }) do
     local box = (BIT.UI and BIT.UI.EditBox) and BIT.UI.EditBox(rgbFrame, 48, 20)
       or CreateFrame("EditBox", nil, rgbFrame, "InputBoxTemplate")
@@ -957,27 +978,32 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     local boxLabel = rgbFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     boxLabel:SetPoint("BOTTOM", box, "TOP", 0, 2)
     boxLabel:SetText(name)
-    box:SetScript("OnEnterPressed", function()
-      local vals = {}
-      for j, n in ipairs({ "R", "G", "B", "A" }) do
-        local num = tonumber(rgbBoxes[n]:GetText()) or 0
-        vals[n] = math.max(0, math.min(255, math.floor(num + 0.5)))
-      end
+    box:SetScript("OnEnterPressed", function(self)
+      commitRgb()
+      self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+      if self._reverting then return end
+      commitRgb()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+      self._reverting = true
       if rgbRole then
-        commitColor(rgbRole, vals.R / 255, vals.G / 255, vals.B / 255, vals.A / 255)
+        local c = currentStyle().colors[rgbRole]
+        if c then
+          self:SetText(string.format("%d", math.floor(c[i] * 255 + 0.5)))
+        end
       end
+      self:ClearFocus()
+      self._reverting = nil
     end)
     rgbBoxes[name] = box
   end
   controls.rgb.frame, controls.rgb.boxes = rgbFrame, rgbBoxes
     showRgbFields = function(role)
-    local c = currentStyle().colors[role]
     rgbRole = role
     rgbTitle:SetText(string.format(BIT.L("RGB %s:"), BIT.L(role)))
-    rgbBoxes.R:SetText(string.format("%d", math.floor(c[1] * 255 + 0.5)))
-    rgbBoxes.G:SetText(string.format("%d", math.floor(c[2] * 255 + 0.5)))
-    rgbBoxes.B:SetText(string.format("%d", math.floor(c[3] * 255 + 0.5)))
-    rgbBoxes.A:SetText(string.format("%d", math.floor(c[4] * 255 + 0.5)))
+    syncRgbBoxes()
     rgbFrame:Show()
     if panel.layout then panel.layout() end
   end
@@ -992,9 +1018,23 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     fontBox:SetTextColor(1, 1, 1, 1)
     fontBox:SetAutoFocus(false)
     fontBox:SetPoint("LEFT", fontLabel, "RIGHT", 6, 0)
-    fontBox:SetScript("OnEnterPressed", function()
+    local function commitFont()
       local text = fontBox:GetText() or ""
       if text ~= "" then commit("font", text) end
+    end
+    fontBox:SetScript("OnEnterPressed", function(self)
+      commitFont()
+      self:ClearFocus()
+    end)
+    fontBox:SetScript("OnEditFocusLost", function(self)
+      if self._reverting then return end
+      commitFont()
+    end)
+    fontBox:SetScript("OnEscapePressed", function(self)
+      self._reverting = true
+      self:SetText(currentStyle().font or "")
+      self:ClearFocus()
+      self._reverting = nil
     end)
     ay = ay - 28
     controls.fontBox = fontBox
@@ -1113,8 +1153,8 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   end
   if not capabilities.hideSample and sample then
     sample:SetPoint("TOPLEFT", x, sampleTop)
-    renderSample = function()
-      local ok, err = pcall(tab.previewRender, sample, Style.Resolve(moduleName, legacy))
+    renderSample = function(style)
+      local ok, err = pcall(tab.previewRender, sample, style or Style.Resolve(moduleName, legacy))
       if not ok then
         BIT.Say("the " .. moduleName .. " appearance sample could not render: " .. tostring(err))
         return
@@ -1164,7 +1204,12 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   refreshPanel = function()
     local style = currentStyle()
     for key, holder in pairs(controls.sliders) do holder:Refresh() end
-    if controls.fontBox then controls.fontBox:SetText(style.font) end
+    if controls.fontBox and not (type(controls.fontBox.HasFocus) == "function" and controls.fontBox:HasFocus()) then
+      controls.fontBox:SetText(style.font)
+    end
+    if rgbRole and rgbFrame:IsShown() then
+      syncRgbBoxes(style)
+    end
     for role, swatch in pairs(controls.swatches) do
       local c = style.colors[role]
       swatch.tex:SetColorTexture(c[1], c[2], c[3], c[4] * style.opacity)

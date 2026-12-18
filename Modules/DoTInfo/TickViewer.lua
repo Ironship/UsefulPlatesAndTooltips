@@ -294,8 +294,13 @@ local function createViewer()
     local count = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     count:SetPoint("BOTTOMLEFT", 16, 18)
     local forgetAll = pushButton(frame, "Forget all", 100, function()
-        ns.resetLearnedTicks()
-        frame:Refresh()
+        if frame.mode == "casts" then
+            local sdi = BIT.modules and BIT.modules.SpellDamageInfo
+            if sdi and sdi.History then sdi.History.Clear() end
+        else
+            ns.resetLearnedTicks()
+        end
+        frame:Refresh(true)
     end)
     forgetAll:SetPoint("BOTTOMRIGHT", -12, 12)
 
@@ -307,15 +312,6 @@ local function createViewer()
     end)
     toggle:SetPoint("RIGHT", forgetAll, "LEFT", -8, 0)
     frame.toggle = toggle
-    forgetAll:SetScript("OnClick", function()
-        if frame.mode == "casts" then
-            local sdi = BIT.modules and BIT.modules.SpellDamageInfo
-            if sdi and sdi.History then sdi.History.Clear() end
-        else
-            ns.resetLearnedTicks()
-        end
-        frame:Refresh(true)
-    end)
 
     frame.offset = 0
     local lastMode, lastOffset, lastTickVer

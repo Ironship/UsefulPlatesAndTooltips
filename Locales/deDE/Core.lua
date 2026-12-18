@@ -662,4 +662,37 @@ BIT.RegisterLocale("deDE", {
     "Profil \"%s\" auf Standard zurückgesetzt. Tippe /reload zum Anwenden.",
   ["%s settings reset to defaults. Type /reload to apply."] =
     "Einstellungen von %s auf Standard zurückgesetzt. Tippe /reload zum Anwenden.",
+  ["Player health bar"] = "Gesundheitsleiste des Spielers",
+  ["The same for the player frame (used by ShieldsInfo and HealPrediction). Empty: Blizzard's, or EllesmereUI's when it shows its own."] =
+    "Dasselbe für das Spielerfenster (genutzt von ShieldsInfo und HealPrediction). Leer: Blizzards Fenster oder das von EllesmereUI, wenn es sein eigenes zeigt.",
+  ["Each button runs the command written on it; the answer comes in the chat window. What the dump commands save is written to disk at logout or when you type /reload."] =
+    "Jede Schaltfläche führt den darauf stehenden Befehl aus; die Antwort erscheint im Chatfenster. Was die Dump-Befehle speichern, wird beim Ausloggen oder mit /reload auf die Festplatte geschrieben.",
+  ["Type /reload in chat to reload the interface and save dumps to disk."] =
+    "Tippt /reload im Chat ein, um die Oberfläche neu zu laden und Dumps auf die Festplatte zu speichern.",
+  ["Reset all settings for %s? Type /reload in chat afterwards to apply. Module enable state, learned data and shared settings are kept."] =
+    "Alle Einstellungen für %s zurücksetzen? Tippt anschließend /reload im Chat ein, um es anzuwenden. Modulstatus, erlernte Daten und gemeinsame Einstellungen bleiben erhalten.",
+  ["Profiles save which modules are enabled and all module settings (appearance, frames and options). Learned combat data and language are kept across profiles. Type /reload after switching profiles to apply."] =
+    "Profile speichern, welche Module aktiv sind, sowie alle Moduleinstellungen (Aussehen, Rahmen und Optionen). Gelernte Kampfdaten und die Sprache bleiben profilübergreifend erhalten. Tippt nach einem Profilwechsel /reload ein, um ihn anzuwenden.",
+  ["Create a separate profile for %s (copying current settings)? Type /reload afterwards to apply."] =
+    "Ein eigenes Profil für %s erstellen (kopiert die aktuellen Einstellungen)? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Switch this character to profile \"%s\"? Type /reload afterwards to apply."] =
+    "Diesen Charakter auf das Profil „%s“ umschalten? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Switch %s back to the shared Default profile? Type /reload afterwards to apply."] =
+    "%s zurück auf das gemeinsame Standardprofil schalten? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Switch %s to its own profile \"%s\"? Type /reload afterwards to apply."] =
+    "%s auf sein eigenes Profil „%s“ umschalten? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Switch"] = "Wechseln",
+  ["Create profile \"%s\" (copying current settings) and switch this character to it? Type /reload afterwards to apply."] =
+    "Profil „%s“ erstellen (kopiert aktuelle Einstellungen) und diesen Charakter darauf umschalten? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Create blank profile \"%s\" (defaults) and switch this character to it? Type /reload afterwards to apply."] =
+    "Leeres Profil „%s“ (Standardwerte) erstellen und diesen Charakter darauf umschalten? Tippt anschließend /reload ein, um es anzuwenden.",
+  ["Create"] = "Erstellen",
+  ["Copy all settings from \"%s\" into \"%s\"? Type /reload afterwards to apply. Learned combat data is kept."] =
+    "Alle Einstellungen von „%s“ nach „%s“ kopieren? Tippt anschließend /reload ein, um es anzuwenden. Gelernte Kampfdaten bleiben erhalten.",
+  ["Reset all settings in profile \"%s\" to defaults? Type /reload afterwards to apply. Learned combat data is kept."] =
+    "Alle Einstellungen im Profil „%s“ auf Standardwerte zurücksetzen? Tippt anschließend /reload ein, um es anzuwenden. Gelernte Kampfdaten bleiben erhalten.",
+  ["Type /reload to edit the newly selected profile."] =
+    "Tippt /reload ein, um das neu gewählte Profil zu bearbeiten.",
+  ["Profile \"%s\" is already active."] = "Profil „%s“ ist bereits aktiv.",
+  ["The shared Default profile is already active."] = "Das gemeinsame Standardprofil ist bereits aktiv.",
 })

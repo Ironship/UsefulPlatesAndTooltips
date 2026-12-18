@@ -345,7 +345,7 @@ local function openCustomColorDialog(currentId, rgb, set)
 
         local heading = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         heading:SetPoint("TOPLEFT", 14, -12)
-        heading:SetText(BIT.L("Custom colour..."))
+        heading:SetText(BIT.L("Custom color..."))
         if UI and UI.COLOR then
             heading:SetTextColor(UI.COLOR.heading[1], UI.COLOR.heading[2], UI.COLOR.heading[3])
         end
@@ -407,8 +407,8 @@ local function openCustomColorDialog(currentId, rgb, set)
         hexBox = (UI and UI.EditBox) and UI.EditBox(box, 110, 22) or CreateFrame("EditBox", nil, box)
         hexBox:SetPoint("LEFT", hexLabel, "RIGHT", 8, 0)
         hexBox:SetMaxLetters(7)
-        hexBox:SetScript("OnEnterPressed", function(self)
-            local parsed = Looks.Rgb(self:GetText())
+        local function commitHex()
+            local parsed = Looks.Rgb(hexBox:GetText())
             if parsed then
                 state.syncing = true
                 state.r = math.floor(parsed[1] * 255 + 0.5)
@@ -420,9 +420,18 @@ local function openCustomColorDialog(currentId, rgb, set)
                 state.syncing = false
                 applyLive()
             end
+        end
+        hexBox:SetScript("OnEnterPressed", function(self)
+            commitHex()
             self:ClearFocus()
         end)
-        hexBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        hexBox:SetScript("OnEditFocusLost", function()
+            if state.set then commitHex() end
+        end)
+        hexBox:SetScript("OnEscapePressed", function(self)
+            self:SetText(Looks.Hex(state.r / 255, state.g / 255, state.b / 255))
+            self:ClearFocus()
+        end)
 
         local function cancel()
             local prev, fn = state.previousId, state.set
@@ -432,6 +441,7 @@ local function openCustomColorDialog(currentId, rgb, set)
             if prev ~= nil and type(fn) == "function" then fn(prev) end
         end
         local function accept()
+            commitHex()
             state.set = nil
             box:Hide()
             catcher:Hide()
@@ -508,9 +518,11 @@ function Looks.PickColor(currentId, set)
         return true
     end
     if type(picker.SetColorRGB) == "function" then -- the older picker: callbacks live on the frame
+        local starting = true
         picker.hasOpacity = false
         picker.previousValues = { r = rgb[1], g = rgb[2], b = rgb[3] }
         picker.func = function()
+            if starting then return end
             local r, g, b = picker:GetColorRGB()
             set(Looks.Hex(r, g, b))
         end
@@ -525,9 +537,10 @@ function Looks.PickColor(currentId, set)
         picker:SetColorRGB(rgb[1], rgb[2], rgb[3])
         picker:Hide()
         picker:Show()
+        starting = false
         return true
     end
-    return false
+    return openCustomColorDialog(currentId, rgb, set)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -747,6 +760,7 @@ local function build()
     menu.floor:SetColorTexture(0.05, 0.05, 0.06, 1)
     menu.buttons = {}
     menu.offset = 0
+    menu.focusIndex = nil
     menu.hasEvent = pcall(menu.RegisterEvent, menu, "GLOBAL_MOUSE_DOWN")
     menu:SetScript("OnEvent", function(self)
         if not self:IsMouseOver() and not (self.owner and self.owner:IsMouseOver()) then self:Hide() end
@@ -766,6 +780,10 @@ local function build()
         local button = CreateFrame("Button", nil, menu)
         button:SetHeight(ROW_HEIGHT)
         if BIT.UI and BIT.UI.RoundHighlight then BIT.UI.RoundHighlight(button) end
+        button.focusTex = button:CreateTexture(nil, "BACKGROUND")
+        button.focusTex:SetAllPoints()
+        button.focusTex:SetColorTexture(1, 0.82, 0, 0.22)
+        button.focusTex:Hide()
         button.swatch = button:CreateTexture(nil, "ARTWORK")
         button.swatch:SetSize(40, 12)
         button.swatch:SetPoint("LEFT", 8, 0)
@@ -783,11 +801,14 @@ local function build()
     function menu:Render()
         local list, current = self.list, self.current
         for i = 1, ROWS do
-            local button, entry = self.buttons[i], list[self.offset + i]
+            local idx = self.offset + i
+            local button, entry = self.buttons[i], list[idx]
             if not entry then
+                button.focusTex:Hide()
                 button:Hide()
             else
                 button:Show()
+                button.focusTex:SetShown(not entry.header and self.focusIndex == idx)
                 local hasSwatch = entry.rgb ~= nil or entry.path ~= nil
                 button.swatch:SetShown(hasSwatch and not entry.header)
                 button.swatch:SetHorizTile(false)
@@ -872,6 +893,29 @@ local function withHeaders(list)
     return out
 end
 
+local function firstSelectable(list, start, step)
+    local n = #list
+    if n == 0 then return nil end
+    if step == 0 then step = 1 end
+    local i = start
+    while i >= 1 and i <= n do
+        if list[i] and not list[i].header then return i end
+        i = i + step
+    end
+    return nil
+end
+
+local function ensureFocusVisible()
+    if not menu or not menu.focusIndex then return end
+    local n = #menu.list
+    local top = math.max(0, n - ROWS)
+    if menu.focusIndex <= menu.offset then
+        menu.offset = math.max(0, menu.focusIndex - 1)
+    elseif menu.focusIndex > menu.offset + ROWS then
+        menu.offset = math.min(top, menu.focusIndex - ROWS)
+    end
+end
+
 -- Opens (or closes, when it is already open for `owner`) the drop-down under `owner`; pick(id) runs on a click.
 function Looks.PickList(owner, list, current, pick)
     if not menu then build() end
@@ -882,8 +926,16 @@ function Looks.PickList(owner, list, current, pick)
     for _, button in ipairs(menu.buttons) do button:SetFrameLevel(level + 1) end
     menu.list = withHeaders(list)
     menu.offset = 0
+    menu.focusIndex = nil
     for i, entry in ipairs(menu.list) do
-        if entry.id == current then menu.offset = math.max(0, math.min(#menu.list - ROWS, i - 4)) break end
+        if entry.id == current and not entry.header then
+            menu.focusIndex = i
+            menu.offset = math.max(0, math.min(#menu.list - ROWS, i - 4))
+            break
+        end
+    end
+    if not menu.focusIndex then
+        menu.focusIndex = firstSelectable(menu.list, 1, 1)
     end
     local rows = math.min(ROWS, #menu.list)
     local footer = #menu.list > ROWS and 14 or 0
@@ -897,6 +949,47 @@ function Looks.PickList(owner, list, current, pick)
     end
     menu:Render()
     menu:Show()
+end
+
+function Looks.NavigatePickList(key)
+    if not menu or not menu:IsShown() or not menu.list or #menu.list == 0 then return false end
+    local list = menu.list
+    local n = #list
+    if key == "PADDUP" then
+        local cur = menu.focusIndex
+        local nextIdx = cur and firstSelectable(list, cur - 1, -1) or firstSelectable(list, n, -1)
+        if nextIdx then menu.focusIndex = nextIdx end
+        ensureFocusVisible()
+        menu:Render()
+        return true
+    elseif key == "PADDDOWN" then
+        local cur = menu.focusIndex
+        local nextIdx = cur and firstSelectable(list, cur + 1, 1) or firstSelectable(list, 1, 1)
+        if nextIdx then menu.focusIndex = nextIdx end
+        ensureFocusVisible()
+        menu:Render()
+        return true
+    elseif key == "PADDLEFT" or key == "PADDRIGHT" then
+        local top = math.max(0, n - ROWS)
+        local dir = (key == "PADDRIGHT") and 1 or -1
+        menu.offset = math.max(0, math.min(top, menu.offset + dir * ROWS))
+        local cur = menu.focusIndex
+        if not cur or cur <= menu.offset or cur > menu.offset + ROWS or (list[cur] and list[cur].header) then
+            local target = (dir > 0) and (menu.offset + 1) or math.min(n, menu.offset + ROWS)
+            menu.focusIndex = firstSelectable(list, target, dir) or firstSelectable(list, target, -dir) or cur
+        end
+        menu:Render()
+        return true
+    elseif key == "PAD1" then
+        local entry = menu.focusIndex and list[menu.focusIndex]
+        if entry and not entry.header then
+            local pick = menu.pick
+            menu:Hide()
+            if type(pick) == "function" then pick(entry.id) end
+        end
+        return true
+    end
+    return false
 end
 
 function Looks.ClosePickList()

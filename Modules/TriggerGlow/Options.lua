@@ -30,9 +30,20 @@ end
 -- Row builders (the shared ones from Core/LookRows.lua, as every module's tab uses)
 ---------------------------------------------------------------------------------------------
 
-local tabKeys
+local tabKeys, tabKeySet
 local function note(key)
-  if tabKeys and key then tabKeys[#tabKeys + 1] = key end
+  if tabKeys and key and not tabKeySet[key] then
+    tabKeySet[key] = true
+    tabKeys[#tabKeys + 1] = key
+  end
+end
+
+local function isRetail()
+  return BIT.IsRetail and BIT.IsRetail()
+end
+
+local function groupOn(key)
+  return function(s) return s[key] ~= false end
 end
 
 local function place(row, y, height)
@@ -64,7 +75,7 @@ local function spellRow(parent, rule)
     if type(db().spells) ~= "table" then db().spells = {} end
     db().spells[rule.key] = v and true or false
     changed()
-  end, { tooltip = rule.note, settings = db })
+  end, { tooltip = rule.note, settings = db, enabledIf = rule.group and groupOn(rule.group) or nil })
 end
 
 local function sliderRow(parent, labelText, key, min, max, step, suffix, tooltip, enabledIf)
@@ -75,12 +86,12 @@ local function sliderRow(parent, labelText, key, min, max, step, suffix, tooltip
   end, { tooltip = tooltip, settings = db, suffix = suffix, enabledIf = enabledIf })
 end
 
-local function choiceRow(parent, labelText, key, list, tooltip)
+local function choiceRow(parent, labelText, key, list, tooltip, enabledIf)
   note(key)
   return BIT.Looks.Rows.Choice(parent, labelText, list, function() return value(key) end, function(id)
     db()[key] = id
     changed()
-  end, { tooltip = tooltip, settings = db })
+  end, { tooltip = tooltip, settings = db, enabledIf = enabledIf })
 end
 
 local function buttonRow(parent, labelText, buttonText, onClick, tooltip)
@@ -112,12 +123,17 @@ local BASES = {
 ---------------------------------------------------------------------------------------------
 
 local function buildSettings(parent)
+  local retail = isRetail()
+  local hpOn, healOn, reactiveOn = groupOn("hp"), groupOn("heal"), groupOn("reactive")
+  local dispelOn, killOn = groupOn("dispel"), groupOn("kill")
   local y = section(parent, 0, "WHICH SPELLS")
   y = place(checkRow(parent, "Execute-type spells", "hp",
     "Execute and Hammer of Wrath glow while your target is at or below the share of health set below. "
     .. "A hidden health value in a fight is no problem: the client compares it itself."), y)
-  y = place(checkRow(parent, "Heal for a low-health friend", "heal",
-    "Divine Grace glows while your friendly target (not you) is below the share of health set below."), y)
+  if not retail then
+    y = place(checkRow(parent, "Heal for a low-health friend", "heal",
+      "Divine Grace glows while your friendly target (not you) is below the share of health set below."), y)
+  end
   y = place(checkRow(parent, "Reactive spells", "reactive",
     "Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush glow while the game says they can be cast."), y)
   y = place(checkRow(parent, "Dispel and cure spells", "dispel",
@@ -136,18 +152,23 @@ local function buildSettings(parent)
     .. "The comparison is made by the client, which hides the health from addons. Shadow Word: Death and every "
     .. "other damage spell get it this way."), y)
   y = place(choiceRow(parent, "Damage counted", "killBasis", BASES,
-    "The low end is what the spell is certain to deal, so a glow never lies; the middle glows a little earlier."), y)
+    "The low end is what the spell is certain to deal, so a glow never lies; the middle glows a little earlier.",
+    killOn), y)
   y = place(checkRow(parent, "Only once the target is hurt", "killSkipTrivial",
     "The client hides the target's health and maximum health, so a weak enemy that any spell kills outright "
     .. "cannot be told from the percent alone. With this on, no glow while the target is at full health "
-    .. "(on a weak enemy it glows from the first hit); off, a spell that kills glows even on a fresh target."), y)
+    .. "(on a weak enemy it glows from the first hit); off, a spell that kills glows even on a fresh target.",
+    killOn), y)
 
   y = section(parent, y, "THE WINDOW")
   y = place(sliderRow(parent, "Execute window", "executePct", 5, 60, 1, "%",
     "The glow starts when the enemy target is at or below this share of its health. 20% is what Execute and "
-    .. "Hammer of Wrath allow."), y, 40)
-  y = place(sliderRow(parent, "Friend heal window", "healPct", 10, 90, 1, "%",
-    "Divine Grace glows while a friendly target is below this share of its health (the spell itself needs 50%)."), y, 40)
+    .. "Hammer of Wrath allow.", hpOn), y, 40)
+  if not retail then
+    y = place(sliderRow(parent, "Friend heal window", "healPct", 10, 90, 1, "%",
+      "Divine Grace glows while a friendly target is below this share of its health (the spell itself needs 50%).",
+      healOn), y, 40)
+  end
   y = place(checkRow(parent, "Only when it can be cast", "needResources",
     "Also ask the game whether the spell is castable now, so a glow means enough rage or mana as well. "
     .. "Off, the glow shows as soon as the target is in the window, so you can save the rage for it."), y)
@@ -160,15 +181,17 @@ local function buildSettings(parent)
     .. "for a client or a bar addon where the proc animation does not show."), y)
   y = place(choiceRow(parent, "Execute-type color", "hpColor", colorList(),
     "Tints the glow of Execute and Hammer of Wrath. Blizzard gold is the animation as the game draws it; "
-    .. "other colors tint that gold."), y)
-  y = place(choiceRow(parent, "Heal color", "healColor", colorList(), "Tints the glow of Divine Grace."), y)
+    .. "other colors tint that gold.", hpOn), y)
+  if not retail then
+    y = place(choiceRow(parent, "Heal color", "healColor", colorList(), "Tints the glow of Divine Grace.", healOn), y)
+  end
   y = place(choiceRow(parent, "Reactive color", "reactiveColor", colorList(),
-    "Tints the glow of Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush."), y)
+    "Tints the glow of Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush.", reactiveOn), y)
   y = place(choiceRow(parent, "Dispel color", "dispelColor", colorList(),
-    "Tints the glow of the dispel and cure spells."), y)
+    "Tints the glow of the dispel and cure spells.", dispelOn), y)
   y = place(choiceRow(parent, "Lethal damage color", "killColor", colorList(),
     "Tints the glow of a spell that would kill the target. On a spell that also has its own window "
-    .. "(Execute) that spell's color is used."), y)
+    .. "(Execute) that spell's color is used.", killOn), y)
   y = place(sliderRow(parent, "Glow size", "size", 100, 250, 5, "%",
     "How big the glow is against the button. Blizzard's proc glow is 140%."), y, 40)
   y = place(sliderRow(parent, "Opacity", "opacity", 10, 100, 5, "%", nil), y, 40)
@@ -317,7 +340,7 @@ local function buildPreview(pane)
   scene:SetPoint("TOP", pane, "TOP", 0, -44)
 
   wipe(sampleButtons)
-  local rows = { { 1, 2, 3 }, { 4, 5 } }
+  local rows = isRetail() and { { 1, 3 }, { 4, 5 } } or { { 1, 2, 3 }, { 4, 5 } }
   for r, indices in ipairs(rows) do
     local slot = cardW / #indices
     local y = -28 - (r - 1) * 104
@@ -420,14 +443,18 @@ if BIT.RegisterTab then
       local lethalColumn = BIT.UI.ScrollColumn(area)
       lethalColumn:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
       lethalColumn:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-      tabKeys = {}
+      tabKeys, tabKeySet = {}, {}
       column:Fit((buildSettings(column.content) or 0) + 12)
+      local settingsKeys = tabKeys
+      tabKeys, tabKeySet = {}, {}
       lethalColumn:Fit((buildLethal(lethalColumn.content) or 0) + 12)
-      local keys = tabKeys
-      tabKeys = nil
+      local lethalKeys = tabKeys
+      tabKeys, tabKeySet = nil, nil
       -- two pages in one tab: the settings, and the lethal spells by class (same native sub-tabs as every other module)
       local pageButtons = {}
+      local currentPage = "settings"
       local function showPage(which)
+        currentPage = which
         column:SetShown(which == "settings")
         lethalColumn:SetShown(which == "lethal")
         for page, button in pairs(pageButtons) do
@@ -451,6 +478,7 @@ if BIT.RegisterTab then
       end
       showPage("settings")
       local reset = BIT.Looks.ResetButton(area, function()
+        local keys = currentPage == "lethal" and lethalKeys or settingsKeys
         for _, key in ipairs(keys) do
           local default = ns._defaults()[key]
           if type(default) == "table" then default = {} end

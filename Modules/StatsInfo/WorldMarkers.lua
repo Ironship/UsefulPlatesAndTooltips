@@ -281,6 +281,11 @@ function M.DisableWorldMarkers()
   end
 end
 
+function M.RefreshWorldMarkers()
+  resetPainted()
+  if allowed() then scheduleRefresh(true, true, true) end
+end
+
 driver = CreateFrame("Frame")
 driver:RegisterEvent("PLAYER_LOGIN")
 driver:SetScript("OnEvent", function(self, event, arg1)

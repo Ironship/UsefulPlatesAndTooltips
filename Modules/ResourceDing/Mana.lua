@@ -47,7 +47,8 @@ function Addon.CheckMana()
   -- dips and climbs again.
   if lastMaximum and maximum < lastMaximum then below = nil end
   lastMaximum = maximum
-  local reached = current * 100 >= maximum * Addon.db.manaPercent
+  local pct = tonumber(Addon.db.manaPercent) or (Addon.DefaultManaPercent and Addon.DefaultManaPercent()) or 100
+  local reached = current * 100 >= maximum * pct
   -- /rding off silences this too; the reading is still taken, so nothing sounds late after /rding on
   if below == true and reached and Addon.db.enabled and GetTime() >= quietUntil then Addon.PlaySoundKey(Addon.db.manaSound) end
   below = not reached

@@ -299,9 +299,16 @@ local function resetModule(name)
       return
     end
   end
+  local prevEnabled = store.enabled
   for key, value in pairs(defaults) do store[key] = BIT.DeepCopy(value) end
   if name == "ResourceDing" then
-    store.manaLevels, store.manaPercent = nil, nil
+    if prevEnabled ~= nil then store.enabled = prevEnabled end
+    local cls = playerClass()
+    local rd = BIT.modules and BIT.modules.ResourceDing
+    local defPct = (type(rd) == "table" and type(rd.DefaultManaPercent) == "function")
+      and rd.DefaultManaPercent() or (cls == "WARLOCK" and 80 or 100)
+    store.manaLevels = cls and { [cls] = defPct } or {}
+    store.manaPercent = defPct
   elseif name == "CastPrediction" then
     store.talentForce, store.auraForce = {}, {}
   elseif name == "HunterRangeFinder" then
@@ -314,9 +321,41 @@ local function confirmResetModule(name)
   local tab = BIT.tabs[name]
   local label = pageName(name, tab)
   local text = string.format(
-    BIT.L("Reset all settings for %s? The interface will reload. Module enable state, learned data and shared settings are kept."),
+    BIT.L("Reset all settings for %s? Type /reload in chat afterwards to apply. Module enable state, learned data and shared settings are kept."),
     label)
   UI.Confirm(label, text, BIT.L("Reset module"), function() resetModule(name) end)
+end
+
+-- Syncs a module's UI page after its enabled switch changes (from its own tab or Profiles).
+-- Still running: only the pending-reload line changes.
+-- Ticked on while off: wake defaults and swap to the real settings page.
+-- Ticked off while not running: swap back to the off note. Gameplay waits for /reload.
+function BIT.SyncModuleSwitch(name, on)
+  local tab = BIT.tabs[name]
+  if not tab or tab.plain then return end
+  local page = pages[name]
+  if BIT.IsRunning(name) then
+    if page then refreshSwitch(page) end
+    return
+  end
+  if on then
+    BIT.Wake(name)
+  elseif BIT.woke then
+    BIT.woke[name] = nil
+  end
+  if not page then return end
+  local wantLive = (on and BIT.woke and BIT.woke[name] and type(tab.build) == "function") and true or false
+  if (page.builtLive == true) == wantLive then
+    refreshSwitch(page)
+    return
+  end
+  page:Hide()
+  pages[name], parkedPages[name] = parkedPages[name], page
+  if current == name and window then
+    selectTab(name)
+  elseif pages[name] then
+    refreshSwitch(pages[name])
+  end
 end
 
 local function buildPage(name)
@@ -333,21 +372,7 @@ local function buildPage(name)
     function() return BIT.IsSwitchedOn(name) end,
     function(v)
       BIT.SetSwitchedOn(name, v)
-      -- Still running: the page stays, and only the pending-reload line changes.
-      -- Ticked on while off: wake defaults and build the real settings.
-      -- Ticked off while not running: back to the off note. Gameplay waits for /reload.
-      if BIT.IsRunning(name) then
-        refreshSwitch(page)
-        return
-      end
-      if v then
-        BIT.Wake(name)
-      elseif BIT.woke then
-        BIT.woke[name] = nil
-      end
-      page:Hide()
-      pages[name], parkedPages[name] = parkedPages[name], page
-      selectTab(name)
+      BIT.SyncModuleSwitch(name, v)
     end, tab.summary, true)
   page.switch:SetPoint("TOPLEFT", 10, -6)
   page.stateLine = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -384,6 +409,7 @@ local function buildPage(name)
   end
 
   local showLive = (tab.plain or BIT.IsRunning(name) or (BIT.woke and BIT.woke[name])) and type(tab.build) == "function"
+  page.builtLive = showLive and true or false
   if showLive then
     content:SetHeight(tab.height or DEFAULT_TAB.height)
     local ok, err = pcall(tab.build, content)
@@ -601,9 +627,9 @@ local function createWindow()
         end
         local isNew = not Profiles.Exists(chosen)
         local prompt = isNew
-          and string.format(BIT.L("Create a separate profile for %s (copying current settings) and reload the interface?"), chosen)
-          or string.format(BIT.L("Switch this character to profile \"%s\" and reload the interface?"), profileDisplay(chosen))
-        UI.Confirm(BIT.L("Profiles"), prompt, BIT.L("Switch & reload"), function()
+          and string.format(BIT.L("Create a separate profile for %s (copying current settings)? Type /reload afterwards to apply."), chosen)
+          or string.format(BIT.L("Switch this character to profile \"%s\"? Type /reload afterwards to apply."), profileDisplay(chosen))
+        UI.Confirm(BIT.L("Profiles"), prompt, BIT.L("Switch"), function()
           local ok, info = Profiles.Use(chosen, { create = true, copyFromCurrent = true })
           if not ok then
             BIT.Say(string.format(BIT.L("Could not switch profile (%s)."), tostring(info)))
@@ -757,13 +783,18 @@ local function createWindow()
     events:SetScript("OnEvent", refreshHints)
     window:HookScript("OnShow", refreshHints)
     pad.Attach(window, function(self, key)
+      local pickOpen = BIT.Looks and type(BIT.Looks.IsPickListShown) == "function" and BIT.Looks.IsPickListShown()
       if key == "PAD2" then
-        if BIT.Looks and type(BIT.Looks.IsPickListShown) == "function" and BIT.Looks.IsPickListShown() then
+        if pickOpen then
           BIT.Looks.ClosePickList()
         else
           self:Hide()
         end
         return true
+      end
+      if pickOpen and type(BIT.Looks.NavigatePickList) == "function"
+          and (key == "PADDUP" or key == "PADDDOWN" or key == "PADDLEFT" or key == "PADDRIGHT" or key == "PAD1") then
+        if BIT.Looks.NavigatePickList(key) then return true end
       end
       if key == "PADLSHOULDER" or key == "PADRSHOULDER" then
         local index, order = 1, hubOrder()
@@ -790,6 +821,7 @@ function BIT.RefreshSettingsChrome()
   if not window then return end
   if type(window.refreshProfileButton) == "function" then window.refreshProfileButton() end
   for _, page in pairs(pages) do refreshSwitch(page) end
+  if BIT._refreshProfilesPage then BIT._refreshProfilesPage() end
 end
 
 -- Opens the window, on a module's tab when name is given; a second call without a name closes it.

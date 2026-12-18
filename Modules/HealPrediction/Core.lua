@@ -194,7 +194,7 @@ local function newLayer(parent, healthBar, levelOffset, withLabel, noMask)
     if not noMask and BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, true) end
     local layer = { clip = clip, bar = bar }
     if withLabel then
-        layer.label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        layer.label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall", 7)
         local font = (type(GameFontHighlightSmall) == "table" and type(GameFontHighlightSmall.GetFont) == "function"
             and GameFontHighlightSmall:GetFont()) or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
         pcall(layer.label.SetFont, layer.label, font, 10, "OUTLINE")
@@ -206,6 +206,9 @@ end
 
 local function plateHostFor(plate, healthBar)
     if type(plate) ~= "table" then return healthBar end
+    if BIT.Plate and type(BIT.Plate.TargetDisplayHost) == "function" and plate == BIT.Plate.TargetDisplayHost() then
+        return plate
+    end
     local host = BIT.Plate and type(BIT.Plate.WidgetHost) == "function" and BIT.Plate.WidgetHost(plate) or plate
     if usableBar(host) then return host end
     return healthBar
@@ -256,6 +259,7 @@ local function overlayFor(healthBar, plate)
     if o then
         if isPlate then
             o.isPlate = true
+            o.plate = plate
             if o.parent ~= parent then
                 pcall(o.clip.SetParent, o.clip, parent)
                 if o.others then pcall(o.others.clip.SetParent, o.others.clip, parent) end
@@ -279,7 +283,7 @@ local function overlayFor(healthBar, plate)
         local overDirect = newLayer(parent, healthBar, isPlate and 12 or 5, false, true)
         return { clip = own.clip, bar = own.bar, label = own.label, others = others, hot = hot,
             overDirect = overDirect, overHot = overHot,
-            parent = parent, isPlate = isPlate, unit = nil, height = nil, colors = nil }
+            parent = parent, isPlate = isPlate, plate = isPlate and plate or nil, unit = nil, height = nil, colors = nil }
     end)
     if not ok or type(built) ~= "table" then return nil end
     overlays[healthBar] = built
@@ -453,7 +457,7 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         end
         layer.bar:SetWidth(width)
         if fullHeight then
-            local bottomY = (barAnchor and (barAnchor == ownFill or barAnchor == othersFill)) and 0 or bottomInset
+            local bottomY = (yOffset == 0 or (barAnchor and (barAnchor == ownFill or barAnchor == othersFill))) and 0 or bottomInset
             if reversed then
                 layer.bar:SetPoint("BOTTOMRIGHT", anchor,
                     anchorPoint == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, bottomY)
@@ -598,10 +602,16 @@ local function setLabel(o, incoming, hot, everyone)
         if type(everyone) == "number" and not isSecret(everyone) then direct = everyone end
         amount = (direct or 0) + (hot or 0)
     end
+    local isSec = isSecret(incoming) or isSecret(everyone)
+    if isSec and hot and hot > 0 and amount == nil then
+        amount = hot
+    end
     -- A secret direct heal (the combat case on Retail) cannot be summed with the plain HoT
     -- amount, but with no HoT band it can still be shown as the value itself, the way
     -- ShieldsInfo shows a secret absorb: straight into the font string, never read by Lua.
-    local secretAmount = (isSecret(incoming) or isSecret(everyone)) and not hot and (everyone or incoming) or nil
+    local secretAmount = isSec and not (hot and hot > 0)
+        and (C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function")
+        and (everyone or incoming) or nil
     local shown = db().showText and ((amount and amount > 0) or secretAmount ~= nil)
     o.label:SetShown(shown and true or false)
     if shown then
@@ -621,11 +631,11 @@ local function setLabel(o, incoming, hot, everyone)
             o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
         end
         if secretAmount ~= nil then
-            if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
-                -- Do not concatenate "~" in Lua: TruncateWhenZero(secret 0) yields a secret ""
-                -- that Lua concatenation would turn into a stray "~" on every zero-heal bar.
-                -- C_StringUtil.WrapString keeps it empty on zero and wraps nonzero numbers.
-                local formatted = C_StringUtil.TruncateWhenZero(secretAmount)
+            -- Do not concatenate "~" in Lua: TruncateWhenZero(secret 0) yields a secret ""
+            -- that Lua concatenation would turn into a stray "~" on every zero-heal bar.
+            -- C_StringUtil.WrapString keeps it empty on zero and wraps nonzero numbers.
+            local okFmt, formatted = pcall(C_StringUtil.TruncateWhenZero, secretAmount)
+            if okFmt then
                 if type(C_StringUtil.WrapString) == "function" then
                     local okWrap, wrapped = pcall(C_StringUtil.WrapString, formatted, "~", "")
                     if okWrap then pcall(o.label.SetText, o.label, wrapped) else pcall(o.label.SetText, o.label, formatted) end
@@ -633,7 +643,7 @@ local function setLabel(o, incoming, hot, everyone)
                     pcall(o.label.SetText, o.label, formatted)
                 end
             else
-                o.label:SetFormattedText("~%.0f", secretAmount)
+                o.label:SetShown(false)
             end
         else
             o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
@@ -670,7 +680,7 @@ local function updateBar(unit, healthBar, enabled, plate)
     local o = type(healthBar) == "table" and overlays[healthBar] or nil
     -- Pre-create out of combat (ShieldsInfo does the same): creation is refused in combat on
     -- protected bars, and the first heal of a fight must not be the first creation attempt.
-    if not o and enabled and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
+    if not o and enabled and plate == nil and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
         and plainAsk(InCombatLockdown) ~= true then
         o = overlayFor(healthBar, plate)
     end
@@ -924,7 +934,10 @@ local function nameplateBars()
                 if usableBar(plate) and not seenPlates[plate] then
                     seenPlates[plate] = true
                     local uf = plate.UnitFrame
-                    local unit = (type(uf) == "table" and (uf.unit or uf.displayedUnit)) or plate.namePlateUnitToken
+                    local unit = not isSecret(uf) and type(uf) == "table"
+                        and ((not isSecret(uf.displayedUnit) and type(uf.displayedUnit) == "string" and uf.displayedUnit ~= "" and uf.displayedUnit)
+                            or (not isSecret(uf.unit) and type(uf.unit) == "string" and uf.unit ~= "" and uf.unit))
+                        or plate.namePlateUnitToken
                     if not isSecret(unit) and type(unit) == "string" and unit ~= "" then
                         local bar = nameplateHealthBar(plate)
                         if bar and not seenBars[bar] then
@@ -977,26 +990,39 @@ local function hideMana()
     if manaOverlay then manaOverlay.clip:Hide() end
 end
 
-local function applyManaOverlay(o, fill, width, alpha, amount)
-    if o.fill ~= fill or o.width ~= width then
+local function applyManaOverlay(o, fill, width, alpha, amount, maxMana, reversed)
+    if o.fill ~= fill or o.width ~= width or o.reversed ~= reversed then
         o.bar:ClearAllPoints()
-        o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
-        o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+        o.bar:SetReverseFill(reversed)
+        if reversed then
+            o.bar:SetPoint("TOPRIGHT", fill, "TOPLEFT")
+            o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT")
+        else
+            o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
+            o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+        end
         o.bar:SetWidth(width)
-        o.fill, o.width = fill, width
+        o.fill, o.width, o.reversed = fill, width, reversed
     end
     if o.alpha ~= alpha then
         o.bar:SetStatusBarColor(0.3, 0.6, 1, alpha)
         o.alpha = alpha
     end
-    o.bar:SetMinMaxValues(0, UnitPowerMax("player", 0))
+    o.bar:SetMinMaxValues(0, maxMana)
     o.bar:SetValue(amount)
 end
 
 local function updateMana()
     local amount = settings and settings.player ~= false and settings.showDrink ~= false and ns.Hots
         and ns.Hots.ManaFor("player", ns.HotHorizon()) or nil
-    local host = amount and playerManaBar() or nil
+    if not amount then return hideMana() end
+    local alpha = (tonumber(settings.hotOpacity) or 40) / 100
+    if alpha <= 0 then return hideMana() end
+    local maxMana = ask(UnitPowerMax, "player", 0)
+    if maxMana == nil or (not isSecret(maxMana) and (type(maxMana) ~= "number" or maxMana <= 0)) then
+        return hideMana()
+    end
+    local host = playerManaBar()
     local fill = host and plainAsk(host.GetStatusBarTexture, host) or nil
     if not fill then return hideMana() end
     if not manaOverlay then
@@ -1012,13 +1038,21 @@ local function updateMana()
         o.clip:SetParent(host)
         o.clip:ClearAllPoints()
         o.clip:SetAllPoints(host)
-        o.host, o.fill = host, nil
+        if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(o.bar, host, true) end
+        o.host, o.fill, o.reversed = host, nil, nil
     end
     local lvl = plainLevel(host) + 2
-    if o.level ~= lvl then o.clip:SetFrameLevel(lvl); o.level = lvl end
+    if o.level ~= lvl then
+        o.clip:SetFrameLevel(lvl)
+        if type(o.bar.SetFrameLevel) == "function" then pcall(o.bar.SetFrameLevel, o.bar, lvl + 1) end
+        o.level = lvl
+    end
     local width = healthBarWidth(host)
-    local alpha = math.max(0.5, (tonumber(settings.hotOpacity) or 40) / 100)
-    local ok = pcall(applyManaOverlay, o, fill, width, alpha, amount)
+    local reversed = plainAsk(host.GetReverseFill, host) == true
+    local ok = pcall(applyManaOverlay, o, fill, width, alpha, amount, maxMana, reversed)
+    if not ok then
+        o.fill, o.width, o.alpha, o.reversed = nil, nil, nil, nil
+    end
     o.clip:SetShown(ok)
 end
 
@@ -1137,6 +1171,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             local bar = nameplateHealthBar(plate)
             if bar then hideOverlay(overlays[bar]) end
         end
+        if settings.nameplates then platesDirty = true end
         return
     end
     if event == "NAME_PLATE_UNIT_ADDED" then
@@ -1185,22 +1220,26 @@ function ns.Probe()
     local lines = {}
     lines[#lines + 1] = "UnitGetIncomingHeals " .. (type(UnitGetIncomingHeals) == "function" and "present" or "missing")
         .. "; C_UnitAuras " .. (type(C_UnitAuras) == "table" and "present" or "missing")
-    local function line(unit)
+    local function line(unit, hot)
         if type(UnitExists) == "function" then
             local ok, exists = pcall(UnitExists, unit)
-            if not ok or not exists then return end
+            if not ok or isSecret(exists) or not exists then return end
         end
-        lines[#lines + 1] = string.format("%s: own %s, all %s, maxHealth %s", unit,
+        if hot == nil and ns.Hots then hot = ns.Hots.AmountFor(unit, ns.HotHorizon()) end
+        lines[#lines + 1] = string.format("%s: own %s, all %s, hot %s, maxHealth %s", unit,
             probeValue(readIncoming(unit, false)), probeValue(readIncoming(unit, true)),
-            probeValue(ask(UnitHealthMax, unit)))
+            probeValue(hot), probeValue(ask(UnitHealthMax, unit)))
     end
     line("player")
     line("target")
+    line("focus")
+    line("targettarget")
+    line("pet")
     for i = 1, 40 do
         local unit = "raid" .. i
         if type(UnitExists) == "function" then
             local ok, exists = pcall(UnitExists, unit)
-            if not ok or not exists then break end
+            if not ok or isSecret(exists) or not exists then break end
             line(unit)
         else
             break
@@ -1210,10 +1249,12 @@ function ns.Probe()
     for _, entry in ipairs(nameplateBars()) do
         local own = readIncoming(entry.unit, false)
         local all = readIncoming(entry.unit, true)
+        local hot = ns.Hots and ns.Hots.AmountFor(entry.unit, ns.HotHorizon()) or nil
         local isTarget = plainAsk(UnitIsUnit, entry.unit, "target") == true
         local hasIncoming = isSecret(own) or (type(own) == "number" and own > 0)
             or isSecret(all) or (type(all) == "number" and all > 0)
-        if isTarget or hasIncoming then line(entry.unit) end
+            or (type(hot) == "number" and hot > 0)
+        if isTarget or hasIncoming then line(entry.unit, hot) end
     end
     for _, text in ipairs(lines) do print(text) end
     return lines
@@ -1223,13 +1264,13 @@ local function findNameplateBar(unit)
     local plates = nameplateBars()
     for _, entry in ipairs(plates) do
         if unit == "nameplate" then
-            if plainAsk(UnitIsUnit, entry.unit, "target") == true then return entry.unit, entry.bar end
+            if plainAsk(UnitIsUnit, entry.unit, "target") == true then return entry.unit, entry.bar, false end
         elseif entry.unit == unit then
-            return entry.unit, entry.bar
+            return entry.unit, entry.bar, false
         end
     end
-    if unit == "nameplate" and plates[1] then return plates[1].unit, plates[1].bar end
-    return nil, nil
+    if unit == "nameplate" and plates[1] then return plates[1].unit, plates[1].bar, true end
+    return nil, nil, false
 end
 
 if BIT.RegisterCommand then
@@ -1238,15 +1279,18 @@ if BIT.RegisterCommand then
     BIT.RegisterCommand("healdebug", function(unit)
         if not unit or unit == "" then unit = "player" end
         local bars = { player = playerBar, target = targetBar, focus = focusBar, targettarget = targetTargetBar, pet = petBar }
-        local resolvedUnit, bar, enabledKey = unit, nil, unit
+        local resolvedUnit, bar, fellBack, enabledKey = unit, nil, false, unit
         if bars[unit] then
             bar = bars[unit]()
         elseif unit == "nameplate" or unit:match("^nameplate%d+$") then
-            resolvedUnit, bar = findNameplateBar(unit)
+            resolvedUnit, bar, fellBack = findNameplateBar(unit)
             enabledKey = "nameplates"
             if not resolvedUnit then print("No matching nameplate visible.") return end
+            if fellBack then
+                print("Target has no visible nameplate; falling back to " .. resolvedUnit .. ".")
+            end
         else
-            print("/upt healdebug player|target|focus|targettarget|pet|nameplate")
+            print("/upt healdebug player|target|focus|targettarget|pet|nameplate|nameplateN")
             return
         end
         if not ns.Hots then print("Hots module not loaded") return end
@@ -1262,8 +1306,10 @@ if BIT.RegisterCommand then
             return tostring(value)
         end
         local function shown(f) local ok, v = pcall(f.IsShown, f) return ok and safe(v) or "?" end
-        print(string.format("%s bar=%s width=%s overlay=%s enabled=%s", resolvedUnit, tostring(bar),
-            type(bar) == "table" and safe(ask(bar.GetWidth, bar)) or "-", o and "yes" or "no", tostring(settings and settings[enabledKey])))
+        local assist = safe(ask(UnitCanAssist, "player", resolvedUnit))
+        print(string.format("%s bar=%s width=%s overlay=%s shown=%s assist=%s enabled=%s", resolvedUnit, tostring(bar),
+            type(bar) == "table" and safe(ask(bar.GetWidth, bar)) or "-", o and "yes" or "no",
+            o and tostring(o.shown) or "-", assist, tostring(settings and settings[enabledKey])))
         if o and o.label then
             local okText, text = pcall(o.label.GetText, o.label)
             print("number label: shown=" .. shown(o.label) .. " text=" .. (okText and safe(text) or "?")
@@ -1296,6 +1342,11 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
     end
     local hasDirect = incoming ~= nil and incoming > 0
     local hasOthers = everyone ~= nil and everyone > 0
+    local shownHot = settings.showHots ~= false and hot or nil
+    if not hasDirect and not hasOthers and (not shownHot or shownHot <= 0) then
+        hideOverlay(o)
+        return true
+    end
     local ok = pcall(function()
         paintOverlay(o)
         layoutOverlay(o, healthBar, hasDirect, hasOthers)
@@ -1307,7 +1358,6 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
             o.clip:Show()
         end
         setLayer(o.others, maxHealth, everyone)
-        local shownHot = settings.showHots ~= false and hot or nil
         setLayer(o.hot, maxHealth, shownHot)
         if o.overReady then
             setLayer(o.overDirect, maxHealth, everyone or incoming)

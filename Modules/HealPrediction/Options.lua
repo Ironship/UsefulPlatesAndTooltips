@@ -55,12 +55,15 @@ end
 -- total (All healers) leaves no room for the other healers' band, and the heal-over-time rows need the HoT overlay.
 local function othersOn() return not value("allHealers") and value("showOthers") ~= false end
 local function hotsOn() return value("showHots") ~= false end
+local function overTimeOn() return value("showHots") ~= false or value("showFood") ~= false or value("showDrink") ~= false end
 local function overhealOn() return value("overheal") == true end
+local function playerOn() return value("player") ~= false end
 
 local WHEN = {
     showOthers = function() return not value("allHealers") end,
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
-    hotWhole = hotsOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
+    hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
+    showFood = playerOn, showDrink = playerOn,
     overColor = overhealOn, overOpacity = overhealOn,
 }
 
@@ -146,7 +149,7 @@ local function buildSettings(parent)
     y = place(sliderRow(parent, "Heal over time horizon", "hotHorizon", 1, 15, 1,
         function(value) return math.floor(value + 0.5) .. " s" end,
         "How many seconds of each heal over time are drawn ahead. Used only when Whole remaining effect is off.",
-        function() return hotsOn() and value("hotWhole") == false end), y, 40)
+        function() return overTimeOn() and value("hotWhole") == false end), y, 40)
     y = section(parent, y, "THE SEGMENT")
     y = place(choiceRow(parent, "Fill style", "fillTexture", BIT.Looks.Textures(),
         "The fill of the incoming-heal segment: patterns, glass and bevel shadings, Blizzard's bar textures and every "
@@ -182,7 +185,7 @@ local function buildSettings(parent)
     y = section(parent, y, "DIAGNOSTICS")
     y = place(buttonRow(parent, "What the client says", "Print", function()
         ns.Probe()
-    end, "Prints UnitGetIncomingHeals for you and your group to chat, and the same to the log."), y)
+    end, "Prints UnitGetIncomingHeals for you and your group to chat."), y)
     y = place(checkRow(parent, "Debug lines in chat", "debug",
         "Echo the module's notes while it reads and draws."), y)
     y = noteRow(parent, y, "The number is the client's own incoming-heal projection "
@@ -297,8 +300,13 @@ local function buildPreview(pane)
     local function updateHint()
         if not hint then return end
         local opt = BIT.L(FRAME_HINT[which] or FRAME_HINT.target)
-        hint:SetText(string.format(BIT.L("The %s option controls this sample; the other Show on options control live frames. "
-            .. "The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."), opt))
+        if db().overheal == true then
+            hint:SetText(string.format(BIT.L("The %s option controls this sample; the other Show on options control live frames. "
+                .. "The segment starts at the health edge (the green bar's end) and draws overheal past the bar's right end."), opt))
+        else
+            hint:SetText(string.format(BIT.L("The %s option controls this sample; the other Show on options control live frames. "
+                .. "The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."), opt))
+        end
     end
 
     local function redraw()

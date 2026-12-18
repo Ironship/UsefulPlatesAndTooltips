@@ -23,6 +23,8 @@ BIT.RegisterLocale("ruRU", {
     "Применяется прямое исцеление, присоединяется другой целитель, оба срабатывают, затем периодическое исцеление доводит здоровье до максимума.",
   ["The %s option controls this sample; the other Show on options control live frames. The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."] =
     "Этим примером управляет параметр «%s»; остальные параметры отображения относятся к игровым рамкам. Сегмент начинается у края здоровья (конца зелёной полосы) и обрезается у правого края полосы, если исцеление превысит недостающее здоровье.",
+  ["The %s option controls this sample; the other Show on options control live frames. The segment starts at the health edge (the green bar's end) and draws overheal past the bar's right end."] =
+    "Этим примером управляет параметр «%s»; остальные параметры отображения относятся к игровым рамкам. Сегмент начинается у края здоровья (конца зелёной полосы) и рисует избыточное исцеление за правым краем полосы.",
   ["The Target frame option controls this sample; the other frame options control live frames. The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."] =
     "Этим примером управляет настройка рамки цели; остальные настройки рамок относятся к игровым рамкам. Сегмент начинается у края здоровья (конца зелёной полосы) и обрезается у правого края полосы, если исцеление превысит недостающее здоровье.",
   ["The client already knows how much healing is coming (UnitGetIncomingHeals). This module redraws direct heals and adds estimates for your own heals over time."] =
@@ -39,6 +41,9 @@ BIT.RegisterLocale("ruRU", {
   ["Target of target frame"] = "Рамка цели цели",
   ["Blizzard's small target-of-target health bar, including when it shows you."] =
     "Небольшая полоса здоровья цели цели от Blizzard, в том числе когда на ней отображаетесь вы.",
+  ["Show on pet frame"] = "Показывать на рамке питомца",
+  ["Direct incoming heals on your pet's frame, plus your own heals over time cast on the pet."] =
+    "Прямое входящее исцеление на рамке питомца, а также ваши собственные эффекты периодического исцеления, применённые к питомцу.",
   ["Party frames"] = "Рамки группы",
   ["Blizzard's classic party frames and the compact party members."] =
     "Классические и компактные рамки участников группы Blizzard.",
@@ -89,12 +94,23 @@ BIT.RegisterLocale("ruRU", {
   ["Show a number"] = "Показывать число",
   ["A small ~ number for the direct heal plus your heals over time at the segment's right end, when the amounts are readable."] =
     "Небольшое число с символом ~ у правого края сегмента показывает прямое и периодическое исцеление, если эти значения доступны.",
+  ["Show overheal outside the bar"] = "Показывать избыточное исцеление за пределами полосы",
+  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
+    "Отображает часть входящего исцеления сверх полного здоровья отдельным цветом за дальним краем полосы, чтобы избыточное исцеление было видно, а не обрезалось у края. По умолчанию выключено: полоса выходит за пределы рамки поверх соседних табличек или ячеек рейда.",
+  ["Overheal color"] = "Цвет избыточного исцеления",
+  ["The color of the overheal drawn past the bar's far end."] =
+    "Цвет избыточного исцеления, отображаемого за дальним краем полосы.",
+  ["Overheal opacity"] = "Непрозрачность избыточного исцеления",
+  ["How strongly the overheal past the bar's far end covers what is behind it."] =
+    "Насколько плотно избыточное исцеление за дальним краем полосы перекрывает фон.",
 
   -- диагностика
   ["DIAGNOSTICS"] = "ДИАГНОСТИКА",
   ["What the client says"] = "Данные клиента",
   ["Prints UnitGetIncomingHeals for you and your group to chat, and the same to the log."] =
     "Выводит UnitGetIncomingHeals для вас и вашей группы в чат и журнал.",
+  ["Prints UnitGetIncomingHeals for you and your group to chat."] =
+    "Выводит UnitGetIncomingHeals для вас и вашей группы в чат.",
   ["Debug lines in chat"] = "Отладочные сообщения в чате",
   ["Echo the module's notes while it reads and draws."] =
     "Выводить сообщения модуля во время считывания и отображения данных.",

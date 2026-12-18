@@ -107,7 +107,7 @@ local function refreshPlateClash()
 end
 
 local function changed()
-    if hud then reanchorHunterHud() end
+    core.reanchorHud()
     refreshAll()
     refreshPlateClash()
 end
@@ -418,7 +418,7 @@ local function build(parent)
     local isHunter = class == "HUNTER"
     local settings = M.settings or BIT.Settings(M.moduleName, DEFAULTS)
     parent:HookScript("OnHide", function()
-        if preview then setLocked(true) end
+        core.stopPreview()
     end)
 
     -- Top strip: the rail's style presets on the right, the class note on the left.

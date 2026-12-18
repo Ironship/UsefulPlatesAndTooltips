@@ -23,6 +23,8 @@ BIT.RegisterLocale("deDE", {
     "Eine direkte Heilung wird gewirkt, ein anderer Heiler schließt sich an, beide treffen und eine Heilung über Zeit heilt das Ziel voll.",
   ["The %s option controls this sample; the other Show on options control live frames. The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."] =
     "Die Option %s steuert dieses Beispiel; die anderen Anzeigen-Optionen steuern die echten Fenster. Das Segment beginnt an der Gesundheitskante (dem Ende der grünen Leiste) und wird am rechten Ende der Leiste abgeschnitten, wenn die Heilung überheilen würde.",
+  ["The %s option controls this sample; the other Show on options control live frames. The segment starts at the health edge (the green bar's end) and draws overheal past the bar's right end."] =
+    "Die Option %s steuert dieses Beispiel; die anderen Anzeigen-Optionen steuern die echten Fenster. Das Segment beginnt an der Gesundheitskante (dem Ende der grünen Leiste) und zeichnet Überheilung hinter dem rechten Ende der Leiste.",
   ["The Target frame option controls this sample; the other frame options control live frames. The segment starts at the health edge (the green bar's end) and is cropped at the bar's right end when the heal would overheal."] =
     "Die Option Zielfenster steuert dieses Beispiel; die anderen Fensteroptionen steuern die echten Fenster. Das Segment beginnt an der Gesundheitskante (dem Ende der grünen Leiste) und wird am rechten Ende der Leiste abgeschnitten, wenn die Heilung überheilen würde.",
   ["The client already knows how much healing is coming (UnitGetIncomingHeals). This module redraws direct heals and adds estimates for your own heals over time."] =
@@ -39,6 +41,9 @@ BIT.RegisterLocale("deDE", {
   ["Target of target frame"] = "Ziel-des-Ziels-Fenster",
   ["Blizzard's small target-of-target health bar, including when it shows you."] =
     "Blizzards kleine Gesundheitsleiste für das Ziel des Ziels, auch wenn sie Euch zeigt.",
+  ["Show on pet frame"] = "Im Begleiterfenster zeigen",
+  ["Direct incoming heals on your pet's frame, plus your own heals over time cast on the pet."] =
+    "Direkte eingehende Heilung im Fenster Eures Begleiters sowie Eure eigenen Heilungen über Zeit auf dem Begleiter.",
   ["Party frames"] = "Gruppenfenster",
   ["Blizzard's classic party frames and the compact party members."] =
     "Blizzards klassische Gruppenfenster und die kompakten Gruppenmitglieder.",
@@ -89,12 +94,23 @@ BIT.RegisterLocale("deDE", {
   ["Show a number"] = "Zahl zeigen",
   ["A small ~ number for the direct heal plus your heals over time at the segment's right end, when the amounts are readable."] =
     "Eine kleine ~-Zahl für die direkte Heilung plus Eure Heilung über Zeit am rechten Ende des Segments, wenn die Mengen lesbar sind.",
+  ["Show overheal outside the bar"] = "Überheilung außerhalb der Leiste zeigen",
+  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
+    "Zeichnet den Teil der eingehenden Heilung, der über volle Gesundheit hinausgehen würde, in eigener Farbe außerhalb des hinteren Endes der Leiste, damit verschwendete Heilung sichtbar bleibt, statt am Rand abgeschnitten zu werden. Standardmäßig aus: Es malt außerhalb der Leiste über benachbarte Namensplaketten oder Schlachtzugsfelder.",
+  ["Overheal color"] = "Farbe der Überheilung",
+  ["The color of the overheal drawn past the bar's far end."] =
+    "Die Farbe der Überheilung, die hinter dem hinteren Ende der Leiste gezeichnet wird.",
+  ["Overheal opacity"] = "Deckkraft der Überheilung",
+  ["How strongly the overheal past the bar's far end covers what is behind it."] =
+    "Wie stark die Überheilung hinter dem hinteren Ende der Leiste das Dahinterliegende überdeckt.",
 
   -- diagnostics
   ["DIAGNOSTICS"] = "DIAGNOSE",
   ["What the client says"] = "Was der Client meldet",
   ["Prints UnitGetIncomingHeals for you and your group to chat, and the same to the log."] =
     "Gibt UnitGetIncomingHeals für Euch und Eure Gruppe im Chat aus, und dasselbe ins Protokoll.",
+  ["Prints UnitGetIncomingHeals for you and your group to chat."] =
+    "Gibt UnitGetIncomingHeals für Euch und Eure Gruppe im Chat aus.",
   ["Debug lines in chat"] = "Debug-Zeilen im Chat",
   ["Echo the module's notes while it reads and draws."] =
     "Gibt die Notizen des Moduls aus, während es liest und zeichnet.",

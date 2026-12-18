@@ -173,10 +173,12 @@ local function build(content)
   note:SetPoint("RIGHT", -10, 0)
   note:SetJustifyH("LEFT")
   note:SetText(BIT.L("Each button runs the command written on it; the answer comes in the chat window. "
-    .. "What the dump commands save is written to disk at logout or with Reload UI."))
+    .. "What the dump commands save is written to disk at logout or when you type /reload."))
   y = y - math.max(30, (note:GetStringHeight() or 24) + 8)
   local reload = UI.Button(content, BIT.L("Reload UI"), BUTTON_WIDTH, function()
-    if type(UI.RequestReload) == "function" then UI.RequestReload() end
+    if type(UI.RequestReload) == "function" then
+      UI.RequestReload(BIT.L("Type /reload in chat to reload the interface and save dumps to disk."))
+    end
   end)
   reload:SetPoint("TOPLEFT", 10, y)
   y = y - ROW - 4

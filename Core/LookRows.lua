@@ -288,6 +288,7 @@ function Rows.Button(parent, labelText, buttonText, onClick, opts)
     button:SetScript("OnClick", function() onClick() end)
     function row:Refresh() self:ApplyEnabled(button) end
     row.widget = button
+    row:Refresh()
     return row
 end
 

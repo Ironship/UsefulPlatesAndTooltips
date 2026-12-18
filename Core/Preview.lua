@@ -119,8 +119,10 @@ end
 function P.Scene(parent, width, height)
   local scene = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
   scene:SetSize(width, height)
-  scene:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
-  scene:SetBackdropBorderColor(0, 0, 0, 1)
+  if type(scene.SetBackdrop) == "function" then
+    scene:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+    scene:SetBackdropBorderColor(0, 0, 0, 1)
+  end
   local ground = scene:CreateTexture(nil, "BACKGROUND", nil, -8)
   ground:SetPoint("TOPLEFT", 1, -1)
   ground:SetPoint("BOTTOMRIGHT", -1, 1)

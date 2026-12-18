@@ -585,7 +585,7 @@ local function buildTabs()
     plates:choice("plateDotColors", "DoT colors", lists.dotColors, { enabledIf = platesOn,
         tooltip = "By effect type: green poisons, purple curses/shadow damage and red bleeds. Rainbow: a separate color per spell." })
     plates:choice("plateFillTexture", "Fill style", lists.fills, { enabledIf = platesOn })
-    plates:choice("plateFillDirection", "Fill direction", lists.plateFillDirections)
+    plates:choice("plateFillDirection", "Fill direction", lists.plateFillDirections, { enabledIf = platesOn })
     plates:choice("plateFillColor", "Fill color", lists.colors, { enabledIf = plateSingle })
     plates:slider("plateFillOpacity", "Fill opacity", 0, 100, 5, { suffix = "%", enabledIf = platesOn })
     plates:header("OUTLINE")
@@ -652,7 +652,7 @@ local function buildTabs()
             { tooltip = "Forget the tick sizes learned from earlier casts." })
     end
     if ns.Retail then
-        behavior:checkbox("nativeAllDotsRetail", "Native segment for every DoT (experimental)", { tooltip = "Draws a segment from the real aura (its start, time left and removal) for every tracked DoT you know, wherever Lua has no DoT of its own on that mob: other mobs and effects nothing announces. One or two extra aura frames per spell on every hostile nameplate: check /upt perf before keeping it on. Off by default on Retail." })
+        behavior:checkbox("nativeAllDotsRetail", "Native segment for every DoT (experimental)", { enabledIf = function(s) return s.showMarkers ~= false and (s.targetMarkers ~= false or s.nameplateMode ~= "off") end, tooltip = "Draws a segment from the real aura (its start, time left and removal) for every tracked DoT you know, wherever Lua has no DoT of its own on that mob: other mobs and effects nothing announces. One or two extra aura frames per spell on every hostile nameplate: check /upt perf before keeping it on. Off by default on Retail." })
     end
     -- Another addon's unit frames live on the hub's Frames page (Core/FramesPage.lua): they steer every marker.
     behavior:header("DIAGNOSTICS")
@@ -674,21 +674,21 @@ local function buildTabs()
             .. "Takes effect at once." })
         native:checkbox("nativeStacks", "Deadly Poison stack count", { enabledIf = function(s) return s.nativeDots end, tooltip = "A small number above the bar's left "
             .. "end with the stacks of your Deadly Poison on that mob (the game draws it, the addon cannot read it)." })
-        native:checkbox("nativeAllDots", "Native segment for every DoT (experimental)", { tooltip = "Draws a segment from "
+        native:checkbox("nativeAllDots", "Native segment for every DoT (experimental)", { enabledIf = function(s) return s.showMarkers ~= false and s.nativeDots ~= false end, tooltip = "Draws a segment from "
             .. "the real aura (its start, time left and removal) for every damage over time you know, wherever Lua has no DoT "
             .. "of its own on that mob: other mobs, mobs out of sight, effects nothing announces. The size comes from the "
             .. "spell description and your stats. One or two extra aura frames per spell on every hostile nameplate: check "
             .. "/upt perf before keeping it on. On by default in this beta. The spells of \"Native aura segments\" are drawn this "
             .. "way whenever that option is on." })
         native:header("EXPERIMENTS (ON BY DEFAULT IN THIS BETA)")
-        native:checkbox("nativeGateReplace", "Aura-gated segments on nameplates (experiment)", { enabledIf = function(s) return s.showMarkers and s.nameplateMode ~= "off" and s.plateDotColors ~= "single" end, tooltip = "The DoT "
+        native:checkbox("nativeGateReplace", "Aura-gated segments on nameplates (experiment)", { enabledIf = function(s) return s.showMarkers and s.nativeDots ~= false and s.nameplateMode ~= "off" and s.plateDotColors ~= "single" end, tooltip = "The DoT "
             .. "segments on nameplates are drawn by the game's own aura frames, with the length the addon calculates (they "
             .. "still drop tick by tick), so a segment is shown only while the real aura is on the mob: when a mob resets "
             .. "after you run away, a DoT is dispelled or resisted, it disappears at once instead of a few seconds later. "
             .. "The addon never reads the aura. Only DoTs whose spell puts the aura on the target itself are drawn this "
             .. "way (not Curse of Agony, Siphon Life, traps, poisons), and only with a colour per DoT (not \"One colour\"). "
             .. "The kill icon and the damage number still use the addon's own numbers. On by default in this beta." })
-        native:checkbox("nativeGate", "Aura-gated segment on the target frame (experiment)", { tooltip = "An experiment: a second thin "
+        native:checkbox("nativeGate", "Aura-gated segment on the target frame (experiment)", { enabledIf = function(s) return s.showMarkers ~= false and s.nativeDots ~= false and not s.nativeGateReplace end, tooltip = "An experiment: a second thin "
             .. "row under the bar (cyan) as long as the addon's own remaining damage of a DoT it draws (so it drops tick by "
             .. "tick like the segment on the bar), but shown only while the real aura is on the mob: the game shows and hides "
             .. "it, the addon never reads the aura. Watch it when a mob resets after you run away, a DoT is dispelled or "

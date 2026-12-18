@@ -521,6 +521,12 @@ local function specialDE(t)
   if n0 then return { hot = { total = num(n0) * floor(num(dur0) / num(every0) + 0.5), duration = num(dur0) } } end
   local n, dur = match(t, "um im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ") gesundheit wiederherzustellen")
   if n then return { hot = { total = num(dur), duration = num(n) } } end
+  if not find(t, "sitzen", 1, true) and not find(t, "mana", 1, true)
+    and not find(t, "stein", 1, true) and not find(t, "eure", 1, true)
+    and not find(t, "euch", 1, true) then
+    dur, n = match(t, "stellt [^%.]-im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ") gesundheit wieder her")
+    if dur then return { hot = { total = num(n), duration = num(dur) } } end
+  end
   local per
   n, per = match(t, "verursacht (" .. NUM .. ") punkt%(e%) schaden und jeder zus" .. AE .. "tzliche wutpunkt wird in (" .. NUM .. ")")
   if n then return { direct = D(n), school = "physical", perRage = num(per) } end
@@ -657,10 +663,13 @@ Parser.RegisterPack("de", {
     channel = { "kanalisier", "fokussiert", "sofort sowie" },
     trigger = { "anklicken", "n" .. AE .. "chste", "chance" },
     stack = { "stapel", "abl" .. AE .. "uft" },
+    selfOnly = { "heilt euch", "eure gesundheit", "eurer maximalen gesundheit", "sitzen bleiben", "erste hilfe" },
     pet = { "euer tier", "eurem tier", "begleiter" },
     target = { "heilt das ziel", "heilt beim ziel", "heilt ein befreundetes ziel",
       "heilt ein verb" .. UE .. "ndetes ziel", "heilt das verb" .. UE .. "ndete ziel",
-      "heilt alle verb" .. UE .. "ndeten", "heilt alle befreundeten" },
+      "heilt alle verb" .. UE .. "ndeten", "heilt alle befreundeten",
+      "verb" .. UE .. "ndetes ziel und heilt", "erf" .. UE .. "llt das ziel",
+      "stellt beim ziel", "verletzte verb" .. UE .. "ndete", "^stellt im verlauf von " },
   },
   empowerWords = { "aufgeladen" },
   lower = lower,

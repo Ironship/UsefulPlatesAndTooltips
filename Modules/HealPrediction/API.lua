@@ -11,7 +11,7 @@ if not bus or not Root then return end
 local EVENT = "HEAL_PREDICTION_CHANGED"
 local api = { API_VERSION = 1 }
 
-local WATCHED = { "player", "target", "focus", "targettarget" }
+local WATCHED = { "player", "pet", "target", "focus", "targettarget" }
 for i = 1, 4 do WATCHED[#WATCHED + 1] = "party" .. i end
 for i = 1, 40 do WATCHED[#WATCHED + 1] = "raid" .. i end
 for i = 1, 40 do WATCHED[#WATCHED + 1] = "nameplate" .. i end
@@ -124,8 +124,12 @@ function ns.afterRefresh()
     local db = ns._settings and ns._settings()
     local allHealers = db and db.allHealers == true or false
     local grouped, raided = inGroup(), inRaid()
+    local visiblePlates = BIT.Plate and type(BIT.Plate.VisibleUnits) == "table" and BIT.Plate.VisibleUnits or nil
     for _, unit in ipairs(WATCHED) do
-        local skip = (not grouped and unit:sub(1, 5) == "party") or (not raided and unit:sub(1, 4) == "raid")
+        local isPlate = unit:sub(1, 9) == "nameplate"
+        local skip = (not grouped and unit:sub(1, 5) == "party")
+            or (not raided and unit:sub(1, 4) == "raid")
+            or (isPlate and visiblePlates and not visiblePlates[unit] and not lastSeen[unit] and not dirtyUnits[unit])
         local directTag, hot, mana
         if not skip and unitExists(unit) then
             local direct = ns.ReadIncoming and ns.ReadIncoming(unit, allHealers) or nil

@@ -360,7 +360,7 @@ local function place(plate)
   return true
 end
 
-local lastIconState, lastIconPlate, lastIconSize, lastIconPos, lastIconOX, lastIconOY
+local lastIconState, lastIconArt, lastIconPlate, lastIconSize, lastIconPos, lastIconOX, lastIconOY
 local function update()
   if not icon then return end
   local state = M.Check()
@@ -368,14 +368,14 @@ local function update()
   if not want then
     if lastIconState ~= nil then
       icon:Hide()
-      iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+      iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
     end
     return
   end
   local plate = targetPlate()
   if not place(plate) then
     icon:Hide()
-    iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+    iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
     return
   end
   if lastIconSize ~= settings.size then
@@ -383,10 +383,11 @@ local function update()
     lastIconSize = settings.size
   end
   lastIconPlate = plate
-  if state ~= lastIconState then
+  local art = BIT.Art and BIT.Art.Get and BIT.Art.Get() or nil
+  if state ~= lastIconState or art ~= lastIconArt then
     icon.texture:SetTexture(rangeIcon(state))
     icon:Show()
-    lastIconState = state
+    lastIconState, lastIconArt = state, art
   end
   M.shown = state
 end
@@ -428,7 +429,7 @@ local function start()
         and iconPlate and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == iconPlate then
         icon:Hide()
         icon:SetParent(UIParent)
-        iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+        iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
       end
       return
     end

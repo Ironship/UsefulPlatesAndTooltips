@@ -1081,6 +1081,8 @@ M._core = {
     getDetectedAutoMax = function() return detectedAutoMax end,
     getDetectedLongRange = function() return detectedLongRange end,
     setTabRefresh = function(fn) tabRefresh = fn end,
+    reanchorHud = function() if hud then reanchorHunterHud() end end,
+    stopPreview = function() if preview then setLocked(true) end end,
     redrawHud = function()
         if not hud then return end
         local style = BIT.Style.Resolve(M.moduleName, hunterLegacy)

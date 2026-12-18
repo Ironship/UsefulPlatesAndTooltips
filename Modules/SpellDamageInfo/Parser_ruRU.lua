@@ -106,9 +106,10 @@ local function classifyAfter(after, sentence)
   return nil
 end
 
-local function healAmountOK(_, after)
+local function healAmountOK(before, after)
   return match(after, "^ *здоровья") or match(after, "^ *исцеления")
     or match(after, "^ *[%.# ]*$") or match(after, "^ *в течение")
+    or (find(before, " на $") and find(after, "^ *за "))
 end
 
 local function ignoredClause(t)
@@ -336,9 +337,12 @@ Parser.RegisterPack("ru", {
     channel = { "поддержани", "регенерация", "регенерации" },
     trigger = { "при следующем", "в следующий раз", "могут восстановить", "исцеляет его при", "исцеления при", "могут испить" },
     stack = { "суммируется", "истечении" },
+    selfOnly = { "восстанавливает вам ", "ваше здоровье", "от вашего максимального запаса здоровья",
+      "действует только пока вы сидите" },
     pet = { "питомцу", "прислужнику" },
     target = { "исцеление цели", "исцеление дружественной цели", "исцеляет дружественную цель", "исцеляет цель",
-      "излечение цели", "излечивает одну цель", "восполняет союзнику", "восстанавливает союзнику", "восстанавливает цели" },
+      "излечение цели", "излечивает одну цель", "восполняет союзнику", "восстанавливает союзнику", "восстанавливает цели",
+      "исцеляет союзную цель", "исцеляет союзника", "наполняет цель", "раненых союзников" },
   },
   lower = lower,
   -- Russian text has a good many Cyrillic letters; an English description with only the unit "сек" in it (Forever's Mangle) has three

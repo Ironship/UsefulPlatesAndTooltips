@@ -61,7 +61,7 @@ local function build(content)
   note:SetPoint("RIGHT", -10, 0)
   note:SetJustifyH("LEFT")
   note:SetText(BIT.L("Profiles save which modules are enabled and all module settings (appearance, frames and options). "
-    .. "Learned combat data and language are kept across profiles. Switching profiles reloads the interface."))
+    .. "Learned combat data and language are kept across profiles. Type /reload after switching profiles to apply."))
   y = y + math.max(28, (note:GetStringHeight() or 24) + 10)
 
   -- Status summary: character + active profile + pending reload button
@@ -71,7 +71,7 @@ local function build(content)
   statusBox:SetHeight(54)
   UI.Backdrop(statusBox, 0.09)
 
-  local statusReload = fitButton(UI.Button(statusBox, BIT.L("Reload UI"), 110, reloadNow), 100)
+  local statusReload = fitButton(UI.Button(statusBox, BIT.L("Reload UI"), 110, function() reloadNow() end), 100)
   statusReload:SetPoint("RIGHT", -10, 0)
   statusReload:Hide()
 
@@ -130,9 +130,9 @@ local function build(content)
       end
       local isNew = not Profiles.Exists(chosen)
       local prompt = isNew
-        and string.format(BIT.L("Create a separate profile for %s (copying current settings) and reload the interface?"), chosen)
-        or string.format(BIT.L("Switch this character to profile \"%s\" and reload the interface?"), labelForProfile(chosen))
-      confirmPopup("UPT_SWITCH_PROFILE", prompt, BIT.L("Switch & reload"), function()
+        and string.format(BIT.L("Create a separate profile for %s (copying current settings)? Type /reload afterwards to apply."), chosen)
+        or string.format(BIT.L("Switch this character to profile \"%s\"? Type /reload afterwards to apply."), labelForProfile(chosen))
+      confirmPopup("UPT_SWITCH_PROFILE", prompt, BIT.L("Switch"), function()
         local ok, info = Profiles.Use(chosen, { create = true, copyFromCurrent = true })
         if not ok then
           tell(string.format(BIT.L("Could not switch profile (%s)."), tostring(info)))
@@ -159,8 +159,8 @@ local function build(content)
         if ok and not Profiles.PendingReload() then refreshAll() return end
       end
       confirmPopup("UPT_USE_DEFAULT_PROFILE",
-        string.format(BIT.L("Switch %s back to the shared Default profile and reload the interface?"), charKey),
-        BIT.L("Switch & reload"), function()
+        string.format(BIT.L("Switch %s back to the shared Default profile? Type /reload afterwards to apply."), charKey),
+        BIT.L("Switch"), function()
           Profiles.Use(Profiles.DEFAULT)
           refreshAll()
           reloadNow(BIT.L("Selected the shared Default profile. Use /reload to apply."))
@@ -172,9 +172,9 @@ local function build(content)
       end
       local exists = Profiles.Exists(charKey)
       local prompt = exists
-        and string.format(BIT.L("Switch %s to its own profile \"%s\" and reload the interface?"), charKey, charKey)
-        or string.format(BIT.L("Create a separate profile for %s (copying current settings) and reload the interface?"), charKey)
-      confirmPopup("UPT_USE_CHAR_PROFILE", prompt, BIT.L("Switch & reload"), function()
+        and string.format(BIT.L("Switch %s to its own profile \"%s\"? Type /reload afterwards to apply."), charKey, charKey)
+        or string.format(BIT.L("Create a separate profile for %s (copying current settings)? Type /reload afterwards to apply."), charKey)
+      confirmPopup("UPT_USE_CHAR_PROFILE", prompt, BIT.L("Switch"), function()
         Profiles.Use(charKey, { create = true, copyFromCurrent = true })
         refreshAll()
         reloadNow(string.format(BIT.L("Selected profile \"%s\". Use /reload to apply."), charKey))
@@ -222,20 +222,26 @@ local function build(content)
   local modBar = CreateFrame("Frame", nil, card)
   modBar:SetHeight(24)
   local enableAll = fitButton(UI.Button(modBar, BIT.L("Enable all"), 92, function()
-    for _, modName in ipairs(BIT.HubModuleOrder()) do BIT.SetSwitchedOn(modName, true) end
+    for _, modName in ipairs(BIT.HubModuleOrder()) do
+      BIT.SetSwitchedOn(modName, true)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, true) end
+    end
     if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
     refreshAll()
   end), 92)
   enableAll:SetPoint("LEFT", 0, 0)
 
   local disableAll = fitButton(UI.Button(modBar, BIT.L("Disable all"), 92, function()
-    for _, modName in ipairs(BIT.HubModuleOrder()) do BIT.SetSwitchedOn(modName, false) end
+    for _, modName in ipairs(BIT.HubModuleOrder()) do
+      BIT.SetSwitchedOn(modName, false)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, false) end
+    end
     if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
     refreshAll()
   end), 92)
   disableAll:SetPoint("LEFT", enableAll, "RIGHT", 6, 0)
 
-  local modReload = fitButton(UI.Button(modBar, BIT.L("Reload UI"), 96, reloadNow), 96)
+  local modReload = fitButton(UI.Button(modBar, BIT.L("Reload UI"), 96, function() reloadNow() end), 96)
   modReload:SetPoint("RIGHT", 0, 0)
   modReload:Hide()
   cy = UI.PlaceRow(modBar, cy, 28)
@@ -256,6 +262,7 @@ local function build(content)
       function() return BIT.IsSwitchedOn(modName) end,
       function(v)
         BIT.SetSwitchedOn(modName, v)
+        if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, v) end
         if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
         refreshAll()
       end, tab.summary, true)
@@ -291,9 +298,9 @@ local function build(content)
       return
     end
     local prompt = copyCurrent
-      and string.format(BIT.L("Create profile \"%s\" (copying current settings), switch this character to it and reload?"), raw)
-      or string.format(BIT.L("Create blank profile \"%s\" (defaults), switch this character to it and reload?"), raw)
-    confirmPopup("UPT_CREATE_PROFILE", prompt, BIT.L("Create & reload"), function()
+      and string.format(BIT.L("Create profile \"%s\" (copying current settings) and switch this character to it? Type /reload afterwards to apply."), raw)
+      or string.format(BIT.L("Create blank profile \"%s\" (defaults) and switch this character to it? Type /reload afterwards to apply."), raw)
+    confirmPopup("UPT_CREATE_PROFILE", prompt, BIT.L("Create"), function()
       local ok, err = Profiles.Use(raw, { create = true, copyFromCurrent = copyCurrent })
       if not ok then
         tell(string.format(BIT.L("Could not create profile (%s)."), tostring(err)))
@@ -334,9 +341,9 @@ local function build(content)
   local copyDoBtn = fitButton(UI.Button(copyRow, BIT.L("Copy"), 72, function()
     if not copySource or not Profiles.Exists(copySource) or copySource == Profiles.Selected() then return end
     confirmPopup("UPT_COPY_PROFILE",
-      string.format(BIT.L("Copy all settings from \"%s\" into \"%s\" and reload the interface? Learned combat data is kept."),
+      string.format(BIT.L("Copy all settings from \"%s\" into \"%s\"? Type /reload afterwards to apply. Learned combat data is kept."),
         labelForProfile(copySource), labelForProfile(Profiles.Selected())),
-      BIT.L("Copy & reload"), function()
+      BIT.L("Copy"), function()
         local ok, err = Profiles.CopyFrom(copySource)
         if not ok then
           tell(string.format(BIT.L("Could not copy profile (%s)."), tostring(err)))
@@ -396,7 +403,7 @@ local function build(content)
   local resetBtn = Looks.ResetButton(card, function()
     local target = Profiles.Selected()
     confirmPopup("UPT_RESET_PROFILE",
-      string.format(BIT.L("Reset all settings in profile \"%s\" to defaults and reload? Learned combat data is kept."),
+      string.format(BIT.L("Reset all settings in profile \"%s\" to defaults? Type /reload afterwards to apply. Learned combat data is kept."),
         labelForProfile(target)),
       BIT.L("Reset profile"), function()
         Profiles.Reset(target)
@@ -413,7 +420,10 @@ local function build(content)
   card:SetHeight(cy + 34)
   y = cardTop + card:GetHeight()
 
-  refreshAll = function()
+  local inRefresh = false
+  refreshAll = function(fromChrome)
+    if inRefresh then return end
+    inRefresh = true
     local charKey = Profiles.CharacterKey()
     local active = Profiles.Active()
     local selected = Profiles.Selected()
@@ -446,7 +456,7 @@ local function build(content)
     end
 
     modHint:SetText(pendingProfile
-      and BIT.L("Reload UI to edit the newly selected profile.")
+      and BIT.L("Type /reload to edit the newly selected profile.")
       or (pendingMods and BIT.L("Changes take effect after a reload of the interface.")
         or BIT.L("Tick which modules run in this profile.")))
     modReload:SetShown(pendingMods or pendingProfile)
@@ -488,10 +498,19 @@ local function build(content)
     delPickBtn:SetEnabled(hasDel)
     delDoBtn:SetEnabled(hasDel)
 
-    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+    if not fromChrome and BIT.RefreshSettingsChrome then
+      local ok, err = pcall(BIT.RefreshSettingsChrome)
+      inRefresh = false
+      if not ok then error(err, 0) end
+    else
+      inRefresh = false
+    end
   end
 
-  content:SetScript("OnShow", refreshAll)
+  BIT._refreshProfilesPage = function()
+    if content:IsShown() then refreshAll(true) end
+  end
+  content:SetScript("OnShow", function() refreshAll() end)
   refreshAll()
   content:SetHeight(y + 12)
 end
@@ -517,17 +536,31 @@ if BIT.RegisterCommand then
     elseif sub == "char" then
       local charKey = Profiles.CharacterKey()
       if not charKey then tell(BIT.L("Character name is unavailable.")) return end
-      local ok, created = Profiles.Use(charKey, { create = true, copyFromCurrent = true })
-      if ok then
-        tell(string.format(BIT.L(created
-          and "Created and selected profile \"%s\" (copied from current). Use /reload to apply."
-          or "Selected profile \"%s\". Use /reload to apply."), charKey))
-        if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+      local ok, reason = Profiles.Use(charKey, { create = true, copyFromCurrent = true })
+      if not ok then
+        tell(string.format(BIT.L("Could not switch profile (%s)."), tostring(reason)))
+        return
       end
+      if not Profiles.PendingReload() then
+        tell(string.format(BIT.L("Profile \"%s\" is already active."), charKey))
+      elseif reason then
+        tell(string.format(BIT.L("Created and selected profile \"%s\" (copied from current). Use /reload to apply."), charKey))
+      else
+        tell(string.format(BIT.L("Selected profile \"%s\". Use /reload to apply."), charKey))
+      end
+      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
       return
     elseif sub == "default" then
-      Profiles.Use(Profiles.DEFAULT)
-      tell(BIT.L("Selected the shared Default profile. Use /reload to apply."))
+      local ok, reason = Profiles.Use(Profiles.DEFAULT)
+      if not ok then
+        tell(string.format(BIT.L("Could not switch profile (%s)."), tostring(reason)))
+        return
+      end
+      if not Profiles.PendingReload() then
+        tell(BIT.L("The shared Default profile is already active."))
+      else
+        tell(BIT.L("Selected the shared Default profile. Use /reload to apply."))
+      end
       if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
       return
     elseif sub == "use" and arg ~= "" then

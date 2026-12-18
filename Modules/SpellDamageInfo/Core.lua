@@ -1394,6 +1394,7 @@ end
 function ns.ResetSettings()
   for k, v in pairs(DEFAULTS) do db[k] = v end
   ns.SetInterfaceAndRefreshL(DEFAULTS.interfaceLang)
+  if BIT.SetLanguageFromSDI then BIT.SetLanguageFromSDI(DEFAULTS.interfaceLang) end
   -- Reset skips the pet bar again; the main bonus combat bar keeps its numbers.
   if type(ns.RecollectButtons) == "function" then ns.RecollectButtons() end
   ns.Refresh()

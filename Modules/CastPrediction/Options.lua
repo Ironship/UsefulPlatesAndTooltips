@@ -154,7 +154,7 @@ local function hasApplicableAuras()
     if not (ns.Auras and ns.Auras.LIST and type(ns.Auras.AppliesHere) == "function") then return false end
     local playerClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
     for _, entry in ipairs(ns.Auras.LIST) do
-        if (entry.class == nil or entry.class == playerClass) and ns.Auras.AppliesHere(entry) then
+        if (entry.class == nil or entry.class == playerClass) and not entry.verify and ns.Auras.AppliesHere(entry) then
             return true
         end
     end
@@ -446,7 +446,7 @@ local function buildPredictionTab(parent)
                 .. "Power Infusion, Improved Scorch, Curse of the Elements."), y)
     if ns.Auras and ns.Auras.LIST then
         for _, entry in ipairs(ns.Auras.LIST) do
-            if (entry.class == nil or entry.class == playerClass) and ns.Auras.AppliesHere(entry) then
+            if (entry.class == nil or entry.class == playerClass) and not entry.verify and ns.Auras.AppliesHere(entry) then
                 y = place(auraForceRow(parent, entry,
                     "Auto applies this while the client shows it. WoW: Forever hides auras in combat, so there it "
                     .. "only ever applies out of combat; the hit calibration carries the rest. "

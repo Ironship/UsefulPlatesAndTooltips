@@ -434,7 +434,7 @@ local function buildTabs(area)
   toggle("nameplates", "Show on nameplates",
     "The shields over every accessible nameplate.")
   frames:header("ABSORB NUMBER")
-  local numberOn = function(s) return s.showNumber end
+  local numberOn = function(s) return s.showNumber and (s.player ~= false or s.target ~= false or s.focus ~= false) end
   frames:add(checkbox(frames.inner, "showNumber", "Show the absorb number",
     { enabledIf = function(s) return s.player ~= false or s.target ~= false or s.focus ~= false end,
       tooltip = "How much absorb is left, as a number on the player, target and focus health bars. "

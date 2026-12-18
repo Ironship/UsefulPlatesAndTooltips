@@ -663,4 +663,37 @@ BIT.RegisterLocale("ruRU", {
     "Профиль \"%s\" сброшен к стандартным настройкам. Введите /reload для применения.",
   ["%s settings reset to defaults. Type /reload to apply."] =
     "Настройки %s сброшены к стандартным. Введите /reload для применения.",
+  ["Player health bar"] = "Полоса здоровья игрока",
+  ["The same for the player frame (used by ShieldsInfo and HealPrediction). Empty: Blizzard's, or EllesmereUI's when it shows its own."] =
+    "То же для рамки игрока (используется в ShieldsInfo и HealPrediction). Пусто: рамка Blizzard или EllesmereUI, если она показывает свою.",
+  ["Each button runs the command written on it; the answer comes in the chat window. What the dump commands save is written to disk at logout or when you type /reload."] =
+    "Каждая кнопка выполняет указанную на ней команду; ответ появляется в чате. Данные команд выгрузки сохраняются на диск при выходе из игры или после ввода /reload.",
+  ["Type /reload in chat to reload the interface and save dumps to disk."] =
+    "Введите /reload в чате, чтобы перезагрузить интерфейс и сохранить дампы на диск.",
+  ["Reset all settings for %s? Type /reload in chat afterwards to apply. Module enable state, learned data and shared settings are kept."] =
+    "Сбросить все настройки модуля %s? Затем введите /reload в чате для применения. Состояние модуля, накопленные данные и общие настройки сохранятся.",
+  ["Profiles save which modules are enabled and all module settings (appearance, frames and options). Learned combat data and language are kept across profiles. Type /reload after switching profiles to apply."] =
+    "Профили сохраняют список включённых модулей и все настройки модулей (оформление, рамки и параметры). Накопленные боевые данные и язык сохраняются между профилями. После переключения профиля введите /reload для применения.",
+  ["Create a separate profile for %s (copying current settings)? Type /reload afterwards to apply."] =
+    "Создать отдельный профиль для %s (скопировав текущие настройки)? Затем введите /reload для применения.",
+  ["Switch this character to profile \"%s\"? Type /reload afterwards to apply."] =
+    "Переключить этого персонажа на профиль «%s»? Затем введите /reload для применения.",
+  ["Switch %s back to the shared Default profile? Type /reload afterwards to apply."] =
+    "Вернуть %s на общий профиль «По умолчанию»? Затем введите /reload для применения.",
+  ["Switch %s to its own profile \"%s\"? Type /reload afterwards to apply."] =
+    "Переключить %s на собственный профиль «%s»? Затем введите /reload для применения.",
+  ["Switch"] = "Переключить",
+  ["Create profile \"%s\" (copying current settings) and switch this character to it? Type /reload afterwards to apply."] =
+    "Создать профиль «%s» (копию текущих настроек) и переключить на него этого персонажа? Затем введите /reload для применения.",
+  ["Create blank profile \"%s\" (defaults) and switch this character to it? Type /reload afterwards to apply."] =
+    "Создать пустой профиль «%s» (по умолчанию) и переключить на него этого персонажа? Затем введите /reload для применения.",
+  ["Create"] = "Создать",
+  ["Copy all settings from \"%s\" into \"%s\"? Type /reload afterwards to apply. Learned combat data is kept."] =
+    "Скопировать все настройки из «%s» в «%s»? Затем введите /reload для применения. Накопленные боевые данные сохранятся.",
+  ["Reset all settings in profile \"%s\" to defaults? Type /reload afterwards to apply. Learned combat data is kept."] =
+    "Сбросить все настройки профиля «%s» к значениям по умолчанию? Затем введите /reload для применения. Накопленные боевые данные сохранятся.",
+  ["Type /reload to edit the newly selected profile."] =
+    "Введите /reload, чтобы редактировать выбранный профиль.",
+  ["Profile \"%s\" is already active."] = "Профиль «%s» уже активен.",
+  ["The shared Default profile is already active."] = "Общий профиль «По умолчанию» уже активен.",
 })
