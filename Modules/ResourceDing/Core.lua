@@ -307,7 +307,7 @@ local function playerClass()
   if cachedUnitClassFn ~= UnitClass or cachedPlayerClass == nil then
     if type(UnitClass) == "function" then
       local _, class = UnitClass("player")
-      if type(class) == "string" then
+      if not isSecret(class) and type(class) == "string" then
         cachedPlayerClass = class
         cachedUnitClassFn = UnitClass
       end
@@ -388,7 +388,10 @@ function Addon.CheckPower(silent)
   if not resource or maximum <= 0 then
     Addon.wasFull = false
     if not isClassic() then Addon.powerResource, Addon.powerMaximum = nil, nil end
-    if guid then byTarget[guid] = nil end
+    if guid and byTarget[guid] then
+      byTarget[guid] = nil
+      Addon._wasFullCount = math.max(0, (Addon._wasFullCount or 1) - 1)
+    end
     return
   end
   -- Unknown this time: the client kept the number to itself. That says

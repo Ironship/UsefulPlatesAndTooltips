@@ -70,6 +70,11 @@ local function hideButton(button)
   if marker and type(marker.Hide) == "function" then marker:Hide() end
 end
 
+local function resetPainted()
+  revision = revision + 1
+  for k in pairs(lastPainted) do lastPainted[k] = nil end
+end
+
 local function paintButton(button, link)
   if type(button) ~= "table" then return end
   if not allowed() or type(link) ~= "string" or isSecret(link) or link == "" then
@@ -80,24 +85,35 @@ local function paintButton(button, link)
   if last and last.rev == revision and last.link == link then return end
   local marker = ensure(button)
   if not marker or type(M.PaintVerdictMarker) ~= "function" then return end
-  local verdict
+  local verdict, settled = nil, true
   if type(M.BagVerdictState) == "function" then
     local state, answer = M.BagVerdictState(link)
-    if state == "wait" then notePending(link) end
-    if state == "ok" then verdict = answer end
+    if state == "wait" then
+      notePending(link)
+      settled = false
+    elseif state == "ok" then
+      verdict = answer
+    end
   elseif type(M.BagVerdict) == "function" then
     verdict = M.BagVerdict(link)
-    if verdict == nil then notePending(link) end
+    if verdict == nil then
+      notePending(link)
+      settled = false
+    end
   else
     return
   end
   if type(M.SeatMarker) == "function" then M.SeatMarker(marker, button) end -- the corner chosen for the arrows
   M.PaintVerdictMarker(marker, verdict)
-  if not last then
-    last = {}
-    lastPainted[button] = last
+  if settled then
+    if not last then
+      last = {}
+      lastPainted[button] = last
+    end
+    last.rev, last.link = revision, link
+  else
+    lastPainted[button] = nil
   end
-  last.rev, last.link = revision, link
 end
 
 local function slotLink(reader, slot)
@@ -248,7 +264,7 @@ end
 
 function M.EnableWorldMarkers()
   if not (BIT.IsRunning and BIT.IsRunning("StatsInfo")) then return end
-  revision = revision + 1
+  resetPainted()
   installHooks()
   registerEvents()
   refresh()
@@ -296,13 +312,24 @@ driver:SetScript("OnEvent", function(self, event, arg1)
     return
   end
   if event == "LOOT_OPENED" or event == "LOOT_SLOT_CLEARED" then
+    if event == "LOOT_OPENED" then resetPainted() end
     scheduleLoot()
   elseif event == "START_LOOT_ROLL" then
+    resetPainted()
     scheduleRolls()
   elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+    if event == "MERCHANT_SHOW" then resetPainted() end
     scheduleMerchant()
   else
     scheduleRefresh(true, true, true)
   end
 end)
 if BIT.Perf then BIT.Perf.Watch(driver, "OnEvent", "StatsInfo.world") end
+
+if BIT.Art and type(BIT.Art.Subscribe) == "function" then
+  BIT.Art.Subscribe(function()
+    if not allowed() then return end
+    resetPainted()
+    scheduleRefresh(true, true, true)
+  end)
+end

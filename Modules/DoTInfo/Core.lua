@@ -378,6 +378,14 @@ end
 local shieldCache = {}
 local SHIELD_CACHE_SECONDS = 0.15
 
+function ns._clearShieldCache(unit)
+    if unit then
+        shieldCache[unit] = nil
+    else
+        for k in pairs(shieldCache) do shieldCache[k] = nil end
+    end
+end
+
 -- Only a positively detected absorb or known protection aura hides the kill icon. Secret/unreadable
 -- state (common on Forever in combat) counts as unshielded: hiding on "unknown" hid it on plain mobs.
 function ns.shielded(unit, entries)
@@ -469,7 +477,9 @@ ns._unitKeyMemoAt = nil
 local function unitKey(unit)
     if ns.Retail then return ns.Retail.UnitKey(unit) end
     local now = type(GetTime) == "function" and GetTime() or nil
-    if now ~= nil and type(unit) == "string" and not isSecret(unit) then
+    local cacheable = now ~= nil and type(unit) == "string" and not isSecret(unit)
+        and unit ~= "mouseover" and unit ~= "softenemy"
+    if cacheable then
         if ns._unitKeyMemoAt ~= now then
             for k in pairs(ns._unitKeyMemo) do ns._unitKeyMemo[k] = nil end
             ns._unitKeyMemoAt = now
@@ -524,7 +534,7 @@ local function unitKey(unit)
             end
         end
     end
-    if now ~= nil and type(unit) == "string" and not isSecret(unit) then
+    if cacheable then
         ns._unitKeyMemo[unit] = key or false
     end
     return key
@@ -1498,7 +1508,7 @@ local function onPlayerCast(spellID, castGUID)
     if not ns.Retail then avoided, avoidedSchool = avoidJustBefore(key, true) end
     if avoided and removeAvoidedDot(lastDotCast, avoided, avoidedSchool) then
         lastDotCast = nil
-        return nil, nil, dirty
+        return nil, nil, true
     end
     return key, isWaiting(dot), true
 end
@@ -4272,9 +4282,11 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_FOCUS_CHANGED" then
         ns._unitKeyMemoAt = nil
+        if ns._clearShieldCache then ns._clearShieldCache() end
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         ns._unitKeyMemoAt = nil
+        if ns._clearShieldCache then ns._clearShieldCache() end
         ns.bindTicks() -- the player's GUID may not have been readable when the addon loaded
         wipe(dotsByTarget)
         if ns._absorbedAt then wipe(ns._absorbedAt) end
@@ -4296,6 +4308,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif ns.Retail and (event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED") then
         ns._unitKeyMemoAt = nil
+        if ns._clearShieldCache then ns._clearShieldCache() end
         if ns.apiIdentityChanged then ns.apiIdentityChanged(...) end
         local old
         if event == "NAME_PLATE_UNIT_ADDED" then old = ns.Retail.AddPlate(...)
@@ -4310,6 +4323,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
         ns._unitKeyMemoAt = nil
+        if ns._clearShieldCache then ns._clearShieldCache() end
         if ns.apiIdentityChanged then ns.apiIdentityChanged(...) end
         -- Forever: a plate token goes to the next mob that gets a plate, so DoTs keyed by it ("plate:nameplateN",
         -- used while mob GUIDs are secret) belonged to the mob it showed before.
@@ -4331,6 +4345,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns._unitKeyMemoAt = nil
+        if ns._clearShieldCache then ns._clearShieldCache() end
         if ns.apiIdentityChanged then ns.apiIdentityChanged("target") end
         if ns.Retail then
             local old = ns.Retail.TargetChanged()

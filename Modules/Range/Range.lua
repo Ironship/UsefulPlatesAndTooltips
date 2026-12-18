@@ -104,12 +104,11 @@ local spellNameCache = {}
 local function spellName(id)
   if type(id) ~= "number" then return nil end
   local hit = spellNameCache[id]
-  if hit ~= nil then return hit or nil end
+  if hit then return hit end
   local name = ask(C_Spell and C_Spell.GetSpellName, id)
-  if type(name) == "string" then spellNameCache[id] = name; return name end
+  if type(name) == "string" and name ~= "" then spellNameCache[id] = name; return name end
   local info = ask(C_Spell and C_Spell.GetSpellInfo, id)
-  if type(info) == "table" and type(info.name) == "string" then spellNameCache[id] = info.name; return info.name end
-  spellNameCache[id] = false
+  if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then spellNameCache[id] = info.name; return info.name end
   return nil
 end
 
@@ -381,17 +380,16 @@ local function update()
     return
   end
   local plate = targetPlate()
-  if plate ~= lastIconPlate or lastIconPos ~= settings.position or lastIconOX ~= settings.offsetX
-      or lastIconOY ~= settings.offsetY or lastIconSize ~= settings.size then
-    if not place(plate) then
-      icon:Hide()
-      iconPlate, lastIconState, lastIconPlate = nil, nil, nil
-      return
-    end
-    icon:SetSize(settings.size, settings.size)
-    lastIconPlate, lastIconSize = plate, settings.size
-    lastIconPos, lastIconOX, lastIconOY = settings.position, settings.offsetX, settings.offsetY
+  if not place(plate) then
+    icon:Hide()
+    iconPlate, lastIconState, lastIconPlate = nil, nil, nil
+    return
   end
+  if lastIconSize ~= settings.size then
+    icon:SetSize(settings.size, settings.size)
+    lastIconSize = settings.size
+  end
+  lastIconPlate = plate
   if state ~= lastIconState then
     icon.texture:SetTexture(rangeIcon(state))
     icon:Show()

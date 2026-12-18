@@ -125,7 +125,7 @@ local function onAutoBarRefresh()
 end
 
 local function onAutoBarUpdateCount()
-  if ns._requestStatUpdate then ns._requestStatUpdate() end
+  if ns.Refresh then ns.Refresh() end
 end
 
 local function addAutoBarFrame(frame, isPopup)
@@ -1228,22 +1228,22 @@ local function abResolveSpellID(button, v)
       if ok and isSecret(id) then abSawSecret = true
       elseif ok and type(id) == "number" and id > 0 then return id end
     end
-  end
-  local link = abReadAttr(button, "itemLink")
-  if type(link) == "string" then
-    local id = tonumber(link:match("spell:(%d+)"))
-    if id and id > 0 then return id end
-  end
-  local search = _G.AutoBarSearch
-  if type(v) == "string" and type(search) == "table" and type(search.GetRegisteredSpellInfo) == "function" then
-    local ok, info = pcall(search.GetRegisteredSpellInfo, v)
-    if ok and type(info) == "table" then
-      if type(info.spell_link) == "string" then
-        local id = tonumber(info.spell_link:match("spell:(%d+)"))
-        if id and id > 0 then return id end
-      end
-      if not isSecret(info.spell_id) and type(info.spell_id) == "number" and info.spell_id > 0 then
-        return info.spell_id
+    local link = abReadAttr(button, "itemLink")
+    if type(link) == "string" then
+      local id = tonumber(link:match("spell:(%d+)"))
+      if id and id > 0 then return id end
+    end
+    local search = _G.AutoBarSearch
+    if type(search) == "table" and type(search.GetRegisteredSpellInfo) == "function" then
+      local ok, info = pcall(search.GetRegisteredSpellInfo, v)
+      if ok and type(info) == "table" then
+        if type(info.spell_link) == "string" then
+          local id = tonumber(info.spell_link:match("spell:(%d+)"))
+          if id and id > 0 then return id end
+        end
+        if not isSecret(info.spell_id) and type(info.spell_id) == "number" and info.spell_id > 0 then
+          return info.spell_id
+        end
       end
     end
   end

@@ -202,7 +202,6 @@ local function addItemPoisonLines(tooltip, data)
   local itemID = tonumber(link:match("item:(%d+)"))
   if not itemID then return end
   forgetRowsOnClear(tooltip)
-  itemLinesDone[tooltip] = link
   local spellID = itemUseSpell(itemID)
   local text = spellID and getDescription(spellID) or nil
   if not text then text = itemUseText(itemID, data) end
@@ -211,10 +210,12 @@ local function addItemPoisonLines(tooltip, data)
     local lines = ns._percentItemLines(text)
     if lines then
       applyOwnedRows(tooltip, link, lines, false)
+      itemLinesDone[tooltip] = link
       return
     end
   end
   if not view then
+    if spellID and text then itemLinesDone[tooltip] = link end
     -- Nothing readable (yet): blank rows left by another item on the same tooltip, and
     -- leave this item's own rows alone (its data may still arrive).
     local prev = tooltipLines[tooltip]
@@ -224,7 +225,9 @@ local function addItemPoisonLines(tooltip, data)
     end
     return
   end
-  applyOwnedRows(tooltip, link, Format.TooltipLines(view, L), false)
+  local lines = Format.TooltipLines(view, L)
+  applyOwnedRows(tooltip, link, lines, false)
+  if #lines > 0 or (spellID and text) then itemLinesDone[tooltip] = link end
 end
 
 -- The pet action slot of the button a tooltip belongs to, or nil.

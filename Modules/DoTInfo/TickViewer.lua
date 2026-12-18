@@ -50,14 +50,14 @@ end
 -- everything it did within the fights; healing is what the meter counts. { key, spellID, name, perTick = per cast,
 -- tooltipPerTick = the description's figure, casts, healing, color } sorted by casts.
 local DAMAGE_COLOR, HEAL_COLOR = { 1, 0.82, 0.3 }, { 0.4, 1, 0.4 }
-local function castList()
+local function castList(hList)
     local list = {}
     local sdi = BIT.modules and BIT.modules.SpellDamageInfo
     if type(sdi) ~= "table" or type(sdi.History) ~= "table" then return list end
     local fmt = type(sdi.Format) == "table" and sdi.Format or nil
     local dmgColor = (fmt and fmt.DAMAGE_COLOR) or DAMAGE_COLOR
     local healColor = (fmt and fmt.HEAL_COLOR) or HEAL_COLOR
-    for _, row in ipairs(sdi.History.List()) do
+    for _, row in ipairs(hList or sdi.History.List()) do
         local healing = row.healing > row.damage
         local entry = { key = row.id, spellID = row.id, name = row.name, casts = row.casts, healing = healing,
             perTick = healing and row.healing or row.damage, color = healing and healColor or dmgColor }
@@ -318,27 +318,35 @@ local function createViewer()
     end)
 
     frame.offset = 0
-    local lastMode, lastOffset, lastTickVer, lastCastCount, lastCastFirst
+    local lastMode, lastOffset, lastTickVer
+    local lastCastCount, lastCastAt, lastCastSpell, lastCastCasts, lastCastDmg, lastCastHeal
     function frame:Refresh(force)
         local casts = self.mode == "casts"
         local tickVer = ns._ticksDirtyVersion or 0
-        if not force and self.mode == lastMode and self.offset == lastOffset then
-            if not casts and tickVer == lastTickVer then return end
-            if casts then
-                local sdi = BIT.modules and BIT.modules.SpellDamageInfo
-                local hList = sdi and sdi.History and sdi.History.List and sdi.History.List()
-                local cCount = hList and #hList or 0
-                local cFirst = hList and hList[1]
-                if cCount == lastCastCount and cFirst == lastCastFirst then return end
-            end
-        end
-        local entries = casts and castList() or ns.learnedTickList()
-        lastMode, lastOffset = self.mode, self.offset
+        local hList, cCount, cAt, cSpell, cCasts, cDmg, cHeal
         if casts then
             local sdi = BIT.modules and BIT.modules.SpellDamageInfo
-            local hList = sdi and sdi.History and sdi.History.List and sdi.History.List()
-            lastCastCount = hList and #hList or 0
-            lastCastFirst = hList and hList[1]
+            hList = sdi and sdi.History and sdi.History.List and sdi.History.List() or {}
+            cCount = #hList
+            local cFirst = hList[1]
+            cAt = cFirst and cFirst.at
+            cSpell = cFirst and (cFirst.spellID or cFirst.id)
+            cCasts = cFirst and cFirst.casts
+            cDmg = cFirst and cFirst.damage
+            cHeal = cFirst and cFirst.healing
+        end
+        if not force and self.mode == lastMode and self.offset == lastOffset then
+            if not casts and tickVer == lastTickVer then return end
+            if casts and cCount == lastCastCount and cAt == lastCastAt and cSpell == lastCastSpell
+                and cCasts == lastCastCasts and cDmg == lastCastDmg and cHeal == lastCastHeal then
+                return
+            end
+        end
+        local entries = casts and castList(hList) or ns.learnedTickList()
+        lastMode, lastOffset = self.mode, self.offset
+        if casts then
+            lastCastCount, lastCastAt, lastCastSpell = cCount, cAt, cSpell
+            lastCastCasts, lastCastDmg, lastCastHeal = cCasts, cDmg, cHeal
         else
             lastTickVer = tickVer
         end

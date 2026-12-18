@@ -1777,8 +1777,12 @@ local function updateLayering(now)
         strata, level = "FULLSCREEN", 1
     else
         local ok
-        ok, strata, level, sawSecret = pcall(topLayerOf, targetHost or healthBar or TargetFrame)
-        if not ok or not strata then return end
+        local host = targetHost or healthBar or TargetFrame
+        ok, strata, level, sawSecret = pcall(topLayerOf, host)
+        if not ok or not strata then
+            if host and host ~= UIParent and read(host.IsShown, host) == true then layerCheckedAt = now - 0.75 end
+            return
+        end
         if BIT.Frames and BIT.Frames.BlizzardFloor then
             strata, level = BIT.Frames.BlizzardFloor(targetHost or healthBar or TargetFrame, strata, level)
         end
@@ -2184,7 +2188,10 @@ local function keepFrameWidgetsAbove(w, host, now)
     if now - w.layerAt < 1 and w.layerHost == host then return end
     w.layerAt, w.layerHost = now, host
     local ok, strata, level, sawSecret = pcall(topLayerOf, host)
-    if not ok or not strata then return end
+    if not ok or not strata then
+        if host and host ~= UIParent and read(host.IsShown, host) == true then w.layerAt = now - 0.75 end
+        return
+    end
     if BIT.Frames and BIT.Frames.BlizzardFloor then
         strata, level = BIT.Frames.BlizzardFloor(host, strata, level)
     end
@@ -2653,13 +2660,19 @@ local ACTION_SLOTS = 180
 -- passively so unbudgeted Compute() calls never stall a frame; sets pendingParse if any bar spell isn't cached yet.
 ns._finisherSeen = {}
 local function scanFinishers(module)
-    local ids, seen, sawSecret, sawMissing = {}, ns._finisherSeen, false, false
+    local ids, seen, sawSecret, sawMissing, sawBudgeted = {}, ns._finisherSeen, false, false, false
     for k in pairs(seen) do seen[k] = nil end
     local core = module._core
     local parsedCache = core and core.parsedCache
     local resolve = core and type(core.resolveOverride) == "function" and core.resolveOverride or nil
     local hasCompute = type(module.Compute) == "function"
-    if not parsedCache and not hasCompute then return ids, sawSecret, false end
+    if not parsedCache and not hasCompute then return ids, sawSecret, false, false end
+    local now = GetTime()
+    local clock = type(debugprofilestop) == "function" and debugprofilestop or nil
+    local started = clock and clock() or nil
+    local budgetMs, computed = 1.5, 0
+    local nextTry = finisherScan.nextTry
+    if not nextTry then nextTry = {}; finisherScan.nextTry = nextTry end
     local function consider(id)
         if isSecret(id) then sawSecret = true; return end
         if type(id) ~= "number" or seen[id] then return end
@@ -2667,16 +2680,40 @@ local function scanFinishers(module)
         if parsedCache then
             local resolved = (resolve and resolve(id)) or id
             local entry = parsedCache[resolved]
-            if not entry then
-                sawMissing = true
-            else
+            if entry and entry.due ~= 0 then
                 local finisher = entry.finisher
                 if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+            elseif hasCompute then
+                if not nextTry[resolved] or now >= nextTry[resolved] then
+                    if (clock and clock() - started < budgetMs) or (not clock and computed < 4) then
+                        computed = computed + 1
+                        local okView, view = pcall(module.Compute, id, false)
+                        entry = parsedCache[resolved]
+                        local finisher
+                        if entry and entry.due ~= 0 then
+                            finisher = entry.finisher
+                        else
+                            finisher = okView and type(view) == "table" and view.finisher
+                            nextTry[resolved] = now + CFG.FINISHER_SCAN_EVERY
+                            sawMissing = true
+                        end
+                        if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+                    else
+                        sawBudgeted = true
+                    end
+                else
+                    sawMissing = true
+                end
+            else
+                sawMissing = true
             end
-        else
+        elseif (clock and clock() - started < budgetMs) or (not clock and computed < 4) then
+            computed = computed + 1
             local okView, view = pcall(module.Compute, id, false)
             local finisher = okView and type(view) == "table" and view.finisher
             if type(finisher) == "table" and finisher.kind == "direct" then ids[#ids + 1] = id end
+        else
+            sawBudgeted = true
         end
     end
     if type(GetActionInfo) == "function" then
@@ -2699,7 +2736,7 @@ local function scanFinishers(module)
             for _, id in ipairs(list) do consider(id) end
         end
     end
-    return ids, sawSecret, sawMissing
+    return ids, sawSecret, sawMissing, sawBudgeted
 end
 
 -- What one finisher would deal at the target's combo points now: min, max, or nil (no points, not priced).
@@ -2731,20 +2768,27 @@ local function refreshFinisherPreview(now)
         if okChanged and type(changedAt) == "number" and changedAt > finisherScan.at then finisherScan.dirty = true end
     end
     local passiveReady = finisherScan.pendingParse and sdiRun ~= nil and sdiRun ~= finisherScan.lastSdiRun
-    if finisherScan.dirty and (passiveReady or now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY) then
+    local budgetReady = finisherScan.budgetMore and (now - finisherScan.at >= 0.25)
+    if finisherScan.dirty and (budgetReady or passiveReady or now - finisherScan.at >= CFG.FINISHER_SCAN_EVERY) then
         finisherScan.at = now
         finisherScan.lastSdiRun = sdiRun
-        local ids, sawSecret, sawMissing = scanFinishers(module)
-        if #ids > 0 or not sawSecret or not finisherScan.ids then
-            finisherScan.ids = ids
-            ns._finisherCache.valid = false
-        end
-        if sawMissing then
-            finisherScan.pendingParse = true
-            finisherScan.dirty = true
+        local ids, sawSecret, sawMissing, sawBudgeted = scanFinishers(module)
+        if not sawBudgeted then
+            finisherScan.budgetMore = false
+            if #ids > 0 or not sawSecret or not finisherScan.ids then
+                finisherScan.ids = ids
+                ns._finisherCache.valid = nil
+            end
+            finisherScan.pendingParse = sawMissing
+            finisherScan.dirty = sawMissing
         else
-            finisherScan.pendingParse = false
-            finisherScan.dirty = false
+            finisherScan.budgetMore = true
+            if #ids > 0 and (not finisherScan.ids or #finisherScan.ids == 0) then
+                finisherScan.ids = ids
+                ns._finisherCache.valid = nil
+            end
+            finisherScan.pendingParse = sawMissing
+            finisherScan.dirty = true
         end
     end
     local ids = finisherScan.ids
@@ -2957,7 +3001,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_ENTERING_WORLD" then
         keyMemoAt = nil
         ns._frameOverlayCacheAt = nil
-        ns._finisherCache.valid = false
+        ns._finisherCache.valid = nil
+        finisherScan.nextTry = nil
         dropCast("loading screen")
         wipe(recipients)
         wipe(plateKeys)
@@ -2965,7 +3010,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
         safeRefresh()
 
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-        ns._finisherCache.valid = false
+        ns._finisherCache.valid = nil
+        finisherScan.nextTry = nil
         ns._dirtyView, ns._dirtyWeapon, ns._dirtyTalents, ns._dirtyAuras = true, true, true, true
         dropCast("specialization changed")
         safeRefresh()
@@ -2994,9 +3040,11 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local unit = ...
         if not isSecret(unit) and unit == "player" then
             ns._dirtyView = true
+            ns._finisherCache.valid = nil
             if not (BIT.InCombat and BIT.InCombat()) then ns._dirtyWeapon = true end
             if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate("player") end
         elseif not isSecret(unit) and unit == "target" then
+            ns._finisherCache.valid = nil
             if ns.Auras and ns.Auras.Invalidate then ns.Auras.Invalidate("target") end
         end
 
@@ -3006,6 +3054,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if not isSecret(unit) and unit == "player" then
             ns._dirtyView = true
             ns._dirtyWeapon = true
+            if event == "UNIT_ATTACK_POWER" then ns._finisherCache.valid = nil end
         end
 
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
@@ -3019,6 +3068,16 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
             or event == "UPDATE_SHAPESHIFT_FORM" then
             ns._dirtyWeapon = true
+        end
+        if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_TALENT_UPDATE"
+            or event == "TRAIT_CONFIG_UPDATED" or event == "SPELLS_CHANGED"
+            or event == "UPDATE_SHAPESHIFT_FORM" then
+            ns._finisherCache.valid = nil
+        end
+        if event == "SPELL_TEXT_UPDATE" or event == "SPELL_DATA_LOAD_RESULT"
+            or event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
+            or event == "TRAIT_CONFIG_UPDATED" or event == "UPDATE_SHAPESHIFT_FORM" then
+            finisherScan.nextTry = nil
         end
         finisherScan.dirty = true
         if event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"

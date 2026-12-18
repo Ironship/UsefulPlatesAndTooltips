@@ -304,8 +304,8 @@ local POWER_TOKENS = {
 function Addon.StartDots()
   if row then return end
   local _, playerClass = UnitClass("player")
-  if type(playerClass) == "string" and Addon.RESOURCES and not Addon.RESOURCES[playerClass] then return end
-  local wantToken = type(playerClass) == "string" and POWER_TOKENS[playerClass] or nil
+  if not isSecret(playerClass) and type(playerClass) == "string" and Addon.RESOURCES and not Addon.RESOURCES[playerClass] then return end
+  local wantToken = (not isSecret(playerClass) and type(playerClass) == "string") and POWER_TOKENS[playerClass] or nil
   row = CreateFrame("Frame", nil, UIParent)
   row:Hide()
   local events = CreateFrame("Frame")

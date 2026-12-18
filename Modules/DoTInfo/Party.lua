@@ -295,10 +295,21 @@ local function groupUnits()
     wipe(groupUnitsCache)
     groupUnitsDirty = false
     local raid = call(IsInRaid) == true
+    local hasUnitExists = type(UnitExists) == "function"
+    local unknownBase = type(_G.UNKNOWN) == "string" and baseName(_G.UNKNOWN) or nil
     for i = 1, raid and 40 or 4 do
         local unit = (raid and "raid" or "party") .. i
-        local name = baseName(call(UnitName, unit))
-        if name then groupUnitsCache[name] = unit end
+        local exists = hasUnitExists and (call(UnitExists, unit) == true) or nil
+        if not hasUnitExists or exists then
+            local name = baseName(call(UnitName, unit))
+            if name == "Unknown" or (unknownBase and name == unknownBase) then
+                groupUnitsDirty = true
+            elseif name then
+                groupUnitsCache[name] = unit
+            elseif exists then
+                groupUnitsDirty = true
+            end
+        end
     end
     return groupUnitsCache
 end
@@ -507,6 +518,11 @@ end
 -- Only group channels from current group members are accepted (DoesItDie PR #51).
 local GROUP_CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
 
+local function shouldRun()
+    return not ns.off and (call(IsInGroup) == true or next(party.peers) ~= nil
+        or next(sent) ~= nil or next(pending) ~= nil or next(targets) ~= nil)
+end
+
 local function onMessage(prefix, text, chan, sender)
     if isSecret(prefix) or prefix ~= PREFIX or not enabled() then return end
     if isSecret(chan) or not GROUP_CHANNELS[chan] then return end
@@ -517,6 +533,7 @@ local function onMessage(prefix, text, chan, sender)
     local now = GetTime()
     stats.received = stats.received + 1
     party.peers[who] = true
+    if frame and shouldRun() then frame:Show() end
     if kind == "H" then
         if payload.query and now - (answeredAt[who] or -math.huge) >= ANSWER_GAP and canSend() then
             answeredAt[who] = now
@@ -537,8 +554,12 @@ local function onRoster()
     syncEvents(enabled())
     if call(IsInGroup) ~= true then
         forgetAll()
+        if frame then
+            if shouldRun() then frame:Show() else frame:Hide() end
+        end
         return
     end
+    if frame and shouldRun() then frame:Show() end
     local units = groupUnits()
     for who in pairs(party.peers) do
         if not units[who] then party.peers[who] = nil end
@@ -605,8 +626,8 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     if elapsedSince < TICK_SECONDS - 0.001 then return end
     elapsedSince = 0
     tick(GetTime())
+    if not shouldRun() then self:Hide() end
 end)
-if ns.addDriver then ns.addDriver(frame) end
 if BIT.Perf then
     BIT.Perf.Watch(frame, "OnEvent", "DoTInfo.party")
     BIT.Perf.Watch(frame, "OnUpdate", "DoTInfo.party")

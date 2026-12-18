@@ -775,7 +775,7 @@ local function updateAll()
   if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
   local partySeen = partySeenScratch
   clearMap(partySeen)
-  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true)) then
+  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true) or next(compactFrames) ~= nil) then
     for _, pb in ipairs(partyBars()) do
       partySeen[pb.bar] = true
       updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))

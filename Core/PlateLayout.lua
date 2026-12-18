@@ -930,7 +930,7 @@ do
       rightEdgeCache[plate] = nil
       hostCache[plate] = nil
       local targetPlate = currentTargetPlate()
-      if targetPlate and plate == targetPlate then
+      if (targetPlate and plate == targetPlate) or (event == "NAME_PLATE_UNIT_REMOVED" and not targetPlate) then
         platyTargetLastScan = -math.huge
       end
     end

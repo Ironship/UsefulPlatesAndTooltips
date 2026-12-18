@@ -1254,10 +1254,16 @@ function R.StartRogueAuras()
                 if secret(unit) or type(unit) ~= "string" then return end
                 if unit == "target" then
                     if targetEntry then display(targetEntry, "target", targetEntry.enabled == true, unit) end
+                    local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
+                    local entry = plate and byPlate[plate]
+                    if entry and entry.unit then display(entry, entry.unit, entry.enabled == true, entry.unit) end
                 elseif activeUnits[unit] then
                     local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
                     local entry = plate and byPlate[plate]
                     if entry then display(entry, unit, entry.enabled == true, unit) end
+                    if targetEntry and ask(UnitIsUnit, unit, "target") == true then
+                        display(targetEntry, "target", targetEntry.enabled == true, "target")
+                    end
                 end
                 return
             end

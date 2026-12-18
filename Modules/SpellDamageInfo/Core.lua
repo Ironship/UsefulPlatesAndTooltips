@@ -1738,9 +1738,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     if event == "UPDATE_SHAPESHIFT_FORM" then
       weaponStats.form = nil
       for k in pairs(overrideMemo) do overrideMemo[k] = nil end
-      if isRetail() then
-        for _, entry in pairs(parsedCache) do entry.due = 0 end
-      end
+      for _, entry in pairs(parsedCache) do entry.due = 0 end
       sealCast.checkedAt = nil
       if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
     elseif isReset[event] then

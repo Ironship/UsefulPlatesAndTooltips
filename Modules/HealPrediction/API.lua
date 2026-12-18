@@ -98,14 +98,18 @@ local function unitExists(unit)
     return ok and not isSecret(exists) and exists == true
 end
 
-local lastDirect, lastHot, lastMana, extraScratch = {}, {}, {}, {}
+local lastDirect, lastHot, lastMana = {}, {}, {}
 
 local function inGroup()
-    return type(IsInGroup) ~= "function" or (select(2, pcall(IsInGroup)) == true)
+    if type(IsInGroup) ~= "function" then return true end
+    local ok, v = pcall(IsInGroup)
+    return not ok or isSecret(v) or v ~= false
 end
 
 local function inRaid()
-    return type(IsInRaid) == "function" and (select(2, pcall(IsInRaid)) == true)
+    if type(IsInRaid) ~= "function" then return true end
+    local ok, v = pcall(IsInRaid)
+    return not ok or isSecret(v) or v ~= false
 end
 
 function ns.afterRefresh()
@@ -145,10 +149,10 @@ function ns.afterRefresh()
         end
     end
     if next(dirtyUnits) then
-        for i = #extraScratch, 1, -1 do extraScratch[i] = nil end
-        for unit in pairs(dirtyUnits) do extraScratch[#extraScratch + 1] = unit end
+        local extra = {}
+        for unit in pairs(dirtyUnits) do extra[#extra + 1] = unit end
         clearTable(dirtyUnits)
-        for i = 1, #extraScratch do bus.Fire(EVENT, extraScratch[i]) end
+        for i = 1, #extra do bus.Fire(EVENT, extra[i]) end
     end
 end
 

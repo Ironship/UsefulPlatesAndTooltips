@@ -168,7 +168,10 @@ local function auraHots(unit)
         return nil
     end
     dirtyAuras[unit] = nil
-    local list = cached and cached.list or {}
+    -- Scan into a fresh table (reusing a spare buffer per unit) so any error/secret/truncated scan
+    -- leaves the previously cached/active fallback table untouched.
+    local list = (cached and cached.spare) or {}
+    if cached and list == cached.list then list = {} end
     clearMap(list)
     for i = 1, 40 do
         local aura
@@ -176,34 +179,48 @@ local function auraHots(unit)
             local ok, data = pcall(fn, unit, i, "HELPFUL|PLAYER")
             if not ok or isSecret(data) then
                 report("Aura data unavailable for " .. unit .. "; retaining the last HoT estimate")
-                if cached then cached.at = now end
+                if cached then cached.spare = list end
                 return
             end
             if data == nil then
                 if not cached then cached = {}; auraCache[unit] = cached end
+                cached.spare = cached.list
                 cached.list, cached.at = list, now
                 return list
             end
-            if type(data) ~= "table" then return end
+            if type(data) ~= "table" then
+                if cached then cached.spare = list end
+                return
+            end
             aura = data
         else
             local ok, name, _, _, _, duration, expires, source, _, _, id = pcall(UnitBuff, unit, i, "PLAYER")
-            if not ok or isSecret(name) then return end
+            if not ok or isSecret(name) then
+                if cached then cached.spare = list end
+                return
+            end
             if name == nil then
                 if not cached then cached = {}; auraCache[unit] = cached end
+                cached.spare = cached.list
                 cached.list, cached.at = list, now
                 return list
             end
             aura = { spellId = id, duration = duration, expirationTime = expires, sourceUnit = source }
         end
         local id, source = aura.spellId, aura.sourceUnit
-        if isSecret(id) or isSecret(source) then return end
+        if isSecret(id) or isSecret(source) then
+            if cached then cached.spare = list end
+            return
+        end
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true) then
             local tmpl, family = estimate(id, unit == "player")
             if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
-                if isSecret(duration) or isSecret(expires) then return end
-                if type(duration) ~= "number" or type(expires) ~= "number" then return end
+                if isSecret(duration) or isSecret(expires)
+                    or type(duration) ~= "number" or type(expires) ~= "number" then
+                    if cached then cached.spare = list end
+                    return
+                end
                 if duration > 0 and duration < math.huge and expires < math.huge and expires > now then
                     -- Never mutate the memoized template; copy into per-unit entry.
                     local total = tmpl.total
@@ -227,6 +244,7 @@ local function auraHots(unit)
         end
     end
     -- A full list without its terminator may be truncated: keep the last known effects.
+    if cached then cached.spare = list end
 end
 
 -- Resolve bare names against known friendlies; same-name players on different realms are ambiguous.
@@ -326,8 +344,15 @@ function Hots.OnSucceeded(castGUID, spellID)
     lastCast = spellID .. ": " .. string.format("%.0f", hot.total or hot.mana or 0) .. " on " .. tostring(entry.key)
     local list = active[entry.key] or (entry.name and active[entry.name]) or {}
     active[entry.key] = list
-    hot.expiresAt = GetTime() + hot.duration
-    list[family] = hot
+    -- Never mutate the memoized template returned by estimate(); copy per cast/recipient.
+    list[family] = {
+        total = hot.total,
+        duration = hot.duration,
+        mana = hot.mana,
+        manaDuration = hot.manaDuration,
+        consumable = hot.consumable,
+        expiresAt = GetTime() + hot.duration,
+    }
     if entry.name then active[entry.name] = list end
     if ns.afterRefresh then pcall(ns.afterRefresh) end
 end

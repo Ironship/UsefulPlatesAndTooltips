@@ -59,7 +59,7 @@ function Addon.ResetMana() below, lastMaximum = nil, nil end
 local NO_MANA = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, DEMONHUNTER = true }
 local function start()
   local _, class = UnitClass("player")
-  if type(class) == "string" and NO_MANA[class] then return end
+  if not isSecret(class) and type(class) == "string" and NO_MANA[class] then return end
   local events = CreateFrame("Frame")
   for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
     pcall(events.RegisterEvent, events, event)

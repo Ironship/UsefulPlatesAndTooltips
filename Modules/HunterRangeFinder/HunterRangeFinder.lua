@@ -150,7 +150,9 @@ end
 
 local function safeNormalize(value)
     if isSecret(value) then return nil end
-    return normalize(value)
+    local ok, result = pcall(normalize, value)
+    if ok then return result end
+    return nil
 end
 
 local function spellInRange(id)
@@ -221,19 +223,15 @@ local function effectiveSlots()
     if settings.longRange == true or detectedLongRange then return 7 end
     return 6
 end
+local function validTargetBody()
+    return UnitExists("target") and not UnitIsDeadOrGhost("target")
+        and UnitCanAttack("player", "target") and true or false
+end
+
 local function validTarget()
     if type(UnitExists) ~= "function" then return false end
-    local okE, exists = pcall(UnitExists, "target")
-    if not okE or safeNormalize(exists) ~= true then return false end
-    if type(UnitIsDeadOrGhost) == "function" then
-        local okD, dead = pcall(UnitIsDeadOrGhost, "target")
-        if okD and safeNormalize(dead) == true then return false end
-    end
-    if type(UnitCanAttack) == "function" then
-        local okA, attack = pcall(UnitCanAttack, "player", "target")
-        return okA and safeNormalize(attack) == true
-    end
-    return false
+    local ok, valid = pcall(validTargetBody)
+    return ok and safeNormalize(valid) == true
 end
 
 -- Cheap guarded target check for driver visibility (no dead/attack probing).
@@ -383,7 +381,7 @@ local function hunterHealthBarOf(plate)
 end
 
 -- Last anchor seat: SetParent/SetPoint only move on change, never every poll.
-local reanchorKey, reanchorOffset, reanchorExtra = nil, nil, nil
+local reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = nil, nil, nil, nil
 
 local function reanchorHunterHud()
     if not hud or not settings then return end
@@ -392,7 +390,7 @@ local function reanchorHunterHud()
             if hud:GetParent() ~= UIParent then hud:SetParent(UIParent) end
             hud:ClearAllPoints()
             hud:SetPoint("CENTER", UIParent, "CENTER", finiteNum(settings.x, DEFAULTS.x), finiteNum(settings.y, DEFAULTS.y))
-            reanchorKey, reanchorOffset, reanchorExtra = "screen", nil, nil
+            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = "screen", nil, nil, nil
         end
         return true
     end
@@ -400,7 +398,7 @@ local function reanchorHunterHud()
         if reanchorKey ~= "unseated" then
             if hud:GetParent() ~= UIParent then hud:SetParent(UIParent) end
             hud:ClearAllPoints()
-            reanchorKey, reanchorOffset, reanchorExtra = "unseated", nil, nil
+            reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = "unseated", nil, nil, nil
         end
         return false
     end
@@ -414,11 +412,11 @@ local function reanchorHunterHud()
     local bar = hunterHealthBarOf(plate)
     if not bar then return noPlate() end
     local extraTop = hud.labelAboveHeight or 0
-    if reanchorKey ~= bar or reanchorOffset ~= offset or reanchorExtra ~= extraTop then
+    if reanchorKey ~= bar or reanchorPlate ~= plate or reanchorOffset ~= offset or reanchorExtra ~= extraTop then
         if hud:GetParent() ~= plate then hud:SetParent(plate) end
         hud:ClearAllPoints()
         hud:SetPoint("TOP", bar, "BOTTOM", 0, -offset + extraTop)
-        reanchorKey, reanchorOffset, reanchorExtra = bar, offset, extraTop
+        reanchorKey, reanchorPlate, reanchorOffset, reanchorExtra = bar, plate, offset, extraTop
     end
     return true
 end
@@ -915,7 +913,7 @@ local function start()
             if event == "NAME_PLATE_UNIT_REMOVED" and not isSecret(unit) and type(unit) == "string"
                 and C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function" then
                 local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-                if okP and plate ~= reanchorKey then return end
+                if okP and plate and reanchorPlate and plate ~= reanchorPlate then return end
             end
             if not reanchorHunterHud() then hideUnseatedHud() end
         end

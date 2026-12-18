@@ -1196,6 +1196,9 @@ local function linkOf(bag, slot)
   return nil, itemCount
 end
 
+-- Per-slot revision counter (declared here before paintEUI/paintPadBag capture it).
+local refreshCounter = 0
+
 -- EUI's public painter runs on secure item buttons: keep all state on our own frames/tables.
 local euiSlots = setmetatable({}, { __mode = "k" })
 local euiRegistered
@@ -1380,7 +1383,6 @@ end
 -- "dead" answer is never pinned to a slot (data may still arrive, combat secrets clear) and
 -- is re-asked on the next pass, where it fails cheaply before the weights. The per-link
 -- verdictMemo above is cleared here as well: it must not outlive the same invalidations.
-local refreshCounter = 0
 local function bumpRevision()
   refreshCounter = refreshCounter + 1
   if verdictMemoCount > 0 then

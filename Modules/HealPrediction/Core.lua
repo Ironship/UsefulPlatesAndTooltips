@@ -263,7 +263,7 @@ local function overlayFor(healthBar, plate)
                 if o.overDirect then pcall(o.overDirect.clip.SetParent, o.overDirect.clip, parent) end
                 if o.overHot then pcall(o.overHot.clip.SetParent, o.overHot.clip, parent) end
                 o.parent = parent
-                o.layoutSignature, o.barLevel, o.barStrata = nil, nil, nil
+                o.layoutSignature, o.layW, o.barLevel, o.barStrata = nil, nil, nil, nil
             end
         end
         return o

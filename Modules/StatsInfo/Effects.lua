@@ -84,8 +84,12 @@ local function perRating(kind)
   return nil
 end
 
+local syncExpandedLevel
 -- The percentage one point of a rating gives at this level, or nil ("hit", "expertise", "crit", ...).
-function M.PercentPerRating(kind) return perRating(kind) end
+function M.PercentPerRating(kind)
+  syncExpandedLevel()
+  return perRating(kind)
+end
 
 -- What the character has now of a capped stat, in percent, worked out as the game's character sheet does
 -- (Blizzard_UIPanels_Game/Camelot/PaperDollFrameStats.lua): the rating's percentage plus the modifier talents
@@ -102,20 +106,34 @@ local CAP_READ = {
 local lastCap, capTime = {}, {}
 local effectStatsCache, effectStatsCount = {}, 0
 local setBonusCache = {}
+local expandedLevel
 local CAP_TTL = 1
+local function clearExpandedCaches()
+  for k in pairs(effectStatsCache) do effectStatsCache[k] = nil end
+  effectStatsCount = 0
+  for k in pairs(setBonusCache) do setBonusCache[k] = nil end
+end
+syncExpandedLevel = function()
+  local level = num(ask(UnitLevel, "player"))
+  if level and level ~= expandedLevel then
+    for k in pairs(perMemo) do perMemo[k] = nil end
+    clearExpandedCaches()
+    expandedLevel = level
+  end
+end
 -- Forgets the readings (a new character, a test).
 function M.CapForget()
   for k in pairs(lastCap) do lastCap[k] = nil end
   for k in pairs(capTime) do capTime[k] = nil end
   for k in pairs(perMemo) do perMemo[k] = nil end
-  for k in pairs(effectStatsCache) do effectStatsCache[k] = nil end
-  effectStatsCount = 0
-  for k in pairs(setBonusCache) do setBonusCache[k] = nil end
+  clearExpandedCaches()
+  expandedLevel = nil
 end
 -- Makes the next read ask the client again (the gear, an aura or the level changed); the last answer stays
 -- as the fallback.
 function M.CapExpire()
   for k in pairs(capTime) do capTime[k] = nil end
+  syncExpandedLevel()
 end
 function M.CapCurrent(kind)
   -- a rating build asks for the same numbers dozens of times: one answer a second (and after a gear change)
@@ -166,6 +184,7 @@ end
 -- The stats an item's effects give on average, key -> amount; a shared empty table when it has none.
 function M.EffectStats(link)
   if not effectsOn() then return EMPTY end
+  syncExpandedLevel()
   local id = idOf(link)
   if not id then return EMPTY end
   local cached = effectStatsCache[id]
@@ -197,6 +216,7 @@ end
 
 -- What the bonuses of a set give with count pieces worn, key -> amount, or nil.
 function M.SetBonusStats(setId, count)
+  syncExpandedLevel()
   local rows = M.SETS and M.SETS[setId]
   if not rows or not count or count <= 0 then return nil end
   local byCount = setBonusCache[setId]

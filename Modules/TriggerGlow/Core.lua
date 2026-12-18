@@ -69,7 +69,17 @@ local function trace(msg)
   if not settings then return end
   local log = settings.log
   if type(log) ~= "table" then log = {}; settings.log = log; logCursor, logCount = 0, 0 end
-  if logCount == 0 and #log > 0 then logCount = #log; logCursor = logCount % MAX_LOG end
+  if logCount == 0 and #log > 0 then
+    -- Trim legacy oversized logs cleanly so the circular buffer index never wraps onto older entries.
+    if #log > MAX_LOG then
+      local trimmed, extra = {}, #log - MAX_LOG
+      for i = 1, MAX_LOG do trimmed[i] = log[extra + i] end
+      log = trimmed
+      settings.log = log
+    end
+    logCount = #log
+    logCursor = logCount % MAX_LOG
+  end
   logCursor = (logCursor % MAX_LOG) + 1
   log[logCursor] = string.format("%.1f %s", GetTime and GetTime() or 0, msg)
   if logCount < MAX_LOG then logCount = logCount + 1 end
@@ -711,8 +721,8 @@ end
 -- Size and tint, applied when the glow is shown and whenever a setting changed. `place` (the lethal glow's own placing)
 -- is called as place(glow, width, height, detector, button).
 local function styleGlow(f, button, groupId, place, detector)
-  if f.styleKey and f.styleGroup == groupId then return end
   local w, h = buttonSize(button)
+  if f.styleKey and f.styleGroup == groupId and f.sw == w and f.sh == h then return end
   local scale = clampNumber(cfg().size, 100, 250, 140) / 100
   local rgb = groupId and colorOf(groupId)
   local cr, cg, cb = rgb and rgb[1] or -1, rgb and rgb[2] or -1, rgb and rgb[3] or -1
@@ -1280,7 +1290,7 @@ local function stampDispel(bank, button)
 end
 
 local function restyleDispelSide(side, button)
-  if not side or not side.glow then return end
+  if not side or not side.glow then return false end
   local w, h = buttonSize(button)
   local scale = clampNumber(cfg().size, 100, 250, 140) / 100 * 1.35
   local r, g, b = 1, 0.82, 0.3
@@ -1290,7 +1300,7 @@ local function restyleDispelSide(side, button)
   local okStrata, strata = pcall(button.GetFrameStrata, button)
   if not okStrata or isSecret(strata) then strata = nil end
   local level = readNumber(button, "GetFrameLevel")
-  pcall(function()
+  local ok = pcall(function()
     if type(strata) == "string" then side.glow:SetFrameStrata(strata) end
     if level then side.glow:SetFrameLevel(level + 6) end
     side.glow:ClearAllPoints()
@@ -1299,6 +1309,7 @@ local function restyleDispelSide(side, button)
     side.glow:SetAlpha(alpha)
     if side.tex then side.tex:SetVertexColor(r, g, b) end
   end)
+  return ok
 end
 
 local function restyleDispel(bank, button)
@@ -1316,10 +1327,11 @@ local function makeDispelSide(button, rule, side)
   local bucket = dispelPool[poolKey]
   if bucket and #bucket > 0 then
     local reused = table.remove(bucket)
-    restyleDispelSide(reused, button)
-    reused.shown = false
-    reused.targetStamp = nil
-    return reused
+    if restyleDispelSide(reused, button) then
+      reused.shown = false
+      reused.targetStamp = nil
+      return reused
+    end
   end
   local set = {}
   for _, name in ipairs(types) do set[name] = true end
