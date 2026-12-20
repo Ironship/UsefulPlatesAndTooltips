@@ -83,7 +83,7 @@ local TRANSIENT_MODULE_KEYS = {
 }
 local TRANSIENT_PORTED_KEYS = {
   DoTInfo = { log = true, ticks = true, tickWeights = true, intervals = true, chars = true, auras = true,
-    rendAndTearScaled = true, firePowerRelearned = true },
+    rendAndTearScaled = true, firePowerRelearned = true, execRatios = true, execLearnVersion = true },
   SpellDamageInfo = { castHistory = true, misses = true, dump = true, dumpAll = true, dumpItems = true, interfaceLang = true },
 }
 local PRESERVED_MODULE_KEYS = {
@@ -91,7 +91,7 @@ local PRESERVED_MODULE_KEYS = {
 }
 local PRESERVED_PORTED_KEYS = {
   DoTInfo = { chars = true, ticks = true, tickWeights = true, intervals = true, version = true,
-    rendAndTearScaled = true, firePowerRelearned = true },
+    rendAndTearScaled = true, firePowerRelearned = true, execRatios = true, execLearnVersion = true },
   SpellDamageInfo = { castHistory = true },
 }
 

@@ -27,6 +27,18 @@ local MIN_FACTORS = 2                   -- at least two (average) ticks' worth t
 local RATIO_MIN, RATIO_MAX = 0.5, 2.5   -- real against the description's: outside this something else got mixed in
 local WEIGHT_CAP = 20                   -- older fights count as at most this many ticks, so a change of gear catches up
 
+-- Triggered bleeds whose tooltips hold only a base number far below their real size (derived from ns.TRIGGERED_DOTS).
+local BASE_ONLY_DESCRIPTIONS = {}
+if type(ns.TRIGGERED_DOTS) == "table" then
+  for _, trigger in pairs(ns.TRIGGERED_DOTS) do
+    if trigger.baseOnly and trigger.dot then BASE_ONLY_DESCRIPTIONS[trigger.dot] = true end
+  end
+end
+
+local function minFactorsFor(t)
+  return (t and BASE_ONLY_DESCRIPTIONS[t.spellID]) and 1 or MIN_FACTORS
+end
+
 -- [learned-size key] = what this fight counted for it, { spellID, name, school, factors, critFactors, unknownFactors,
 --   ticks, crits, descTick, dots, unclear, ampDoubt, wrackDoubt }
 local tally = {}
@@ -153,7 +165,8 @@ function Learn.Cast(dot, upfront, name)
   if not t then return end
   -- A physical hit with its amount hidden cannot be told from a white swing at the same moment (a bleed's ticks are
   -- matched by timing alone), so a bleed's ticks may be miscounted: not learned.
-  if upfront == nil or (dot.boost and dot.boost ~= 1) or dot.school == 1 then
+  if upfront == nil or (dot.boost and dot.boost ~= 1)
+    or (dot.school == 1 and not BASE_ONLY_DESCRIPTIONS[dot.spellID]) then
     t.unclear = true
     t.dots[#t.dots + 1] = { dot = dot, direct = 0 }
   else
@@ -197,7 +210,7 @@ end
 
 -- Why a key is not learned from this fight, or nil. "" skips quietly (nothing was counted).
 local function skipReason(key, t, counted, totals, keysPerSpell)
-  if t.factors < MIN_FACTORS then
+  if t.factors < minFactorsFor(t) then
     return t.ticks > 0 and string.format("only %d tick(s) counted", t.ticks) or ""
   end
   if counted.readable[key] then return "a readable tick already taught it" end
@@ -246,7 +259,7 @@ function Learn.FromMeter(totals, counted)
       local unknownRate = (t.unknownFactors or 0) > 0 and ns.Crit and ns.Crit.Rate(t.name, t.school) or 0
       local critFactors = (t.critFactors or 0) + (t.unknownFactors or 0) * unknownRate
       local ratio = total / (direct + t.descTick * (t.factors + critFactors * extra))
-      if ratio < RATIO_MIN or ratio > RATIO_MAX then
+      if not BASE_ONLY_DESCRIPTIONS[t.spellID] and (ratio < RATIO_MIN or ratio > RATIO_MAX) then
         trace(string.format("LEARN %s skipped: meter %d over %d tick(s) is %.2fx the description", name, total, t.ticks, ratio))
       else
         local tick = ratio * t.descTick
@@ -292,7 +305,7 @@ function Learn.FightOver()
   -- nothing the meter could teach (too few ticks, or readable ticks already did): no read, no trace line
   local wanted = false
   for key, t in pairs(counted.keys) do
-    if t.factors >= MIN_FACTORS and not counted.readable[key] then wanted = true break end
+    if t.factors >= minFactorsFor(t) and not counted.readable[key] then wanted = true break end
   end
   if not wanted then return end
   if C_Timer and type(C_Timer.After) == "function" then

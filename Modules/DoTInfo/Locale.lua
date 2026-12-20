@@ -55,6 +55,7 @@ L.SPELL_IDS = {
     ["Mind Flay"] = 15407, ["Arcane Missiles"] = 5143, ["Starshards"] = 10797,
     ["Immolation Trap"] = 13795, ["Explosive Trap"] = 13813, ["Wyvern Sting"] = 19386,
     ["Black Arrow"] = 3674, ["Scorpid Poison"] = 24640,
+    ["Mongoose Bite"] = 1495, ["Lacerating Strikes"] = 1310536, -- TRIGGERED_DOTS (DoesItDie PR #101)
     ["Death Mark"] = 1316709, ["Kidney Shot"] = 408, ["Eviscerate"] = 2098,
     ["Execute"] = 5308, ["Death Wish"] = 12292, ["Arcane Power"] = 12042,
     ["Conflagrate"] = 17962, ["Shadowburn"] = 17877, ["Pounce"] = 9005, ["Ignite"] = 11119,

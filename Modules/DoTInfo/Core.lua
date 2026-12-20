@@ -145,10 +145,17 @@ ns.STACKING_DOTS = {
 }
 -- Roots that can break on any hit: a single missed tick while observable means the root broke early (DoesItDie 70ae01c).
 ns.BREAKABLE_ROOTS = { ["Entangling Roots"] = true }
+-- Forever casts that leave a different DoT when they land (the DoT is never cast itself; DoesItDie PR #101).
+-- Mongoose Bite + Survival talent Lacerating Strikes leaves Lacerating Strikes (1310536, Physical, 21 s, 3 s ticks);
+-- each Bite refreshes it. Its tooltip ("7 damage over 21 sec", 1/tick) is a base only; the real 40% is learned from
+-- the damage meter (MeterLearning.lua derives BASE_ONLY_DESCRIPTIONS from this table).
+ns.TRIGGERED_DOTS = {
+    ["Mongoose Bite"] = { dot = 1310536, talent = "Lacerating Strikes", baseOnly = true },
+}
 
 local NAME_TABLES = { KNOWN_TICK_INTERVALS, TICK_SHAPES, SCHOOL_BY_NAME, IGNORED_SPELLS, PROJECTILE_DOTS, ns.refreshNames,
     ns.TRAP_DOTS, ns.FIRE_TRAPS, ns.DELAYED_DOTS, ns.AMPLIFY_USES, ns.CONFIRM_PROJECTILE_DOTS, ns.STACKING_DOTS,
-    ns.BREAKABLE_ROOTS }
+    ns.BREAKABLE_ROOTS, ns.TRIGGERED_DOTS }
 ns.locale.addNames(NAME_TABLES)
 ns.KNOWN_TICK_INTERVALS = KNOWN_TICK_INTERVALS
 
@@ -851,6 +858,12 @@ function ns.currentComboPoints()
     return nil, "unknown"
 end
 
+-- Live API combo points only (no cache, no display fallback, no counted points), for Execute.lua miss detection.
+function ns.liveApiComboPoints()
+    local points, _, fromApi = readComboPoints()
+    return fromApi and points or nil
+end
+
 local function isFinisherDescription(desc)
     return type(desc) == "string" and not isSecret(desc)
         and (desc:find("Finishing move") ~= nil or ns.locale.isFinisher(desc))
@@ -1398,6 +1411,17 @@ local function onPlayerCast(spellID, castGUID)
         local handled, markedKey = ns.DeathMark.OnCast(key, spellID, name, desc, comboPoints, comboSource, avoided)
         if handled then return markedKey, false, true end
     end
+    local triggeredFrom
+    if not ns.Retail and ns.TRIGGERED_DOTS[name] then
+        local trigger = ns.TRIGGERED_DOTS[name]
+        local rank = ns.Talents and ns.Talents.RankOf and ns.Talents.RankOf(trigger.talent)
+        if not rank or rank <= 0 then return nil, nil, dirty end
+        local okDot, dotName, dotDesc = pcall(spellNameAndDescription, trigger.dot)
+        if not okDot or isSecret(dotName) or not dotName then return nil, nil, dirty end
+        triggeredFrom = name
+        spellID, name, desc = trigger.dot, dotName, dotDesc
+        isFinisher, comboPoints, comboSource, amplified = false, nil, nil, nil
+    end
     if IGNORED_SPELLS[name] then
         -- DOT-7: this drop used to be silent (no marker, no log line), which made an ignore or a name
         -- collision look exactly like "the addon does not handle this spell". Record it like every other
@@ -1492,12 +1516,15 @@ local function onPlayerCast(spellID, castGUID)
         builderRead = not ns.Retail and awarded and pointsBefore or nil,
         awarded = not ns.Retail and awarded or nil }
     -- The damage meter teaches this DoT's real tick size after the fight (MeterLearning.lua).
-    if ns.Learn and not ns.Retail then ns.Learn.Cast(dot, ns.Learn.Upfront(spellID, isFinisher), name) end
+    if ns.Learn and not ns.Retail then
+        ns.Learn.Cast(dot, triggeredFrom and 0 or ns.Learn.Upfront(spellID, isFinisher), name)
+    end
     local learned = not ns.Retail and tickKey and db.ticks[tickKey]
     -- The starting estimate is shaky without a learned tick size (description numbers leave out spell power
     -- and attack power) or, for finishers, without knowing the combo points.
     dot.unsure = not learned
-    trace(string.format("CAST %s (id %d)%s%s: %d dmg over %ss, school %d, tick every %ss, per-tick %s%s%s", name, spellID,
+    trace(string.format("CAST %s (id %d)%s%s%s: %d dmg over %ss, school %d, tick every %ss, per-tick %s%s%s", name, spellID,
+        triggeredFrom and (" from " .. triggeredFrom) or "",
         isFinisher and string.format(" %s combo points (%s)", comboPoints or "?", comboSource) or "",
         dot.stacks and string.format(" stack %d (ticks kept on the beat, next at %+.1fs)", dot.stacks,
             dot.nextTickAt - now) or "",

@@ -1,5 +1,5 @@
 -- UsefulPlatesAndTooltips module DoTInfo: execute / finisher kill icon.
--- Ported from DoesItDie PR #39, #44, #48, #53 and 1241c54 by Joe Greive (MIT; see LICENSE-DoesItDie.txt).
+-- Ported from DoesItDie PR #39, #44, #48, #53, #103 and 1241c54 by Joe Greive (MIT; see LICENSE-DoesItDie.txt).
 --
 -- Shows the player's execute ability (Execute, Hammer of Wrath, Shadow Word: Death, Shadowburn) or finisher
 -- (Ferocious Bite, Eviscerate) beside the target frame and enemy nameplates when its estimated hit would kill.
@@ -16,6 +16,12 @@ end
 local hitCache = {}
 local LEARN_RATIO_MIN, LEARN_RATIO_MAX = 0.5, 3
 local LEARN_WEIGHT_CAP = 10
+local LEARN_PRIOR_WEIGHT = 3
+local OUTCOME_DELAY = 0.4
+local OUTCOME_LOOKBACK = 0.25
+local CRIT_SEPARATION = 0.1
+local LEARN_VERSION = 2
+local HIT_RING = 32
 local SPELL_CRIT_MULTIPLIER, MELEE_CRIT_MULTIPLIER = 1.5, 2
 local RAGE, ENERGY = 1, 3
 local POWER_NAMES = { [RAGE] = "rage", [ENERGY] = "energy" }
@@ -29,7 +35,7 @@ local EXECUTES = {
         rendAndTear = true, power = ENERGY, cost = 25 },
     ROGUE = { name = "Eviscerate", ids = { 196819, 31016, 11300, 11299, 8624, 8623, 6762, 6761, 6760, 2098 }, melee = true,
         mask = 1, finisher = true },
-    PALADIN = { name = "Hammer of Wrath", ids = { 24239, 24274, 24275 }, school = 2, mask = 2 },
+    PALADIN = { name = "Hammer of Wrath", ids = { 24239, 24274, 24275 }, school = 2, mask = 2, projectile = true },
     PRIEST = { name = "Shadow Word: Death", ids = { 32379 }, school = 6, mask = 32 },
     WARLOCK = { name = "Shadowburn", ids = { 18871, 18870, 18869, 18868, 18867, 17877 }, school = 6, mask = 32 },
 }
@@ -320,6 +326,55 @@ end
 
 local tally = {}
 local atSend = {}
+-- Zero-GC ring buffer of recent Forever target hits in the ability's school (UNIT_COMBAT CRITICAL flag stays readable).
+local hitAt, hitCrit, hitHead = {}, {}, 0
+
+local function onTargetHit(action, flag, school)
+    if ns.Retail or not ability or isSecret(action) or action ~= "WOUND" then return end
+    if isSecret(school) or school ~= (ability.info.mask or 1) then return end
+    local crit
+    if not isSecret(flag) then
+        if flag == "GLANCING" then return end
+        crit = flag == "CRITICAL"
+    end
+    hitHead = (hitHead % HIT_RING) + 1
+    hitAt[hitHead] = GetTime()
+    hitCrit[hitHead] = crit
+end
+
+-- Whether the cast that succeeded at `at` crit, from the hit nearest to it (true/false), or nil when unclear/unseen.
+local function critOfCastAt(at)
+    local nearestIdx, nearestDist, window, parts = nil, nil, {}, {}
+    for step = 1, HIT_RING do
+        local i = ((hitHead + step - 1) % HIT_RING) + 1
+        local t = hitAt[i]
+        if t then
+            local offset = t - at
+            if offset >= -OUTCOME_LOOKBACK and offset <= OUTCOME_DELAY then
+                window[#window + 1] = i
+                local c = hitCrit[i]
+                parts[#parts + 1] = string.format("%+.2f%s", offset, c == nil and " ?" or c and " crit" or "")
+                local dist = math.abs(offset)
+                if not nearestIdx or dist < nearestDist then nearestIdx, nearestDist = i, dist end
+            end
+        end
+    end
+    local seen = #parts > 0 and table.concat(parts, ", ") or "none"
+    if not nearestIdx or hitCrit[nearestIdx] == nil then return nil, seen end
+    local nearestCrit = hitCrit[nearestIdx]
+    for _, j in ipairs(window) do
+        if j ~= nearestIdx and hitCrit[j] ~= nearestCrit
+            and math.abs(hitAt[j] - at) - nearestDist < CRIT_SEPARATION then
+            return nil, seen
+        end
+    end
+    return nearestCrit, seen
+end
+
+local function critMultiplier(info)
+    if info.melee then return MELEE_CRIT_MULTIPLIER end
+    return (ns.Retail or (BIT.IsRetail and BIT.IsRetail())) and 2 or SPELL_CRIT_MULTIPLIER
+end
 
 local function isAbilitySpell(spellID)
     if not ability or isSecret(spellID) or type(spellID) ~= "number" then return false end
@@ -340,7 +395,8 @@ local function onCastSucceeded(castGUID, spellID)
     if not isAbilitySpell(spellID) then return end
     local sent = not isSecret(castGUID) and type(castGUID) == "string" and atSend[castGUID]
     if sent then atSend[castGUID] = nil end
-    local finisher = ability.info.finisher
+    local info = ability.info
+    local finisher = info.finisher
     local low, high, perPower = hitOf(spellID, sent and sent.points)
     if not low then return end
     local execID = ability.spellID
@@ -348,13 +404,46 @@ local function onCastSucceeded(castGUID, spellID)
     tally[execID] = t
     t.casts = t.casts + 1
     local extra = sent and sent.extra
-    if perPower > 0 and not extra then
-        t.unclear = (POWER_NAMES[ability.info.power] or "power") .. " wasn't readable at a cast"
-    elseif finisher and not (sent and sent.pointsRead and sent.points and sent.points > 0) then
+    -- Rage/energy unreadable at send (Forever hides it in combat): count none, as estimate() does, rather than
+    -- skipping the fight. Finishers still require readable combo points (counted ones can undercount).
+    if finisher and not (sent and sent.pointsRead and sent.points and sent.points > 0) then
         t.unclear = "combo points weren't readable at a cast (counted ones can be too few)"
     end
-    local bonus = sent and sent.bonus or (talentBonus(ability.info))
-    t.expected = t.expected + ((low + high) / 2 + perPower * (extra or 0)) * bonus
+    local bonus = sent and sent.bonus or (talentBonus(info))
+    local castExpected = ((low + high) / 2 + perPower * (extra or 0)) * bonus
+    t.expected = t.expected + castExpected
+    if not ns.Retail and C_Timer and type(C_Timer.After) == "function" then
+        local at, name = GetTime(), ability.name
+        local had = finisher and sent and sent.pointsRead and sent.points and sent.points > 1 and sent.points
+        local mult = critMultiplier(info)
+        C_Timer.After(OUTCOME_DELAY, function()
+            if had then
+                local nowCP = type(ns.liveApiComboPoints) == "function" and ns.liveApiComboPoints() or nil
+                if nowCP and nowCP >= had then
+                    t.casts = t.casts - 1
+                    t.expected = t.expected - castExpected
+                    t.missed = (t.missed or 0) + 1
+                    trace(string.format("EXEC %s missed (still %d combo points): left out of learning", name, nowCP))
+                    return
+                end
+            end
+            local crit, seen = critOfCastAt(at)
+            if crit == nil then
+                if info.projectile and seen == "none" then
+                    trace(string.format("EXEC %s: projectile still in flight (hits none), falling back to crit chance", name))
+                    return
+                end
+                t.critUnclear = (t.critUnclear or 0) + 1
+                t.unclear = t.unclear or "a cast's crit couldn't be told from the hits around it"
+                trace(string.format("EXEC %s: crit or not unclear (hits %s), this fight won't be learned from", name, seen))
+                return
+            end
+            t.knownBase = (t.knownBase or 0) + castExpected
+            t.knownWithCrits = (t.knownWithCrits or 0) + castExpected * (crit and mult or 1)
+            if crit then t.crits = (t.crits or 0) + 1 else t.normals = (t.normals or 0) + 1 end
+            trace(string.format("EXEC %s %s (hits %s)", name, crit and "crit" or "hit, no crit", seen))
+        end)
+    end
 end
 
 local function critFactor(info)
@@ -364,8 +453,7 @@ local function critFactor(info)
     else
         chance = readable("number", GetSpellCritChance, info.school)
     end
-    local spellMult = (BIT.IsRetail and BIT.IsRetail()) and 2 or SPELL_CRIT_MULTIPLIER
-    local multiplier = info.melee and MELEE_CRIT_MULTIPLIER or spellMult
+    local multiplier = critMultiplier(info)
     return 1 + math.max(0, math.min(100, chance or 0)) / 100 * (multiplier - 1), chance
 end
 
@@ -397,24 +485,31 @@ local function learn(totalsOrSpells, counted)
         local total = totals[spellID]
         if t.unclear then
             trace(string.format("EXEC LEARN %s skipped: %s", name, t.unclear))
+        elseif t.casts <= 0 then
+            trace(string.format("EXEC LEARN %s skipped: every cast missed", name))
         elseif not total or total <= 0 then
             trace(string.format("EXEC LEARN %s skipped: no damage meter total (%d cast(s), all missed?)", name,
                 t.casts))
         else
             local factor, chance = critFactor(ability and ability.info or {})
-            local ratio = total / factor / t.expected
+            local knownBase = t.knownBase or 0
+            local denom = (t.knownWithCrits or 0) + math.max(0, t.expected - knownBase) * factor
+            local ratio = denom > 0 and (total / denom) or 0
             if ratio < LEARN_RATIO_MIN or ratio > LEARN_RATIO_MAX then
                 trace(string.format("EXEC LEARN %s skipped: meter %d over %d cast(s) is %.2fx the tooltip", name,
                     total, t.casts, ratio))
             else
                 local old = db.execRatios[spellID]
-                local weight = old and math.min(old.weight or 0, LEARN_WEIGHT_CAP) or 0
-                local blended = ((old and old.ratio or 0) * weight + ratio * t.casts) / (weight + t.casts)
+                local base, weight = 1, LEARN_PRIOR_WEIGHT
+                if old then base, weight = old.ratio or 1, math.min(old.weight or 0, LEARN_WEIGHT_CAP) end
+                local blended = (base * weight + ratio * t.casts) / (weight + t.casts)
                 db.execRatios[spellID] = { ratio = math.floor(blended * 1000 + 0.5) / 1000, weight = weight + t.casts }
                 learned = learned + 1
-                trace(string.format("EXEC LEARN %s: meter %d over %d cast(s), crit %s%% (x%.2f) = %.2fx the "
-                    .. "tooltip, saved %.3f", name, total, t.casts, chance and string.format("%.1f", chance) or "?",
-                    factor, ratio, db.execRatios[spellID].ratio))
+                trace(string.format("EXEC LEARN %s: meter %d over %d cast(s)%s, %d crit, %d not, %d unclear "
+                    .. "(at %s%%, x%.2f) = %.2fx the tooltip, saved %.3f", name, total, t.casts,
+                    t.missed and string.format(" (%d missed, left out)", t.missed) or "", t.crits or 0,
+                    t.normals or 0, t.critUnclear or 0, chance and string.format("%.1f", chance) or "?", factor,
+                    ratio, db.execRatios[spellID].ratio))
             end
         end
     end
@@ -688,6 +783,7 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+if not ns.Retail then events:RegisterUnitEvent("UNIT_COMBAT", "target") end
 events:SetScript("OnEvent", function(self, event, ...)
     if ns.off then
         self:UnregisterAllEvents()
@@ -698,7 +794,16 @@ events:SetScript("OnEvent", function(self, event, ...)
     end
     db = ns.db
     if not db then return end
-    if event == "PLAYER_LOGIN" or event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+    if event == "UNIT_COMBAT" then
+        local _, action, flag, _, school = ...
+        onTargetHit(action, flag, school)
+    elseif event == "PLAYER_LOGIN" or event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+        if not ns.Retail and (db.execLearnVersion or 1) < LEARN_VERSION then
+            if db.execRatios and next(db.execRatios) then
+                trace("EXEC learned ratios forgotten once: crits are now read cast by cast")
+            end
+            db.execRatios, db.execLearnVersion = {}, LEARN_VERSION
+        end
         updateAbility()
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, _, castGUID, spellID = ...

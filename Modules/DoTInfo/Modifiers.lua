@@ -414,6 +414,7 @@ local TALENT_LIST = {
     { name = "Fire Power",           class = "MAGE",    ids = { 11124 },   perRank = 0.01, maxRank = 3, kind = "count", school = FIRE_SCHOOL, cap = 4 },
     { name = "Shadow and Flame",     class = "WARLOCK", ids = { 426316 },  perRank = 0.04, maxRank = 5, kind = "buff", duration = 20, triggers = SHADOW_FLAME_TRIGGERS },
     { name = "Improved Kidney Shot", class = "ROGUE",   ids = { 14174 },   perRank = 0.05, maxRank = 2, kind = "amp" },
+    { name = "Lacerating Strikes",   class = "HUNTER",  ids = { 1310536 }, perRank = 0,    maxRank = 1, kind = "trigger" },
 }
 local TALENT_BY_NAME = {}
 for _, def in ipairs(TALENT_LIST) do TALENT_BY_NAME[def.name] = def end
@@ -663,8 +664,11 @@ function Talents.StatusLines()
             any = true
             local rank, how = talentRank(def)
             local pct = rank and rank > 0 and (math.min(rank, def.maxRank) * def.perRank * 100) or 0
-            lines[#lines + 1] = string.format("  %s: %s/%d (%s, +%.0f%%)", def.name,
-                rank ~= nil and tostring(rank) or "?", def.maxRank, tostring(how or "unknown"), pct)
+            local suffix = def.perRank > 0
+                and string.format("%s, +%.0f%%", tostring(how or "unknown"), pct)
+                or tostring(how or "unknown")
+            lines[#lines + 1] = string.format("  %s: %s/%d (%s)", def.name,
+                rank ~= nil and tostring(rank) or "?", def.maxRank, suffix)
         end
     end
     if not any then lines[#lines + 1] = "  (no dynamic DoT talents for this class)" end
