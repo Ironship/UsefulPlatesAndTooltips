@@ -192,9 +192,9 @@ local function visitLayerChildren(depth, ok, ...)
 end
 visitLayerNode = function(frame, depth)
   if type(frame) ~= "table" then return end
+  if frame == layerState.skip or (BIT.OwnOverlays and BIT.OwnOverlays[frame]) then return end
   layerState.visited = layerState.visited + 1
   if layerState.visited > layerState.maxFrames then return end
-  if frame == layerState.skip or (BIT.OwnOverlays and BIT.OwnOverlays[frame]) then return end
   if depth > 0 and type(frame.IsShown) == "function" then
     local okShown, isShown = pcall(frame.IsShown, frame)
     if okShown and not isSecret(isShown) and isShown == false then return end
@@ -205,7 +205,8 @@ visitLayerNode = function(frame, depth)
   end
   local okS, strata = pcall(frame.GetFrameStrata, frame)
   local okL, level = pcall(frame.GetFrameLevel, frame)
-  if okS and okL and not isSecret(strata) and not isSecret(level)
+  if not okS or not okL then return end
+  if not isSecret(strata) and not isSecret(level)
       and type(strata) == "string" and type(level) == "number" then
     local rank, topRank = STRATA_RANK[strata] or 0, STRATA_RANK[layerState.topStrata] or 0
     if rank > topRank then
@@ -213,7 +214,7 @@ visitLayerNode = function(frame, depth)
     elseif rank == topRank and level > layerState.topLevel then
       layerState.topLevel = level
     end
-  else
+  elseif isSecret(strata) or isSecret(level) then
     layerState.sawSecret = true
   end
   if depth < 6 and type(frame.GetChildren) == "function" then
@@ -368,6 +369,7 @@ BIT.ClearArray = clearArray
 BIT.PlayerClass = playerClass
 BIT.STRATA_RANK = STRATA_RANK
 BIT.TopLayer = topLayer
+BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
 BIT.SettingsChanged = settingsChanged
 BIT.SpellCost = spellCost
 BIT.SpellCostOfType = spellCostOfType

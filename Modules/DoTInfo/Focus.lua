@@ -60,51 +60,9 @@ local SLOW_LAYER_MS = 10
 -- and counting them pulled it out of the focus frame's layer. Edit Mode keeps a hidden selection frame (MEDIUM,
 -- level 1000) under every Blizzard unit frame whose own art is LOW, and the marker followed it into the strata of the
 -- world map, above the map's art.
-local topLayer = function(root)
+local function topLayer(root)
     if BIT.TopLayer then return BIT.TopLayer(root, MAX_LAYER_FRAMES) end
     return "BACKGROUND", 0, 0, false
-end
-if not BIT.TopLayer then
-    local bestStrata, bestLevel, visited, sawSecret
-    local visit
-    local function visitChildren(depth, okC, ...)
-        if not okC then return end
-        local n = select("#", ...)
-        for i = 1, n do
-            if visited > MAX_LAYER_FRAMES then break end
-            visit(select(i, ...), depth + 1)
-        end
-    end
-    visit = function(frame, depth)
-        if type(frame) ~= "table" then return end
-        visited = visited + 1
-        if visited > MAX_LAYER_FRAMES then return end
-        if BIT.OwnOverlays and BIT.OwnOverlays[frame] then return end
-        if depth > 0 then
-            local okShown, isShown = pcall(frame.IsShown, frame)
-            if okShown and not isSecret(isShown) and isShown == false then return end
-        end
-        local okS, strata = pcall(frame.GetFrameStrata, frame)
-        local okL, level = pcall(frame.GetFrameLevel, frame)
-        if okS and okL and not isSecret(strata) and not isSecret(level) and type(level) == "number" then
-            local rank, bestRank = STRATA_RANK[strata] or 0, STRATA_RANK[bestStrata] or 0
-            if rank > bestRank then
-                bestStrata, bestLevel = strata, level
-            elseif rank == bestRank and level > bestLevel then
-                bestLevel = level
-            end
-        else
-            sawSecret = true
-        end
-        if depth < 6 and type(frame.GetChildren) == "function" then
-            visitChildren(depth, pcall(frame.GetChildren, frame))
-        end
-    end
-    topLayer = function(root)
-        bestStrata, bestLevel, visited, sawSecret = "BACKGROUND", 0, 0, false
-        visit(root, 0)
-        return bestStrata, bestLevel, visited, sawSecret
-    end
 end
 
 -- The frame that holds `bar`: its topmost ancestor below UIParent.
@@ -133,19 +91,21 @@ local function updateLayering(w, bar, now)
             ns.trace(string.format("SLOW focus layer check (logged once): %s frames, %.1f ms",
                 capped and ("over " .. MAX_LAYER_FRAMES .. " (stopped there)") or tostring(visited), ms or -1))
         end
-        if ok and BIT.Frames and BIT.Frames.BlizzardFloor then
-            strata, level = BIT.Frames.BlizzardFloor(root, strata, level)
-        end
-        if ok and sawSecret then
-            -- Secret strata/levels in Forever cannot be compared (DoesItDie PR #56): add a safe margin above them.
-            if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
-            level = math.min(level + 1000, MAX_LEVEL - 12)
-        end
-        if ok and (strata ~= topStrata or level ~= topLevel) then
-            topStrata, topLevel = strata, level
-            if ns.trace then
-                ns.trace(string.format("LAYER focus frame top is %s/%d%s; focus marker placed above it", strata, level,
-                    sawSecret and " (secret layer margin)" or ""))
+        if ok and strata then
+            if BIT.Frames and BIT.Frames.BlizzardFloor then
+                strata, level = BIT.Frames.BlizzardFloor(root, strata, level)
+            end
+            if sawSecret then
+                -- Secret strata/levels in Forever cannot be compared (DoesItDie PR #56): add a safe margin above them.
+                if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
+                level = math.min(level + 1000, MAX_LEVEL - 12)
+            end
+            if strata ~= topStrata or level ~= topLevel then
+                topStrata, topLevel = strata, level
+                if ns.trace then
+                    ns.trace(string.format("LAYER focus frame top is %s/%d%s; focus marker placed above it", strata, level,
+                        sawSecret and " (secret layer margin)" or ""))
+                end
             end
         end
     end

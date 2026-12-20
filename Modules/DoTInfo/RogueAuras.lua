@@ -45,6 +45,10 @@ local function usable(object)
     return true
 end
 
+local function markOwnOverlay(frame)
+    if frame and BIT.OwnOverlays then BIT.OwnOverlays[frame] = true end
+end
+
 local function targetHealthBarOf(parent)
     local main = parent.TargetFrameContent and parent.TargetFrameContent.TargetFrameContentMain
     return (main and main.HealthBarsContainer and main.HealthBarsContainer.HealthBar)
@@ -645,6 +649,7 @@ local function createNativeDamage(entry, spec, config, signature)
                 bar:SetStatusBarColor(0, 0, 0, 0)
                 bar:SetMinMaxValues(0, 1)
                 bar:SetValue(0)
+                markOwnOverlay(bar)
                 entry[key] = bar
             end
         end
@@ -664,6 +669,7 @@ local function createNativeDamage(entry, spec, config, signature)
             end
         end
         container = CreateFrame("AuraContainer", nil, entry.parent, "CustomAuraContainerTemplate")
+        markOwnOverlay(container)
         container:SetSize(1, 1)
         container:SetPoint("BOTTOMLEFT", entry.bar, "TOPLEFT", 0, 4)
         if forever then
@@ -959,6 +965,7 @@ local function create(parent, bar, onPlate)
     local container
     local ok = pcall(function()
         container = CreateFrame("AuraContainer", nil, parent, "CustomAuraContainerTemplate")
+        markOwnOverlay(container)
         assert(type(container.AddAuraGroup) == "function" and type(container.SetUnit) == "function"
             and type(container.SetEnabled) == "function" and type(container.UpdateAllAuras) == "function")
         container:SetSize(1, 1)
