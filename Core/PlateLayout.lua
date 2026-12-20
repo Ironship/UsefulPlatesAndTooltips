@@ -269,6 +269,28 @@ function Plate.BarInset(bar)
   return top, bottom
 end
 
+-- Vertical top/bottom insets (in `bar`'s coordinate space) for a marker covering `heightPct`% (25..100)
+-- of the bar's visible height, anchored at `anchor` ("bottom", "top", or "center").
+-- Falls back to the full visible bar when heightPct >= 100 or bar:GetHeight() is unreadable/secret.
+function Plate.MarkerInsets(bar, heightPct, anchor)
+  local top, bottom = Plate.BarInset(bar)
+  local pct = type(heightPct) == "number" and heightPct or 100
+  if pct >= 100 or type(bar) ~= "table" then return top, bottom end
+  if pct < 25 then pct = 25 end
+  local barH = read(bar.GetHeight, bar)
+  if type(barH) ~= "number" or barH <= 0 or barH >= math.huge then return top, bottom end
+  local visibleH = barH - top - bottom
+  if visibleH <= 0 then return top, bottom end
+  local trim = visibleH * (1 - pct / 100)
+  if anchor == "top" then
+    return top, bottom + trim
+  elseif anchor == "center" then
+    local half = trim * 0.5
+    return top + half, bottom + half
+  end
+  return top + trim, bottom
+end
+
 local function readBarInsetBody(bar)
   -- The settings previews' mock bars (Core/Preview.lua) say so themselves: their parent is the whole mock frame, not a
   -- container with a mask of the bar's width, so the measurement below finds nothing.

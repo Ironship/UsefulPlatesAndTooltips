@@ -80,8 +80,10 @@ function Crit.SheetChance(school)
     return Crit.sheet[index] or 0
 end
 
-function Crit.Multiplier(school)
-    return school == PHYSICAL_SCHOOL and Crit.physicalMultiplier or Crit.spellMultiplier
+function Crit.Multiplier(school, name)
+    local base = school == PHYSICAL_SCHOOL and Crit.physicalMultiplier or Crit.spellMultiplier
+    local bonus = name and ns.Talents and ns.Talents.CritBonus and ns.Talents.CritBonus(name) or 0
+    return bonus > 0 and (1 + (base - 1) * (1 + bonus)) or base
 end
 
 -- Empirical crit rate (0-1) for `name`, smoothed toward the character sheet's crit chance.
@@ -115,7 +117,7 @@ end
 function Crit.Factor(dot)
     local db = ns.db
     if not db or not db.countCrits or not dot then return 1 end
-    return 1 + Crit.Rate(dot.name, dot.school) * (Crit.Multiplier(dot.school) - 1)
+    return 1 + Crit.Rate(dot.name, dot.school) * (Crit.Multiplier(dot.school, dot.name) - 1)
 end
 
 function Crit.Reset()
@@ -409,12 +411,24 @@ local TALENT_CASTS = {
     ["Arcane Power"] = { class = "MAGE", spellID = 12042, bonus = 0.30, duration = 15, magic = true },
     ["Death Wish"]   = { class = "WARRIOR", spellID = 12292, bonus = 0.20, duration = 30, school = PHYSICAL_SCHOOL },
 }
+local PANDEMIC_SPELLS = {
+    ["Corruption"] = true, ["Bane of Agony"] = true, ["Curse of Agony"] = true,
+    ["Bane of Doom"] = true, ["Curse of Doom"] = true, ["Siphon Life"] = true,
+    ["Drain Life"] = true, ["Drain Soul"] = true, ["Wrack"] = true,
+}
+local RUIN_SPELLS = { ["Immolate"] = true, ["Shadowflame"] = true }
+local VENGEANCE_SPELLS = { ["Moonfire"] = true, ["Insect Swarm"] = true, ["Entangling Roots"] = true }
+local ELE_FURY_SPELLS = { ["Flame Shock"] = true }
 local TALENT_LIST = {
     { name = "Rend and Tear",        class = "DRUID",   ids = { 1223246 }, perRank = 0.03, maxRank = 5, kind = "bleeding" },
     { name = "Fire Power",           class = "MAGE",    ids = { 11124 },   perRank = 0.01, maxRank = 3, kind = "count", school = FIRE_SCHOOL, cap = 4 },
     { name = "Shadow and Flame",     class = "WARLOCK", ids = { 426316 },  perRank = 0.04, maxRank = 5, kind = "buff", duration = 20, triggers = SHADOW_FLAME_TRIGGERS },
     { name = "Improved Kidney Shot", class = "ROGUE",   ids = { 14174 },   perRank = 0.05, maxRank = 2, kind = "amp" },
     { name = "Lacerating Strikes",   class = "HUNTER",  ids = { 1310536 }, perRank = 0,    maxRank = 1, kind = "trigger" },
+    { name = "Pandemic",             class = "WARLOCK", ids = { 427712 },  byRank = { 0.33, 0.67, 1.0 }, maxRank = 3, kind = "critBonus", spells = PANDEMIC_SPELLS },
+    { name = "Ruin",                 class = "WARLOCK", ids = { 17959 },   perRank = 0.20,               maxRank = 5, kind = "critBonus", spells = RUIN_SPELLS },
+    { name = "Vengeance",            class = "DRUID",   ids = { 16909 },   perRank = 0.20,               maxRank = 5, kind = "critBonus", spells = VENGEANCE_SPELLS },
+    { name = "Elemental Fury",       class = "SHAMAN",  ids = { 16089 },   perRank = 0.20,               maxRank = 5, kind = "critBonus", spells = ELE_FURY_SPELLS },
 }
 local TALENT_BY_NAME = {}
 for _, def in ipairs(TALENT_LIST) do TALENT_BY_NAME[def.name] = def end
@@ -428,6 +442,10 @@ if ns.registerNameTable then
     ns.registerNameTable(TALENT_CASTS)
     ns.registerNameTable(DRUID_BLEED_NAMES)
     ns.registerNameTable(MAGE_FIRE_DOT_NAMES)
+    ns.registerNameTable(PANDEMIC_SPELLS)
+    ns.registerNameTable(RUIN_SPELLS)
+    ns.registerNameTable(VENGEANCE_SPELLS)
+    ns.registerNameTable(ELE_FURY_SPELLS)
 end
 
 local activeBuffs = {} -- [slot] = { name, factor, school, magic, expiresAt }
@@ -445,12 +463,30 @@ function Talents.RankOf(name)
     return talentRank(TALENT_BY_NAME[name])
 end
 
+local function rankBonus(def, rank)
+    if not def or not rank or rank <= 0 then return 0 end
+    local clamped = math.min(rank, def.maxRank or rank)
+    if def.byRank then return def.byRank[math.min(clamped, #def.byRank)] or 0 end
+    return clamped * (def.perRank or 0)
+end
+
 function Talents.BonusOf(name)
     local def = TALENT_BY_NAME[name]
     if not def then return 0 end
-    local rank = talentRank(def)
-    if not rank or rank <= 0 then return 0 end
-    return math.min(rank, def.maxRank) * def.perRank
+    return rankBonus(def, talentRank(def))
+end
+
+function Talents.CritBonus(name)
+    if ns.Retail or not name then return 0 end
+    local class = playerClass()
+    if not class then return 0 end
+    local total = 0
+    for _, def in ipairs(TALENT_LIST) do
+        if def.kind == "critBonus" and def.class == class and def.spells and def.spells[name] then
+            total = total + rankBonus(def, talentRank(def))
+        end
+    end
+    return total
 end
 
 -- PR #93 safe one-time migration helper for Rend and Tear:
@@ -663,8 +699,8 @@ function Talents.StatusLines()
         if def.class == class then
             any = true
             local rank, how = talentRank(def)
-            local pct = rank and rank > 0 and (math.min(rank, def.maxRank) * def.perRank * 100) or 0
-            local suffix = def.perRank > 0
+            local pct = rankBonus(def, rank) * 100
+            local suffix = ((def.perRank or 0) > 0 or def.byRank ~= nil)
                 and string.format("%s, +%.0f%%", tostring(how or "unknown"), pct)
                 or tostring(how or "unknown")
             lines[#lines + 1] = string.format("  %s: %s/%d (%s)", def.name,

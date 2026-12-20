@@ -190,6 +190,8 @@ local DEFAULTS = {
     fillColor = "red",
     fillOpacity = 100,
     fillDirection = "auto", -- auto follows the health bar (mirrored unit frames fill right to left)
+    markerHeight = 100,
+    markerAnchor = "bottom",
     dotColors = "each",
     segmentDividers = true,
     hideOverkill = false, -- clip the DoT overlay at current health while preserving kill icon & numbers
@@ -243,6 +245,8 @@ local DEFAULTS = {
     plateIcon = "skull2d",
     plateDotColors = "each",
     plateFillDirection = "auto",
+    plateMarkerHeight = 100,
+    plateMarkerAnchor = "bottom",
     plateFillTexture = "stripes",
     plateFillColor = "red",
     plateFillOpacity = 80,
@@ -2948,7 +2952,7 @@ local APPEARANCE_KEYS = {
     "showMarkers", "targetMarkers", "skullIcon", "skullSize", "skullPosition", "skullPulse", "skullOffsetX", "skullOffsetY",
     "swingKill", "hideOverkill",
     "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes",
-    "fillTexture", "fillColor", "fillOpacity", "dotColors",
+    "fillTexture", "fillColor", "fillOpacity", "dotColors", "markerHeight", "markerAnchor",
     "outlineStyle", "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "pulseOutline",
     "showLabel", "labelSize", "labelColor", "labelPosition",
 }
@@ -3060,6 +3064,7 @@ local function applyAppearance()
         appliedSignature = applied
     end
     ns._applyMarkerDirection(reverse)
+    ns.anchorMarker()
 
     -- Skull
     local size = db.skullSize
@@ -3093,8 +3098,8 @@ local function applyAppearance()
     if scrolling then
         fillTex:Hide()
         fx.scrollingStripes:ClearAllPoints()
-        fx.scrollingStripes:SetPoint("TOPLEFT", healthBar, "TOPLEFT", -CFG.STRIPE_SCROLL_PERIOD * 2, 0)
-        fx.scrollingStripes:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+        fx.scrollingStripes:SetPoint("TOPLEFT", remainingBar, "TOPLEFT", -CFG.STRIPE_SCROLL_PERIOD * 2, 0)
+        fx.scrollingStripes:SetPoint("BOTTOMRIGHT", remainingBar, "BOTTOMRIGHT")
         fx.scrollingStripes:SetVertexColor(colorOf(db.fillColor, db.fillOpacity))
         fx.scrollingStripes:Show()
         fx.stripeScroll:Play()
@@ -3174,8 +3179,8 @@ local function applyAppearance()
     fx.shineSweep:Stop()
     if db.showShine and healthBar then
         fx.shine:ClearAllPoints()
-        fx.shine:SetPoint("TOPRIGHT", healthBar, "TOPLEFT")
-        fx.shine:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMLEFT")
+        fx.shine:SetPoint("TOPRIGHT", remainingBar, "TOPLEFT")
+        fx.shine:SetPoint("BOTTOMRIGHT", remainingBar, "BOTTOMLEFT")
         fx.shineMove:SetOffset(healthBarWidth() + CFG.SHINE_WIDTH, 0)
         fx.shineMove:SetStartDelay(math.max(0, db.shineInterval - CFG.SHINE_DURATION))
         fx.shine:Show()
@@ -3416,15 +3421,24 @@ end
 function ns.anchorMarker()
     if not healthBar then return end
     local top, bottom = 0, 0
-    if BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(healthBar) end
-    if ns._anchoredBar == healthBar and ns._anchoredTop == top and ns._anchoredBottom == bottom then return end
-    ns._anchoredBar, ns._anchoredTop, ns._anchoredBottom = healthBar, top, bottom
+    if BIT.Plate and BIT.Plate.MarkerInsets then
+        top, bottom = BIT.Plate.MarkerInsets(healthBar, db and db.markerHeight, db and db.markerAnchor)
+    elseif BIT.Plate and BIT.Plate.BarInset then
+        top, bottom = BIT.Plate.BarInset(healthBar)
+    end
+    local barScale = BIT.SafeCall(healthBar.GetEffectiveScale, healthBar)
+    local ownScale = BIT.SafeCall(remainingBar.GetEffectiveScale, remainingBar)
+    local ratio = (type(barScale) == "number" and barScale > 0 and barScale < math.huge
+        and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
+        and (barScale / ownScale) or 1
+    if ns._anchoredBar == healthBar and ns._anchoredTop == top and ns._anchoredBottom == bottom and ns._anchoredRatio == ratio then return end
+    ns._anchoredBar, ns._anchoredTop, ns._anchoredBottom, ns._anchoredRatio = healthBar, top, bottom, ratio
     remainingBar:ClearAllPoints()
     if top == 0 and bottom == 0 then
         remainingBar:SetAllPoints(healthBar)
     else
-        remainingBar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, -top)
-        remainingBar:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, bottom)
+        remainingBar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, -top * ratio)
+        remainingBar:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, bottom * ratio)
     end
 end
 
@@ -3906,6 +3920,7 @@ ns.DEFAULTS = DEFAULTS
 ns.lists = {
     colors = COLOR_PRESETS, icons = SKULL_ICONS, fills = FILL_STYLES, outlines = OUTLINE_STYLES,
     dashLengths = DASH_LENGTHS, labelPositions = LABEL_POSITIONS, dotColors = DOT_COLOR_MODES, waitModes = WAIT_MODES,
+    markerAnchors = { { id = "bottom", label = "Bottom" }, { id = "top", label = "Top" }, { id = "center", label = "Center" } },
 }
 ns.refresh = safeRefresh
 ns.playFlash = playFlash

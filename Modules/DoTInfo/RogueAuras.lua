@@ -589,20 +589,31 @@ local function poisonConfig(entry, spec)
     return config
 end
 
--- Lays a native segment's geometry bar over the bar the player sees: the HealthBar frame, or, where that is taller
--- (Blizzard's Camelot frames: 3 above and 2 below its container), the container's top and bottom, as the plain markers
--- do. A segment over the whole frame stuck out above and below the bar and made its outline flicker. Retail keeps its
--- own placement. Returns the inset used, to be looked at again later.
-local function fitToBar(entry, geometry)
+-- Shared vertical fit helper: computes top/bottom insets (visible bar inset + markerHeight/markerAnchor)
+-- and effective-scale ratio between entry.bar and geometry.
+local function barFit(entry, geometry)
     local top, bottom = 0, 0
-    if forever and BIT.Plate and BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(entry.bar) end
+    local db = ns.db
+    local heightPct = db and (entry.onPlate and db.plateMarkerHeight or db.markerHeight) or 100
+    local anchor = db and (entry.onPlate and db.plateMarkerAnchor or db.markerAnchor) or "bottom"
+    if BIT.Plate and BIT.Plate.MarkerInsets then
+        top, bottom = BIT.Plate.MarkerInsets(entry.bar, heightPct, anchor)
+    elseif forever and BIT.Plate and BIT.Plate.BarInset then
+        top, bottom = BIT.Plate.BarInset(entry.bar)
+    end
     local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
     local ownScale = ask(geometry.GetEffectiveScale, geometry)
-    local ratio = 1
-    if type(barScale) == "number" and barScale > 0 and barScale < math.huge
-        and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then
-        ratio = barScale / ownScale
-    end
+    local ratio = (type(barScale) == "number" and barScale > 0 and barScale < math.huge
+        and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
+        and (barScale / ownScale) or 1
+    return top, bottom, ratio
+end
+
+-- Lays a native segment's geometry bar over the bar the player sees: the HealthBar frame, or, where that is taller
+-- (Blizzard's Camelot frames: 3 above and 2 below its container), the container's top and bottom, plus any reduced
+-- marker height/vertical position setting. Returns the inset used, to be looked at again later.
+local function fitToBar(entry, geometry)
+    local top, bottom, ratio = barFit(entry, geometry)
     geometry:ClearAllPoints()
     if top == 0 and bottom == 0 then
         geometry:SetAllPoints(entry.bar)
@@ -659,14 +670,12 @@ local function createNativeDamage(entry, spec, config, signature)
         insetTop, insetBottom, insetRatio = 0, 0, 1
         lane = forever and ((spec.gated == true and not gateReplace()) or (not spec.gated and ns.db.nativeShowAll == true))
         local rowTop = -(LANE_GAP + (spec.gated and 1 or 0) * (LANE_HEIGHT + LANE_GAP))
-        if forever then -- Retail's bars are only ever placed when they are made
-            for _, geometry in ipairs({ scale, base }) do
-                if lane then
-                    geometry:ClearAllPoints()
-                    geometry:SetPoint("TOPLEFT", entry.bar, "BOTTOMLEFT", 0, rowTop)
-                    geometry:SetPoint("BOTTOMRIGHT", entry.bar, "BOTTOMRIGHT", 0, rowTop - LANE_HEIGHT)
-                else insetTop, insetBottom, insetRatio = fitToBar(entry, geometry) end
-            end
+        for _, geometry in ipairs({ scale, base }) do
+            if lane then
+                geometry:ClearAllPoints()
+                geometry:SetPoint("TOPLEFT", entry.bar, "BOTTOMLEFT", 0, rowTop)
+                geometry:SetPoint("BOTTOMRIGHT", entry.bar, "BOTTOMRIGHT", 0, rowTop - LANE_HEIGHT)
+            else insetTop, insetBottom, insetRatio = fitToBar(entry, geometry) end
         end
         container = CreateFrame("AuraContainer", nil, entry.parent, "CustomAuraContainerTemplate")
         markOwnOverlay(container)
@@ -692,7 +701,7 @@ local function createNativeDamage(entry, spec, config, signature)
                     button:SetPoint("BOTTOMRIGHT", scale:GetStatusBarTexture(), "BOTTOMRIGHT")
                     local clip = CreateFrame("Frame", nil, button, "DisableUntrustedLayoutScriptsTemplate")
                     local padding = (config.glowSize or 0) + (config.outlineThickness or 1)
-                    local frame = forever and base or entry.bar -- Forever: the fitted bar (the lane, or the visible bar)
+                    local frame = base
                     clip:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, padding)
                     clip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, -padding)
                     clip:SetClipsChildren(true)
@@ -923,14 +932,9 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
         local maximum = UnitHealthMax(unit)
         damage.scale:SetMinMaxValues(0, maximum)
         damage.base:SetMinMaxValues(0, maximum)
-        if forever and not damage.lane and BIT.Plate and BIT.Plate.BarInset then
-            -- The frame may not have been laid out when the segment was made: the inset is asked again (cached 1 s).
-            local top, bottom = BIT.Plate.BarInset(entry.bar)
-            local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
-            local ownScale = ask(damage.base.GetEffectiveScale, damage.base)
-            local ratio = (type(barScale) == "number" and barScale > 0 and barScale < math.huge
-                and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
-                and (barScale / ownScale) or 1
+        if not damage.lane then
+            -- The frame may not have been laid out when the segment was made, or markerHeight/markerAnchor changed.
+            local top, bottom, ratio = barFit(entry, damage.base)
             if top ~= damage.insetTop or bottom ~= damage.insetBottom or ratio ~= damage.insetRatio then
                 damage.insetTop, damage.insetBottom, damage.insetRatio = fitToBar(entry, damage.base)
                 if not damage.width then damage.scale:SetAllPoints(damage.base) end
@@ -951,7 +955,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
                 damage.scale:SetPoint("TOPLEFT", damage.base:GetStatusBarTexture(), "TOPRIGHT")
                 damage.scale:SetPoint("BOTTOMLEFT", damage.base:GetStatusBarTexture(), "BOTTOMRIGHT")
                 damage.scale:SetWidth(width)
-            else damage.scale:SetAllPoints((forever or damage.lane) and damage.base or entry.bar) end
+            else damage.scale:SetAllPoints(damage.base) end
             damage.width, damage.offset = width, nil
         end
     end

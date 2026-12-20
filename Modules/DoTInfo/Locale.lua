@@ -37,6 +37,7 @@ end
 -- Frostfire Bolt is Forever's own spell with no known ID: it relies on the names tables of the language files.
 L.SPELL_IDS = {
     ["Corruption"] = 172, ["Shadow Word: Pain"] = 589,
+    ["Immolate"] = 348, ["Bane of Doom"] = 603, ["Moonfire"] = 8921, ["Flame Shock"] = 8050, ["Shadowflame"] = 426320,
     ["Insect Swarm"] = 5570, ["Curse of Agony"] = 980, ["Fireball"] = 133, ["Pyroblast"] = 11366,
     ["Amplify Curse"] = 18288, ["Curse of Weakness"] = 702, ["Curse of Exhaustion"] = 18223, -- Core.lua, ns.AMPLIFY_USES
     ["Curse of the Elements"] = 1311677, ["Curse of Recklessness"] = 704, ["Curse of Tongues"] = 1714,

@@ -114,9 +114,15 @@ local function fitMarker(w)
     local ownOK, ownScale = pcall(w.marker.GetEffectiveScale, w.marker)
     if ok and barOK and ownOK and positiveGeometry(width) and positiveGeometry(height)
         and positiveGeometry(barScale) and positiveGeometry(ownScale) then
-        -- the visible bar, where it is smaller than the HealthBar frame (Blizzard's Camelot frames; 0, 0 anywhere else)
+        -- the visible bar, where it is smaller than the HealthBar frame (Blizzard's Camelot frames; 0, 0 anywhere else),
+        -- plus any reduced marker height / vertical position setting.
         local top, bottom = 0, 0
-        if BIT.Plate.BarInset then top, bottom = BIT.Plate.BarInset(bar) end
+        local db = ns.db
+        if BIT.Plate.MarkerInsets then
+            top, bottom = BIT.Plate.MarkerInsets(bar, db and db.plateMarkerHeight, db and db.plateMarkerAnchor)
+        elseif BIT.Plate.BarInset then
+            top, bottom = BIT.Plate.BarInset(bar)
+        end
         local ratio = barScale / ownScale
         width, height = width * ratio, (height - top - bottom) * ratio
         local offset = -top * ratio
@@ -238,7 +244,7 @@ local STYLE_KEYS = {
     "plateFillTexture", "plateFillColor", "plateFillOpacity", "plateDotColors", "plateOutlineStyle",
     "plateDashLength", "plateOutlineThickness", "plateOutlineColor", "plateOutlineOpacity", "plateIcon",
     "nameplateIconSize", "nameplateIconPosition", "plateIconOffsetX", "plateIconOffsetY", "plateFillDirection",
-    "swingKill", "hideOverkill",
+    "swingKill", "hideOverkill", "plateMarkerHeight", "plateMarkerAnchor",
 }
 
 -- Pushes the look settings onto one plate's widgets when any of them changed since the last time.
@@ -256,6 +262,7 @@ local function applyStyle(w, db)
         if not applied then return end
         w.signature = applied
     end
+    fitMarker(w)
     if ns._clipToHealth then ns._clipToHealth(w.clip, w.marker, w.healthBar, db.hideOverkill, reverse) end
 
     if type(w.marker.SetReverseFill) == "function" then w.marker:SetReverseFill(reverse) end

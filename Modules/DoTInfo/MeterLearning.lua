@@ -255,7 +255,7 @@ function Learn.FromMeter(totals, counted)
         end
       end
       -- Subtract crits so the learned tick size stays the normal (non-crit) average.
-      local extra = (ns.Crit and ns.Crit.Multiplier(t.school) or 1.5) - 1
+      local extra = (ns.Crit and ns.Crit.Multiplier(t.school, t.name) or 1.5) - 1
       local unknownRate = (t.unknownFactors or 0) > 0 and ns.Crit and ns.Crit.Rate(t.name, t.school) or 0
       local critFactors = (t.critFactors or 0) + (t.unknownFactors or 0) * unknownRate
       local ratio = total / (direct + t.descTick * (t.factors + critFactors * extra))

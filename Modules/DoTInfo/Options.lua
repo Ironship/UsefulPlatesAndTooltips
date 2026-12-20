@@ -427,6 +427,7 @@ local function copyMarkerStyleToPlates()
     settings.plateOutlineStyle, settings.plateDashLength = settings.outlineStyle, settings.dashLength
     settings.plateOutlineThickness = math.min(settings.outlineThickness, 3)
     settings.plateOutlineColor, settings.plateOutlineOpacity = settings.outlineColor, settings.outlineOpacity
+    settings.plateMarkerHeight, settings.plateMarkerAnchor = settings.markerHeight, settings.markerAnchor
 end
 
 local function applyPreset(preset)
@@ -534,6 +535,11 @@ local function buildTabs()
     marker:choice("fillDirection", "Fill direction", lists.plateFillDirections, { tooltip = "Which end of the "
         .. "target health bar the marker starts from. Follow health bar turns it around on a mirrored bar that "
         .. "drains the other way; choose Right to left if your unit frame addon is not recognized." })
+    marker:slider("markerHeight", "Marker height", 25, 100, 5, { suffix = "%",
+        tooltip = "Portion of the target health bar's height the marker covers. Lower values leave part of the health bar uncovered." })
+    marker:choice("markerAnchor", "Vertical position", lists.markerAnchors,
+        { enabledIf = function(s) return (s.markerHeight or 100) < 100 end,
+          tooltip = "Where the reduced-height marker sits on the target health bar." })
     marker:checkbox("segmentDividers", "Show dividers between DoTs", { enabledIf = perDot })
     marker:checkbox("hideOverkill", "Hide overkill damage", { tooltip = "Clips the DoT overlay at the enemy's current "
         .. "health on the target frame, focus frame and nameplates, so lethal DoTs don't extend past remaining health. "
@@ -600,6 +606,11 @@ local function buildTabs()
     plates:choice("plateFillDirection", "Fill direction", lists.plateFillDirections, { enabledIf = platesOn })
     plates:choice("plateFillColor", "Fill color", lists.colors, { enabledIf = plateSingle })
     plates:slider("plateFillOpacity", "Fill opacity", 0, 100, 5, { suffix = "%", enabledIf = platesOn })
+    plates:slider("plateMarkerHeight", "Marker height", 25, 100, 5, { suffix = "%", enabledIf = platesOn,
+        tooltip = "Portion of the nameplate and focus health bar's height the marker covers." })
+    plates:choice("plateMarkerAnchor", "Vertical position", lists.markerAnchors,
+        { enabledIf = function(s) return platesOn(s) and (s.plateMarkerHeight or 100) < 100 end,
+          tooltip = "Where the reduced-height marker sits on nameplates and the focus frame." })
     plates:header("OUTLINE")
     plates:choice("plateOutlineStyle", "Outline", lists.outlines, { enabledIf = platesOn })
     plates:choice("plateDashLength", "Dash length", lists.dashLengths,
@@ -655,8 +666,9 @@ local function buildTabs()
         end, { tooltip = "The skull means estimated damage exceeds health. It is a prediction, not a confirmed kill." })
     else
         behavior:checkbox("countCrits", "Count crits", { tooltip = "Raises remaining-damage estimates by your "
-            .. "observed DoT crit rate (blended with your character sheet). Off by default so the kill icon stays "
-            .. "conservative; tick learning always excludes crits." })
+            .. "observed DoT crit rate (blended with your character sheet) and Forever DoT crit-bonus talents "
+            .. "(Pandemic, Ruin, Vengeance, Elemental Fury), which are also factored into tick learning. Off by default "
+            .. "so the kill icon stays conservative; tick learning always excludes crits." })
         behavior:action("Learned tick sizes", "View", function() ns.toggleTickViewer() end, { tooltip = "What each of "
             .. "your DoTs really ticks for, learned from earlier casts and used instead of the tooltip's number. "
             .. "You can also type /dotinfo ticks." })
