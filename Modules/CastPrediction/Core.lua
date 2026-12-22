@@ -1650,6 +1650,7 @@ function ns.setDisplayHost(host)
     skullAnchor = host and (host.portrait or host.layerFrame) or nil
     targetHost = host and host.layerFrame or nil
     appliedSignature = nil
+    marker._geoHost = nil
     -- attach() parents the clip to the target bar, hidden with no target: the preview's own mock bar
     -- would then show no fill. Back on UIParent here; attach() moves it again once the preview ends.
     if host and markerClip:GetParent() ~= UIParent then pcall(markerClip.SetParent, markerClip, UIParent) end
@@ -1698,11 +1699,10 @@ local function attach()
                 if not ok then trace("ATTACH marker parent change failed") end
             end
         end
-        marker:ClearAllPoints()
-        marker:SetAllPoints(healthBar)
     end
     positionKill()
     appliedSignature = nil
+    marker._geoHost = nil
     ns._layerDirty = true
     return healthBar ~= nil
 end
@@ -1735,6 +1735,7 @@ local function updateLayering(now)
     if healthBar and not previewHost and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
         local parent = markerClip.GetParent and markerClip:GetParent()
         if parent ~= healthBar and pcall(markerClip.SetParent, markerClip, healthBar) then
+            marker._geoHost = nil
             ns._layerDirty = true
         end
     end
@@ -2203,6 +2204,7 @@ local function drawFrameWidgets(w, entry, now)
     if not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
         local okParent, parent = pcall(w.clip.GetParent, w.clip)
         if okParent and parent ~= bar and pcall(w.clip.SetParent, w.clip, bar) then
+            w.marker._geoHost = nil
             w.layerDirty = true
         end
     end
@@ -2343,8 +2345,6 @@ local function createPlateWidgets(plate, healthBar)
     w.marker = CreateFrame("StatusBar", nil, w.clip)
     w.marker:SetStatusBarTexture(WHITE)
     w.marker:SetStatusBarColor(0, 0, 0, 0)
-    w.marker:SetPoint("TOPLEFT", healthBar, "TOPLEFT")
-    w.marker:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
     w.span = w.marker:GetStatusBarTexture()
     w.fill = w.marker:CreateTexture(nil, "ARTWORK")
     w.fill:SetPoint("TOPLEFT", w.span, "TOPLEFT")
@@ -2500,13 +2500,12 @@ local function widgetsFor(plate, healthBar)
         if w.host ~= host then
             w.host = host
             w.clip:SetParent(host)
+            w.marker._geoHost = nil
             w.iconWindow:SetParent(host)
         end
         if w.healthBar ~= healthBar then
             w.healthBar = healthBar
-            w.marker:ClearAllPoints()
-            w.marker:SetPoint("TOPLEFT", healthBar, "TOPLEFT")
-            w.marker:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT")
+            w.marker._geoHost = nil
             w.signature = nil
         end
         return w
