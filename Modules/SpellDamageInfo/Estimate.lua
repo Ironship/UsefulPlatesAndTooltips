@@ -118,9 +118,31 @@ local function applyPair(view, parsed, castTime, coef, directPart, periodicPart,
   end
 end
 
-function Estimate.Apply(parsed, castTime, damageBonus, healBonus, coef)
+local DOWNRANK_GRACE = 17
+local DOWNRANK_STEP_PCT = 5
+local DOWNRANK_FLOOR_PCT = 10
+
+-- WoW: Forever downranking share for spell/healing power: full bonus for 0..17 levels after
+-- learning a rank, -5% per level from 18 onward, down to a 10% floor at 35+ levels.
+function Estimate.DownrankShare(spellLevel, playerLevel)
+  if type(spellLevel) ~= "number" or type(playerLevel) ~= "number" then return 1 end
+  if spellLevel ~= spellLevel or playerLevel ~= playerLevel then return 1 end
+  if spellLevel <= 0 or playerLevel <= 0 or spellLevel == math.huge or playerLevel == math.huge then return 1 end
+  local over = playerLevel - DOWNRANK_GRACE - spellLevel
+  if over <= 0 then return 1 end
+  local pct = 100 - over * DOWNRANK_STEP_PCT
+  if pct < DOWNRANK_FLOOR_PCT then pct = DOWNRANK_FLOOR_PCT end
+  return pct / 100
+end
+
+function Estimate.Apply(parsed, castTime, damageBonus, healBonus, coef, downrankShare)
   if not parsed then return nil end
   local view = { school = parsed.school, estimated = false }
+  local scale = (type(downrankShare) == "number" and downrankShare > 0 and downrankShare < 1) and downrankShare or nil
+  if scale then
+    if type(damageBonus) == "number" then damageBonus = damageBonus * scale end
+    if type(healBonus) == "number" then healBonus = healBonus * scale end
+  end
 
   applyPair(view, parsed, castTime, coef, parsed.direct, parsed.dot, damageBonus, "direct", "dot", "d", "o")
   -- A transfer's two ends must stay equal (Drain Life damages and heals the same amount):
@@ -135,6 +157,7 @@ function Estimate.Apply(parsed, castTime, damageBonus, healBonus, coef)
   -- are (a pet transfer's cost in healthCost, a transfer's flag beside its two ends)
   view.healthCost, view.petHeal, view.hp5, view.transfer = parsed.healthCost, parsed.petHeal, parsed.hp5, parsed.transfer
   view.healTargets = parsed.healTargets
+  if scale and view.estimated then view.downrankShare = scale end
   return view
 end
 

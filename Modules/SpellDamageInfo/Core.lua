@@ -407,7 +407,35 @@ end
 
 -- Last readable spell power by school index (2..7) and for healing. In combat the client may
 -- return secret values; then the last value read out of combat stays in use.
-local bonus = { damage = {}, heal = nil }
+local bonus = { damage = {}, heal = nil, level = nil, levelPin = nil }
+
+local function readPlayerLevel()
+  if type(UnitLevel) == "function" then
+    local ok, v = pcall(UnitLevel, "player")
+    if ok and not isSecret(v) and type(v) == "number" and v > 0 and v == v and v < math.huge then
+      if bonus.levelPin then
+        if v >= bonus.levelPin then
+          bonus.levelPin = nil
+          bonus.level = v
+        else
+          bonus.level = bonus.levelPin
+        end
+      else
+        bonus.level = v
+      end
+    end
+  end
+  return bonus.level
+end
+
+-- WoW: Forever's level-gap downranking share for spell/healing power (1 on Classic Era / Retail).
+function ns.DownrankShareFor(spellID)
+  if coefficientClient() ~= "forever" or type(spellID) ~= "number" then return 1 end
+  local levels = ns.SpellLevels and ns.SpellLevels.forever
+  local spellLevel = levels and levels[spellID]
+  if not spellLevel then return 1 end
+  return Estimate.DownrankShare(spellLevel, readPlayerLevel())
+end
 
 local function readHealingBonus()
   if type(GetSpellBonusHealing) == "function" then
@@ -425,6 +453,7 @@ local function readBonus()
     end
   end
   readHealingBonus()
+  readPlayerLevel()
 end
 
 -- The player's weapons and the stats the weapon abilities need, as the client reports them:
@@ -801,14 +830,14 @@ end
 -- otherwise. A totem or trap (false there) shows the description's own number, as a pet's spell
 -- does. noBonus: a chance effect; the cast time rule would give it a share of spell power it does
 -- not get, so without the tables' share for what it triggers it shows the description's number.
-local function withEstimate(parsed, spellID, pet, castTime, noBonus)
+local function withEstimate(parsed, spellID, pet, castTime, noBonus, downrankID)
   -- (a tick without a duration is the description's own figure: no spell power added to a number of unknown share)
   if pet or not db.estimate or isRetail() or parsed.tickOnly then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
   local coef = spellCoefficients(spellID)
   if coef == false or (noBonus and not coef) then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
   if parsed.hits and not coef then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
   if castTime == nil then castTime = getCastTime(spellID) end
-  return applyTalents(Estimate.Apply(parsed, castTime, Estimate.DamageBonus(parsed.school, bonus.damage), bonus.heal, coef), spellID, pet)
+  return applyTalents(Estimate.Apply(parsed, castTime, Estimate.DamageBonus(parsed.school, bonus.damage), bonus.heal, coef, ns.DownrankShareFor(downrankID or spellID)), spellID, pet)
 end
 
 local function percentHealView(parsed)
@@ -871,7 +900,11 @@ local function specialView(s, spellID, pet, noBonus)
       end
       local share = BIT.AbsorbShares and BIT.AbsorbShares[spellID]
       if db.estimate and share and type(bonus.heal) == "number" and bonus.heal > 0 then
-        amount = amount + bonus.heal * share
+        local dr = ns.DownrankShareFor(spellID)
+        local added = bonus.heal * share * dr
+        amount = amount + added
+        return { absorb = amount, absorbAdded = added > 0 and added or nil,
+          downrankShare = (added > 0 and dr < 1) and dr or nil }
       end
     end
     return { absorb = amount }
@@ -929,7 +962,7 @@ local function judgementView(pet)
   if not sealID then return nil end
   local seal = getEntry(sealID)
   if not seal or not seal.judgement then return nil end
-  local view = withEstimate(seal.judgement, nil, false, 0)
+  local view = withEstimate(seal.judgement, nil, false, 0, nil, sealID)
   if view then view.fromSeal, view.castTime = spellName(sealID) or tostring(sealID), 0 end
   return view
 end
@@ -957,6 +990,7 @@ function ns.Compute(spellID, pet)
     if view and entry.special.healPercent and entry.parsed then
       local damage = withEstimate(entry.parsed, spellID, pet, nil, proc)
       view.direct, view.dot, view.school = damage.direct, damage.dot, damage.school
+      view.downrankShare = damage.downrankShare
       view.percentSelfHeal = damage.direct ~= nil or damage.dot ~= nil
     end
   elseif show == "parsed" then
@@ -968,7 +1002,11 @@ function ns.Compute(spellID, pet)
   -- (specialWins), so carry its amount on the view for the lines that show it.
   if view and not view.absorb and entry.special and (entry.special.absorb or entry.special.absorbPercent) then
     local absorbed = specialView(entry.special, spellID, pet, proc)
-    if absorbed and absorbed.absorb then view.absorb = absorbed.absorb end
+    if absorbed and absorbed.absorb then
+      view.absorb = absorbed.absorb
+      view.absorbAdded = absorbed.absorbAdded
+      if not view.downrankShare then view.downrankShare = absorbed.downrankShare end
+    end
   end
   -- the cast time the per-second number divides by ("dps" on the buttons); an unreadable one counts as an instant cast
   if view and db.button == "dps" and not view.weapon and view.castTime == nil then
@@ -1037,7 +1075,7 @@ function ns.ComputeHot(spellID)
   if isRetail() or coef == false then
     view = Estimate.Apply(parsed, nil, nil, nil)
   else
-    view = Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef)
+    view = Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
   end
   if view then view = applyTalents(view, spellID, false) end
   return view and view.hot, spellName(spellID)
@@ -1600,7 +1638,7 @@ local frame = CreateFrame("Frame")
 
 local UPDATE_EVENTS = {
   "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
-  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PET_BAR_UPDATE", "PET_BAR_UPDATE_USABLE",
+  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PET_BAR_UPDATE", "PET_BAR_UPDATE_USABLE",
   -- an item's data can arrive after its button was drawn (a consumable dragged onto a
   -- bar): paint the numbers again once it is here
   "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
@@ -1672,6 +1710,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   elseif event == "PLAYER_TARGET_CHANGED" then
     readTargetSpeed()
     if ns.RefreshFinishers then ns.RefreshFinishers() end
+  elseif event == "PLAYER_LEVEL_UP" then
+    if not isSecret(arg1) and type(arg1) == "number" and arg1 > 0 and arg1 == arg1 and arg1 < math.huge then
+      bonus.level = arg1
+      bonus.levelPin = arg1
+    end
+    ns.Refresh()
   elseif event == "COMBO_POINTS" or event == "COMBO_TARGET_CHANGED" then
     if not isSecret(arg1) then if ns.RefreshFinishers then ns.RefreshFinishers() end end
   elseif event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER" then

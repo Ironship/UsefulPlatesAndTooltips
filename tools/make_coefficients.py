@@ -26,6 +26,12 @@ listed spell that comes from such a link (Forever's Flamestrike burn, Holy Nova'
 It also writes ns.FormSpeeds: for a spell that shifts into a form, that form's own swing time
 (SpellShapeshiftForm.CombatRoundTime: Cat Form 1.0, Bear and Dire Bear Form 2.5 sec).
 
+It also writes ns.SpellLevels.forever: for WoW: Forever, the level each ranked spell is learned
+(SpellLevels.BaseLevel, or SpellLevel when BaseLevel is 0 and MaxLevel > 1 or SpellLevel > 1),
+used for Forever's dynamic level-gap downranking penalty. Single-rank level-scaling spells
+(BaseLevel = 0, SpellLevel <= 1, MaxLevel <= 1) are omitted so they are not penalized. Classic Era
+is omitted because its static sub-20 penalty is already baked into SpellCoefficients.era.
+
 Adapted from Ironship/SpellDamageInfo's tools/make_coefficients.py to write this module's file
 (Modules/SpellDamageInfo/SpellCoefficients.lua, UsefulPlatesAndTooltips namespace, no test fixtures).
 """
@@ -44,7 +50,7 @@ OUT = root / "Modules" / "SpellDamageInfo" / "SpellCoefficients.lua"
 IDS = root / "Modules" / "SpellDamageInfo" / "SpellIDs.lua"
 FOREVER = "1.60.1.71427"
 ERA = "1.15.9.71313"
-TABLES = ("SpellEffect", "SpellMisc", "SpellDuration", "SpellItemEnchantment", "SpellName", "SpellShapeshiftForm")
+TABLES = ("SpellEffect", "SpellMisc", "SpellDuration", "SpellItemEnchantment", "SpellName", "SpellShapeshiftForm", "SpellLevels")
 
 # Effects and auras that carry damage or healing
 DIRECT_DAMAGE = {2, 9, 62}          # school damage, health leech, power burn (Mana Burn)
@@ -105,6 +111,19 @@ class Client:
         self.enchants = {r["ID"]: r for r in rows("SpellItemEnchantment", build)}
         self.names = {int(r["ID"]): r["Name_lang"] for r in rows("SpellName", build)}
         self.round_time = {r["ID"]: int(r["CombatRoundTime"]) for r in rows("SpellShapeshiftForm", build)}
+        self.levels = {}
+        for r in rows("SpellLevels", build):
+            if r["DifficultyID"] == "0":
+                bl = int(r["BaseLevel"] or 0)
+                sl = int(r["SpellLevel"] or 0)
+                ml = int(r["MaxLevel"] or 0)
+                # Prefer BaseLevel (e.g. Holy Light 1313352 has BaseLevel=60 while SpellLevel=50).
+                # Ranked spells with BaseLevel=0 carry SpellLevel alongside MaxLevel>1 or SpellLevel>1
+                # (e.g. Renew 425268-425277). Skip single-rank level-scaling spells (BaseLevel=0,
+                # SpellLevel<=1, MaxLevel<=1, e.g. Circle of Healing, Nourish, Living Bomb).
+                lvl = bl if bl > 0 else (sl if (ml > 1 or sl > 1) else 0)
+                if lvl > 0:
+                    self.levels[int(r["SpellID"])] = lvl
 
     def form_speed(self, sid):
         """The swing time of the form a shapeshift spell turns into (Cat Form 1.0), in seconds, or None."""
@@ -259,6 +278,18 @@ def main():
         lines.append(f"  {key} = {{ " + ", ".join(speeds) + " },")
     lines.append("}")
     lines.append("")
+    lines.append("-- [spell id] = learned rank level on WoW: Forever (SpellLevels DB2), used for the")
+    lines.append("-- dynamic level-gap spell/healing power penalty (0-17 levels: 100%, -5%/level from 18+,")
+    lines.append("-- 10% floor at 35+). Single-rank level-scaling spells are omitted. Classic Era is omitted")
+    lines.append("-- because its static sub-20 penalty is already baked into SpellCoefficients.era.")
+    lines.append("ns.SpellLevels = {")
+    lines.append("  forever = {")
+    forever_levels = [f"[{sid}]={clients['forever'].levels[sid]}" for sid in ids if sid in clients["forever"].levels]
+    for i in range(0, len(forever_levels), 16):
+        lines.append("    " + ",".join(forever_levels[i:i + 16]) + ",")
+    lines.append("  },")
+    lines.append("}")
+    lines.append("")
     OUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
     size = OUT.stat().st_size
@@ -267,6 +298,7 @@ def main():
         print(f"{key} {client.build}: {n} ids ({n_summon} totems and traps), {n_ap} with attack power;"
               f" left to the rules (script or area trigger): {len(unlinked)}")
         print("   " + ", ".join(sorted({client.names.get(s, str(s)) for s in unlinked})))
+    print(f"SpellLevels.forever: {len(forever_levels)} ids")
     print(f"SpellCoefficients.lua: {size} bytes")
 
 

@@ -22,6 +22,7 @@ Locales.en = {
   HEAL_PERCENT_OVER = "Healing: %s%% of maximum health over %s sec",
   OVER = "%s in %s sec",
   ESTIMATE = "incl. +%s from spell power, estimate",
+  ESTIMATE_DOWNRANK = "incl. +%s from spell power, %d%% for rank, estimate",
   REDUCE_DAMAGE = "Enemy damage: %s",
   REDUCE_AP = "Enemy attack power: %s",
   AP_SHORT = "AP", -- after a reduction of attack power on the button: "-48 AP"
@@ -210,6 +211,7 @@ Locales.de = {
   HEAL_PERCENT_OVER = "Heilung: %s %% der maximalen Gesundheit \195\188ber %s Sek.",
   OVER = "%s in %s Sek.",
   ESTIMATE = "inkl. +%s durch Zaubermacht, gesch\195\164tzt",
+  ESTIMATE_DOWNRANK = "inkl. +%s durch Zaubermacht, %d %% f\195\188r Rang, gesch\195\164tzt",
   REDUCE_DAMAGE = "Schaden des Gegners: %s",
   REDUCE_AP = "Angriffskraft des Gegners: %s",
   AP_SHORT = "AK",
@@ -489,8 +491,11 @@ local function rangeText(r, L)
   return Format.Thousands(lo, L) .. "-" .. Format.Thousands(hi, L)
 end
 
-local function suffix(added, L)
+local function suffix(added, L, downrankShare)
   if added and added >= 0.5 then
+    if type(downrankShare) == "number" and downrankShare < 1 and L.ESTIMATE_DOWNRANK then
+      return " (" .. string.format(L.ESTIMATE_DOWNRANK, Format.Thousands(added, L), round(downrankShare * 100)) .. ")"
+    end
     return " (" .. string.format(L.ESTIMATE, Format.Thousands(added, L)) .. ")"
   end
   return ""
@@ -687,7 +692,7 @@ function Format.TooltipLines(view, L)
   elseif view.healMax then note = L.HEAL_MAX
   elseif view.healTargets then note = L.PER_TARGET end
   local function add(label, body, added, color)
-    lines[#lines + 1] = { label .. ": " .. body .. note .. suffix(added, L), color[1], color[2], color[3] }
+    lines[#lines + 1] = { label .. ": " .. body .. note .. suffix(added, L, view.downrankShare), color[1], color[2], color[3] }
   end
   local function periodic(p)
     return string.format(L.OVER, Format.Thousands(p.total, L), Format.Seconds(p.duration, L))
@@ -706,7 +711,7 @@ function Format.TooltipLines(view, L)
     lines[#lines + 1] = { text, HEAL_COLOR[1], HEAL_COLOR[2], HEAL_COLOR[3] }
   end
   if type(view.absorb) == "number" and view.absorb >= 0.5 then
-    lines[#lines + 1] = { string.format(L.ABSORB_LINE, Format.Thousands(view.absorb, L)), ABSORB_COLOR[1], ABSORB_COLOR[2], ABSORB_COLOR[3] }
+    lines[#lines + 1] = { string.format(L.ABSORB_LINE, Format.Thousands(view.absorb, L)) .. suffix(view.absorbAdded, L, view.downrankShare), ABSORB_COLOR[1], ABSORB_COLOR[2], ABSORB_COLOR[3] }
   end
   if view.hp5 then
     -- Demon Skin's regeneration: health per 5 sec, green like healing

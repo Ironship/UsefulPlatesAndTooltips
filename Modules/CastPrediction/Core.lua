@@ -608,7 +608,7 @@ local function buildView(spellID, channel)
                 readBonus()
                 bonus = module.Estimate.DamageBonus(j.school, bonusDamage)
             end
-            local applied = module.Estimate.Apply(j, 0, bonus, nil, nil)
+            local applied = module.Estimate.Apply(j, 0, bonus, nil, nil, module.DownrankShareFor and module.DownrankShareFor(sealID) or 1)
             local direct = applied and applied.direct
             if direct then
                 view = {
@@ -645,7 +645,7 @@ local function buildView(spellID, channel)
             -- On Retail the description's numbers already hold the player's spell power.
             -- A scripted volley has no reliable cast-time coefficient for its triggered bolts.
             if parsed.hits and not coef then bonus = nil end
-            local applied = module.Estimate.Apply(parsed, castTime, bonus, nil, coef)
+            local applied = module.Estimate.Apply(parsed, castTime, bonus, nil, coef, module.DownrankShareFor and module.DownrankShareFor(spellID) or 1)
             local direct = applied and applied.direct
             local periodic = channel and applied and applied.dot
             if direct or periodic then
@@ -2932,7 +2932,7 @@ frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 pcall(frame.RegisterUnitEvent, frame, "UNIT_POWER_UPDATE", "player")
-for _, event in ipairs({ "UNIT_AURA", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED",
+for _, event in ipairs({ "UNIT_AURA", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED",
     "SPELL_TEXT_UPDATE", "SPELL_DATA_LOAD_RESULT", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED",
     "ACTIONBAR_SLOT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
     pcall(frame.RegisterEvent, frame, event)
@@ -3028,7 +3028,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
         finisherScan.dirty = true
 
-    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_REGEN_ENABLED"
         or event == "SPELL_TEXT_UPDATE" or event == "SPELL_DATA_LOAD_RESULT" or event == "SPELLS_CHANGED"
         or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "UPDATE_SHAPESHIFT_FORM" then
         if event == "PLAYER_REGEN_ENABLED" and not previewHost then attach() end
