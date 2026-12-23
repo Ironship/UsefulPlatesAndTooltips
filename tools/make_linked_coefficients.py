@@ -1,7 +1,7 @@
 """Writes Modules/SpellDamageInfo/SpellCoefficientsLinked.lua: spell power shares for spells whose damage or healing the
 client's SpellEffect tables do not attach to the spell itself.
 
-    python tools/make_linked_coefficients.py [--build 1.60.1.71427]
+    python tools/make_linked_coefficients.py [--build 1.60.1.71619]
 
 Holy Shock, Fire Nova, Consecration, Blizzard and Rain of Fire cast a second spell (or an area trigger) that carries the
 number. The cast spell's description names it: "$25912s1 Holy damage", "${$1280346m1*8}", "${$1279976m1*$d}". This reads
@@ -42,7 +42,7 @@ def fetch(table, build):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--build", default="1.60.1.71427")
+    ap.add_argument("--build", default="1.60.1.71619")
     build = ap.parse_args().build
 
     def rows(table):

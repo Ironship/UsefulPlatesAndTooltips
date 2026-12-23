@@ -189,6 +189,58 @@ local function procSize(kind)
     return procs and procs.NativeSize and procs.NativeSize(kind) or nil
 end
 
+local function retailDotTotal(castID, spec)
+    if forever or not R.SpellDescription or not R.Parse then
+        return dotTotal({ castID }, castID, spec)
+    end
+    local ok, _, desc = pcall(R.SpellDescription, castID, function(id)
+        return ask(C_Spell and C_Spell.GetSpellName, id), ask(C_Spell and C_Spell.GetSpellDescription, id)
+    end)
+    if ok and desc then
+        local total = R.Parse(castID, desc, nil, ns.Internals and ns.Internals.parseDot)
+        if type(total) == "number" and total > 0 and total < math.huge then return total end
+    end
+    return dotTotal({ castID }, castID, spec)
+end
+
+local function primalWrathRipSize(spec)
+    local cp = (spec and type(spec.lastComboPoints) == "number" and spec.lastComboPoints >= 1) and spec.lastComboPoints or 5
+    local ripDesc = ask(C_Spell and C_Spell.GetSpellDescription, 1079)
+    if not ripDesc or not R.Parse then return nil end
+    local ripTotal, _, ripDur = R.Parse(1079, ripDesc, cp, ns.Internals and ns.Internals.parseDot)
+    if type(ripTotal) ~= "number" or type(ripDur) ~= "number" or ripTotal <= 0 or ripDur <= 0 then return nil end
+    local pwDur
+    local pwDesc = ask(C_Spell and C_Spell.GetSpellDescription, 285381)
+    if type(pwDesc) == "string" and not secret(pwDesc) then
+        local clean = pwDesc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        for pts, secs in clean:gmatch("(%d+) points?%s*:[^\n]-Rip for (%d+%.?%d*) sec") do
+            if tonumber(pts) == cp then pwDur = tonumber(secs); break end
+        end
+    end
+    if not pwDur or pwDur <= 0 then pwDur = 2 * (cp + 1) end
+    return ripTotal * (pwDur / ripDur)
+end
+
+local function specPermanent(spec)
+    return spec ~= nil and spec.isPermanent ~= nil and spec.isPermanent(spec) == true
+end
+
+local function specMaxStacks(spec)
+    if spec and type(spec.maxStacks) == "function" then
+        local v = spec.maxStacks(spec)
+        if type(v) == "number" and v >= 1 then return v end
+    elseif spec and type(spec.maxStacks) == "number" and spec.maxStacks >= 1 then
+        return spec.maxStacks
+    end
+    return MAX_STACKS
+end
+
+local function agonyMaxStacks()
+    local v = ask(C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications, 980)
+    if type(v) == "number" and v >= 4 and v == math.floor(v) then return v end
+    return known(1329241) and 12 or 8 -- 12.2.0 Pure Agony (+4 max stacks)
+end
+
 local SPECS
 if forever then
     SPECS = {
@@ -260,21 +312,123 @@ if forever then
                 [14300] = true, [14301] = true }, school = 4, covers = "nativeTraps", nameID = 13797,
                 fallback = "Immolation Trap", setting = "procDots", size = function() return procSize("trap") end },
             { key = "explosive", slot = "explosive", label = "EXPLOSIVE TRAP", school = 4, nameID = 13812,
-                fallback = "Explosive Trap", ids = { [13812] = true, [14314] = true, [14315] = true },
+                fallback = "Explosive Trap", ids = { [13812] = true, [14314] = true, [14315] = true,
+                    [1334727] = true, [1334724] = true, [1334709] = true },
                 castIDs = { 13813, 14316, 14317 }, size = function(spec) return dotTotal({ 13813, 14316, 14317 }, nil, spec) end },
             { key = "wyvern", slot = "wyvern", label = "WYVERN", ids = { [24336] = true }, school = 8,
                 covers = "nativeDelayed", nameID = 24336, fallback = "Wyvern Sting", setting = "procDots",
                 size = function() return procSize("delayed") end },
+            { key = "laceratingStrikes", slot = "laceratingStrikes", label = "LACERATING STRIKES", school = 1,
+                luaName = "Lacerating Strikes", verified = true, nameID = 1310536, fallback = "Lacerating Strikes",
+                ids = { [1310536] = true }, castIDs = { 1310536 },
+                learned = function(spec)
+                    local root = spec and spec.parent or spec
+                    if root and root.lastCastID then return true end
+                    if ns.Talents and ns.Talents.RankOf then
+                        local rank = ns.Talents.RankOf("Lacerating Strikes")
+                        if type(rank) == "number" and rank > 0 then return true end
+                    end
+                    return known(1310533)
+                end,
+                size = function(spec) return dotTotal({ 1310536 }, 1310536, spec) end },
         },
     }
 else
-    SPECS = { ROGUE = { { key = "poison", slot = "deadlyDamage", label = "POISON", ids = { [2818] = true }, school = 8,
-        familyID = 2818, nameID = 2818, fallback = "Deadly Poison", size = poisonAmount } } }
+    SPECS = {
+        ROGUE = { { key = "poison", slot = "deadlyDamage", label = "POISON", ids = { [2818] = true }, school = 8,
+            familyID = 2818, nameID = 2818, fallback = "Deadly Poison", size = poisonAmount } },
+        WARLOCK = {
+            { key = "corruption", slot = "corruption", label = "CORRUPTION", ids = { [146739] = true }, school = 32,
+                luaName = "Corruption", nameID = 172, fallback = "Corruption", spread = true,
+                learned = function() return known(172) and overrideOf(172) ~= 445468 end,
+                isPermanent = function() return known(196103) end,
+                size = function(spec) return retailDotTotal(172, spec) end },
+            { key = "wither", slot = "wither", label = "WITHER", ids = { [445474] = true }, school = 36,
+                luaName = "Wither", nameID = 445468, fallback = "Wither", spread = true,
+                learned = function() return known(445465) or known(445468) or overrideOf(172) == 445468 or overrideOf(348) == 445468 end,
+                isPermanent = function() return known(196103) end,
+                size = function(spec) return retailDotTotal(445468, spec) end },
+            { key = "agony", slot = "agony", label = "AGONY", ids = { [980] = true }, school = 32,
+                luaName = "Agony", nameID = 980, fallback = "Agony", spread = true,
+                stacked = true, stackedFromMax = true, maxStacks = agonyMaxStacks,
+                learned = function() return known(980) end,
+                size = function(spec) return retailDotTotal(980, spec) end },
+            { key = "ua", slot = "unstableAffliction", label = "UNSTABLE AFFLICTION", ids = { [1259790] = true }, school = 32,
+                luaName = "Unstable Affliction", nameID = 1259790, fallback = "Unstable Affliction", spread = true,
+                learned = function() return known(1259790) and known(1329235) end,
+                size = function(spec) return retailDotTotal(1259790, spec) end },
+        },
+        DRUID = {
+            { key = "moonfire", slot = "moonfire", label = "MOONFIRE", ids = { [164812] = true }, school = 64,
+                luaName = "Moonfire", nameID = 8921, fallback = "Moonfire", spread = true,
+                learned = function() return known(8921) and known(372567) end,
+                size = function(spec) return retailDotTotal(8921, spec) end },
+            { key = "sunfire", slot = "sunfire", label = "SUNFIRE", ids = { [164815] = true }, school = 8,
+                luaName = "Sunfire", nameID = 93402, fallback = "Sunfire", spread = true,
+                learned = function() return known(93402) end,
+                size = function(spec) return retailDotTotal(93402, spec) end },
+            { key = "rake", slot = "rake", label = "RAKE", ids = { [155722] = true }, school = 1,
+                luaName = "Rake", nameID = 1822, fallback = "Rake", spread = true,
+                learned = function() return known(1822) and known(391700) end,
+                size = function(spec) return retailDotTotal(1822, spec) end },
+            { key = "rip", slot = "rip", label = "RIP", ids = { [1079] = true }, school = 1,
+                luaName = "Rip", nameID = 1079, fallback = "Rip", spread = true,
+                learned = function() return known(1079) and known(285381) end,
+                size = primalWrathRipSize },
+        },
+        SHAMAN = {
+            { key = "flameShock", slot = "flameShock", label = "FLAME SHOCK", ids = { [188389] = true }, school = 4,
+                luaName = "Flame Shock", nameID = 188389, fallback = "Flame Shock", spread = true,
+                learned = function() return known(188389) and (known(334033) or known(470057)) end,
+                size = function(spec) return retailDotTotal(188389, spec) end },
+        },
+        DEATHKNIGHT = {
+            { key = "frostFever", slot = "frostFever", label = "FROST FEVER", ids = { [55095] = true }, school = 16,
+                luaName = "Frost Fever", nameID = 55095, fallback = "Frost Fever", spread = true,
+                learned = function() return known(49184) end,
+                size = function(spec) return retailDotTotal(55095, spec) end },
+            { key = "bloodPlague", slot = "bloodPlague", label = "BLOOD PLAGUE", ids = { [55078] = true }, school = 32,
+                luaName = "Blood Plague", nameID = 55078, fallback = "Blood Plague", spread = true,
+                learned = function() return known(50842) end,
+                size = function(spec) return retailDotTotal(55078, spec) end },
+            { key = "virulentPlague", slot = "virulentPlague", label = "VIRULENT PLAGUE", ids = { [191587] = true }, school = 32,
+                luaName = "Virulent Plague", nameID = 191587, fallback = "Virulent Plague", spread = true,
+                learned = function() return known(77575) end,
+                size = function(spec) return retailDotTotal(191587, spec) end },
+            { key = "dreadPlague", slot = "dreadPlague", label = "DREAD PLAGUE", ids = { [1240996] = true }, school = 32,
+                luaName = "Dread Plague", nameID = 1240996, fallback = "Dread Plague", spread = true,
+                learned = function() return known(77575) end,
+                size = function(spec) return retailDotTotal(1240996, spec) end },
+        },
+        MAGE = {
+            { key = "livingBomb", slot = "livingBomb", label = "LIVING BOMB", ids = { [217694] = true }, school = 4,
+                luaName = "Living Bomb", nameID = 44457, fallback = "Living Bomb", spread = true,
+                learned = function() return known(44457) end,
+                size = function(spec) return retailDotTotal(44457, spec) end },
+        },
+        HUNTER = {
+            { key = "wildfireBomb", slot = "wildfireBomb", label = "WILDFIRE BOMB", ids = { [269747] = true }, school = 4,
+                luaName = "Wildfire Bomb", nameID = 259495, fallback = "Wildfire Bomb", spread = true,
+                learned = function() return known(259495) end,
+                size = function(spec) return retailDotTotal(259495, spec) end },
+        },
+        PRIEST = {
+            { key = "vampiricTouch", slot = "vampiricTouch", label = "VAMPIRIC TOUCH", ids = { [34914] = true }, school = 32,
+                luaName = "Vampiric Touch", nameID = 34914, fallback = "Vampiric Touch", spread = true,
+                learned = function() return known(34914) and known(1227280) end,
+                size = function(spec) return retailDotTotal(34914, spec) end },
+            { key = "swp", slot = "shadowWordPain", label = "SHADOW WORD: PAIN", ids = { [589] = true }, school = 32,
+                luaName = "Shadow Word: Pain", nameID = 589, fallback = "Shadow Word: Pain", spread = true,
+                learned = function() return known(589) and known(238558) and known(1227280) end,
+                size = function(spec) return retailDotTotal(589, spec) end },
+        },
+    }
 end
 local activeSpecs = {}
 -- A spec with `learned` draws nothing, and costs no container on any plate, until you know the spell (asked once a
 -- second). Specs without it (every other class) are always available, as before.
 local function specAvailable(spec)
+    if not forever and spec.spread and ns.db and ns.db.nativeSpreadRetail == false then return false end
     if not spec.learned then return true end
     local now = GetTime()
     if not spec.learnedAt or now - spec.learnedAt >= 1 then
@@ -317,6 +471,15 @@ local GENERIC_SCHOOLS = {
     chimeral = 84, chaos = 127, astral = 72, radiant = 6, plague = 40, cosmic = 106, elemental = 28,
 }
 
+-- Forever cast spells whose target debuff uses a different spell ID than the cast in the spellbook.
+local FOREVER_AURA_MAP = {
+    [9005] = 9007, [9823] = 9824, [9827] = 9826, -- Pounce -> Pounce Bleed (R1-R3)
+}
+-- Forever spells that also apply a separate proc debuff ID under the same spell name (Nature's Grasp -> Entangling Roots).
+local FOREVER_EXTRA_AURAS = {
+    [339] = 19975, [1062] = 19974, [5195] = 19973, [5196] = 19972, [9852] = 19971, [9853] = 19970,
+}
+
 -- Experimental (setting nativeAllDots, Forever): a segment for every DoT in your spellbook that SpellDamageInfo can
 -- size, wherever Lua has no DoT of its own on that mob (the plain segment of the same name always wins).
 local GENERIC_MAX = 14
@@ -330,11 +493,36 @@ local function spellbookIDs()
         if not secret(id) and type(id) == "number" and not seen[id] then
             seen[id] = true
             ids[#ids + 1] = id
-            if ns.Retail and type(ns.Retail.AppliedDisease) == "function" then
-                local dis = ns.Retail.AppliedDisease(id)
-                if not secret(dis) and type(dis) == "number" and not seen[dis] then
-                    seen[dis] = true
-                    ids[#ids + 1] = dis
+            if ns.Retail then
+                if type(ns.Retail.AppliedDots) == "function" then
+                    local list = ns.Retail.AppliedDots(id)
+                    if list then
+                        for i = 1, #list do
+                            local dis = list[i]
+                            if not secret(dis) and type(dis) == "number" and not seen[dis] then
+                                seen[dis] = true
+                                ids[#ids + 1] = dis
+                            end
+                        end
+                    end
+                elseif type(ns.Retail.AppliedDisease) == "function" then
+                    local dis = ns.Retail.AppliedDisease(id)
+                    if not secret(dis) and type(dis) == "number" and not seen[dis] then
+                        seen[dis] = true
+                        ids[#ids + 1] = dis
+                    end
+                end
+                if type(ns.Retail.ExtraApplied) == "function" then
+                    local extras = ns.Retail.ExtraApplied(id)
+                    if extras then
+                        for i = 1, #extras do
+                            local ex = extras[i]
+                            if not secret(ex) and type(ex) == "number" and not seen[ex] then
+                                seen[ex] = true
+                                ids[#ids + 1] = ex
+                            end
+                        end
+                    end
                 end
             end
         end
@@ -408,9 +596,14 @@ local function finishGenericBuild()
     for _, group in ipairs(building.list) do
         if #specs >= GENERIC_MAX then break end
         table.sort(group.castIDs)
-        specs[#specs + 1] = { key = "g" .. group.castIDs[1], slot = "g" .. group.castIDs[1], label = group.name:upper(),
-            ids = group.ids, school = group.school, luaName = group.name, nameID = group.castIDs[1],
-            fallback = group.name, generic = true, size = function(spec) return dotTotal(group.castIDs, group.castIDs[1], spec) end }
+        local primaryID = group.castIDs[1]
+        local rConfig = not forever and ns.Retail and ns.Retail.spells and ns.Retail.spells[primaryID] or nil
+        specs[#specs + 1] = { key = "g" .. primaryID, slot = "g" .. primaryID, label = group.name:upper(),
+            ids = group.ids, school = group.school, luaName = group.name, nameID = primaryID,
+            fallback = group.name, generic = true,
+            isPermanent = (rConfig and rConfig.permanentWindow) and function() return known(196103) end or nil,
+            size = forever and function(spec) return dotTotal(group.castIDs, primaryID, spec) end
+                or function(spec) return retailDotTotal(primaryID, spec) end }
     end
     generic, combined = specs, nil
     lastBookSig = building.sig
@@ -452,26 +645,34 @@ local function advanceGeneric()
     while b.index <= #b.book do
         local id = b.book[b.index]
         b.index = b.index + 1
-        local name = ask(C_Spell and C_Spell.GetSpellName, id)
-        if type(name) == "string" and not b.covered[id] and not b.covered[name] and not ignored[name]
-            and not (ns.TRAP_DOTS and ns.TRAP_DOTS[name]) and not (ns.DELAYED_DOTS and ns.DELAYED_DOTS[name])
-            and allowedID(id) then
-            local ok, view = pcall(b.sdi.Compute, id, false)
+        local effID = (not forever and ns.Retail and ns.Retail.EffectiveSpellID and ns.Retail.EffectiveSpellID(id)) or id
+        local auraID = (not forever and ns.Retail and ns.Retail.AuraID and ns.Retail.AuraID(effID))
+            or (forever and FOREVER_AURA_MAP[effID]) or effID
+        local name = ask(C_Spell and C_Spell.GetSpellName, effID) or ask(C_Spell and C_Spell.GetSpellName, id)
+        if type(name) == "string" and not b.covered[id] and not b.covered[effID] and not b.covered[auraID] and not b.covered[name]
+            and not ignored[name] and not (ns.TRAP_DOTS and ns.TRAP_DOTS[name]) and not (ns.DELAYED_DOTS and ns.DELAYED_DOTS[name])
+            and allowedID(forever and auraID or effID) then
+            local ok, view = pcall(b.sdi.Compute, effID, false)
             local dot = ok and type(view) == "table" and not view.finisher and type(view.dot) == "table"
                 and tonumber(view.dot.total)
+            if (not dot or dot <= 0) and not forever then
+                dot = retailDotTotal(effID)
+            end
             if dot and dot > 0 then
                 local group = b.groups[name]
                 if not group then
-                    local schoolMask = type(view.school) == "number" and view.school
-                        or (type(view.school) == "string" and (GENERIC_SCHOOLS[view.school:lower()]
-                            or (ns.Internals and ns.Internals.schoolByName and ns.Internals.schoolByName[view.school:lower()])))
+                    local schoolMask = (type(view) == "table" and (type(view.school) == "number" and view.school
+                        or (type(view.school) == "string" and GENERIC_SCHOOLS[view.school:lower()])))
+                        or (ns.Internals and ns.Internals.schoolByName and ns.Internals.schoolByName[name])
                         or 1
                     group = { name = name, ids = {}, castIDs = {}, school = schoolMask }
                     b.groups[name] = group
                     b.list[#b.list + 1] = group
                 end
-                group.ids[id] = true
-                group.castIDs[#group.castIDs + 1] = id
+                group.ids[auraID] = true
+                local extraAura = forever and FOREVER_EXTRA_AURAS[effID]
+                if extraAura then group.ids[extraAura] = true end
+                group.castIDs[#group.castIDs + 1] = effID
             end
         end
         if clock() - t0 >= GENERIC_SLICE_MS then break end
@@ -538,24 +739,30 @@ local function poisonSignature(entry, spec)
     local base = baseAppearanceSig(entry.onPlate)
     local idsVer = spec.idsVersion or 0
     local stacked = spec.stacked == true
+    local maxS = stacked and specMaxStacks(spec) or 0
+    local permanent = specPermanent(spec)
     local gated = spec.gated == true
     if entry.onPlate then
         if spec._sigBasePlate == base and spec._sigIdsVerP == idsVer
-            and spec._sigStackedP == stacked and spec._sigGatedP == gated then
+            and spec._sigStackedP == stacked and spec._sigMaxSP == maxS
+            and spec._sigPermP == permanent and spec._sigGatedP == gated then
             return spec._sigPlate
         end
-        local sig = base .. "|" .. (stacked and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
-        spec._sigBasePlate, spec._sigIdsVerP, spec._sigStackedP, spec._sigGatedP, spec._sigPlate =
-            base, idsVer, stacked, gated, sig
+        local sig = base .. "|" .. (stacked and "1" or "0") .. ":" .. tostring(maxS) .. "|"
+            .. (permanent and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
+        spec._sigBasePlate, spec._sigIdsVerP, spec._sigStackedP, spec._sigMaxSP, spec._sigPermP, spec._sigGatedP, spec._sigPlate =
+            base, idsVer, stacked, maxS, permanent, gated, sig
         return sig
     end
     if spec._sigBaseUnit == base and spec._sigIdsVerU == idsVer
-        and spec._sigStackedU == stacked and spec._sigGatedU == gated then
+        and spec._sigStackedU == stacked and spec._sigMaxSU == maxS
+        and spec._sigPermU == permanent and spec._sigGatedU == gated then
         return spec._sigUnit
     end
-    local sig = base .. "|" .. (stacked and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
-    spec._sigBaseUnit, spec._sigIdsVerU, spec._sigStackedU, spec._sigGatedU, spec._sigUnit =
-        base, idsVer, stacked, gated, sig
+    local sig = base .. "|" .. (stacked and "1" or "0") .. ":" .. tostring(maxS) .. "|"
+        .. (permanent and "1" or "0") .. (gated and "1" or "0") .. tostring(idsVer)
+    spec._sigBaseUnit, spec._sigIdsVerU, spec._sigStackedU, spec._sigMaxSU, spec._sigPermU, spec._sigGatedU, spec._sigUnit =
+        base, idsVer, stacked, maxS, permanent, gated, sig
     return sig
 end
 
@@ -649,7 +856,9 @@ local function createNativeDamage(entry, spec, config, signature)
         if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " duration formatting unavailable") end
         return
     end
-    local scale, base, container, formatter, initialized, initializerError, lane, insetTop, insetBottom, insetRatio
+    local scale, base, container, formatter, staticLabel, initialized, initializerError, lane, insetTop, insetBottom, insetRatio
+    local permanent = specPermanent(spec)
+    local maxS = spec.stacked and specMaxStacks(spec) or MAX_STACKS
     local ok, err = pcall(function()
         -- This plain HP scale stays outside restricted aura buttons. Its fill supplies native geometry.
         for _, key in ipairs({ spec.key .. "Scale", spec.key .. "Base" }) do
@@ -714,7 +923,7 @@ local function createNativeDamage(entry, spec, config, signature)
                         stacks:SetAllPoints(button)
                         stacks:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                         stacks:SetStatusBarColor(0, 0, 0, 0)
-                        stacks:SetMinMaxValues(0, MAX_STACKS)
+                        stacks:SetMinMaxValues(0, maxS)
                         stacks:SetValue(0)
                         timer:SetPoint("TOPLEFT", button, "TOPLEFT")
                         timer:SetPoint("BOTTOMRIGHT", stacks:GetStatusBarTexture(), "BOTTOMRIGHT")
@@ -724,12 +933,19 @@ local function createNativeDamage(entry, spec, config, signature)
                     if ns.stylePoisonSegment then ns.stylePoisonSegment(timer, entry.bar, config) end
                     local fontSize = config.labelSize or 11
                     local rowStep = fontSize + 2
-                    if spec.gated then
-                        -- Experiment: no native timer. The segment is as long as the scale bar says (the plain DoT's
-                        -- remaining damage, from Lua) and is shown only while the aura is there: the game shows and
-                        -- hides the button, the addon never reads the aura.
+                    if spec.gated or permanent then
+                        -- Gated twin or permanent DoT (0 duration): Blizzard's SetTimerDuration renders a zero-duration
+                        -- aura empty and disables DurationTextBinding, so keep a static full bar instead.
                         timer:SetMinMaxValues(0, 1)
                         timer:SetValue(1)
+                        if permanent and not spec.gated then
+                            local label = button:CreateFontString(nil, "OVERLAY")
+                            label:SetFont("Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
+                            if ns.colorOf then label:SetTextColor(ns.colorOf(config.labelColor)) else label:SetTextColor(0.2, 1, 0.2) end
+                            local labelSlot = slotFor(entry, "labelSlots", "labelSlotCount", spec.key)
+                            label:SetPoint("BOTTOMRIGHT", entry.bar, "TOPRIGHT", -2, 2 + labelSlot * rowStep)
+                            staticLabel = label
+                        end
                     else
                     local label = button:CreateFontString(nil, "OVERLAY")
                     label:SetFont("Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
@@ -742,7 +958,7 @@ local function createNativeDamage(entry, spec, config, signature)
                         },
                     } })
                     button:SetDurationBar(timer, { direction = direction.RemainingTime })
-                    if stacks then button:SetApplicationBar(stacks, { minApplications = 0, maxApplications = MAX_STACKS }) end
+                    if stacks then button:SetApplicationBar(stacks, { minApplications = 0, maxApplications = maxS }) end
                     end
                     if config.stacksText then
                         -- The game fills this with the stack count; Lua never reads it.
@@ -770,8 +986,8 @@ local function createNativeDamage(entry, spec, config, signature)
         return
     end
     if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " damage display ready") end
-    return { container = container, scale = scale, base = base, formatter = formatter, signature = signature, spec = spec, lane = lane,
-        insetTop = insetTop, insetBottom = insetBottom, insetRatio = insetRatio }
+    return { container = container, scale = scale, base = base, formatter = formatter, staticLabel = staticLabel,
+        signature = signature, spec = spec, lane = lane, insetTop = insetTop, insetBottom = insetBottom, insetRatio = insetRatio }
 end
 
 -- Name under which plain DoTs and Nameplates.lua plans index this spec (localized for real cast spells).
@@ -782,7 +998,7 @@ local function specPlanName(spec)
         spec._planName = spec.luaName
         return spec.luaName
     end
-    if spec.castIDs and spec.nameID then
+    if (spec.castIDs or spec.spread) and spec.nameID then
         local name = ask(C_Spell and C_Spell.GetSpellName, spec.nameID)
         if name then
             spec._planName = name
@@ -854,9 +1070,10 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
         end
         return nil
     end
+    if not forever and spec.spread and ns.db and ns.db.nativeSpreadRetail == false then return nil end
     if spec.setting and ns.db[spec.setting] == false then return nil end
     local total
-    if forever or spec.generic then
+    if forever or spec.generic or spec.spread then
         -- Description and stats change slowly; the segment asks every refresh for every plate.
         local now = GetTime()
         local cached = spec.cached
@@ -867,7 +1084,7 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
         total = cached.value
     else total = spec.size and spec.size(spec) end
     if secret(total) or type(total) ~= "number" or total ~= total or total <= 0 or total >= math.huge then return nil end
-    if spec.stacked then total = total * MAX_STACKS end -- the bar's full width; no number: the stacks are hidden
+    if spec.stacked and not spec.stackedFromMax then total = total * specMaxStacks(spec) end -- full bar width; stacks are hidden
     -- Diagnostic switch (nativeShowAll): draw the native segment even where the plain DoT of the same name is shown.
     if forever and ns.db.nativeShowAll == true then return total end
     entries = entries or (ns.dotBreakdownForUnit and ns.dotBreakdownForUnit(unit))
@@ -926,6 +1143,9 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
             -- Duration text supplies 0..100 percent, unlike the timer bar's 0..1 fraction.
             threshold = 0, format = "~%.0f", components = { { div = 100 / total, step = 1 } },
         } or { threshold = 0, format = "" } })
+        if damage.staticLabel then
+            damage.staticLabel:SetText((total and label) and string.format("~%.0f", total) or "")
+        end
         damage.total, damage.label = total, label
     end
     if enabled then
@@ -1198,8 +1418,19 @@ end
 
 -- Core.lua: remember the exact spell id and full-duration total of a tracked DoT cast, independent of ProcDots'
 -- 8-cast ring and procDots toggle, and accept an unexpected Devouring Plague spell id matching its localized name.
-function R.NoteCast(spellID, name, total)
-    if not forever or secret(spellID) or type(spellID) ~= "number" then return end
+function R.NoteCast(spellID, name, total, comboPoints)
+    if secret(spellID) or type(spellID) ~= "number" then return end
+    if not forever then
+        if spellID == 285381 and type(comboPoints) == "number" and comboPoints >= 1 then
+            for _, spec in ipairs(activeSpecs) do
+                if spec.key == "rip" then
+                    spec.lastComboPoints = comboPoints
+                    spec.cached = nil
+                end
+            end
+        end
+        return
+    end
     for _, spec in ipairs(currentSpecs(wantGeneric())) do
         local matched = spec.ids and spec.ids[spellID]
         if not matched and spec.castIDs then
@@ -1281,9 +1512,24 @@ function R.StartRogueAuras()
         events:RegisterEvent("SPELLS_CHANGED")
         if not forever then pcall(events.RegisterEvent, events, "PLAYER_SPECIALIZATION_CHANGED") end
         events:SetScript("OnEvent", function(_, event, unit)
-            if event == "SPELLS_CHANGED" then rebuildGeneric = true; return end
+            if event == "SPELLS_CHANGED" then
+                rebuildGeneric = true
+                for _, spec in ipairs(activeSpecs) do
+                    spec.learnedAt, spec.cached = nil, nil
+                    if spec.twin then spec.twin.learnedAt = nil end
+                end
+                if not forever and started then update(true) end
+                return
+            end
             if event == "PLAYER_SPECIALIZATION_CHANGED" then
-                if not secret(unit) and unit == "player" then rebuildGeneric = true end
+                if not secret(unit) and unit == "player" then
+                    rebuildGeneric = true
+                    for _, spec in ipairs(activeSpecs) do
+                        spec.learnedAt, spec.cached = nil, nil
+                        if spec.twin then spec.twin.learnedAt = nil end
+                    end
+                    if not forever and started then update(true) end
+                end
                 return
             end
             if event == "ADDON_LOADED" and (secret(unit) or unit ~= "Blizzard_AuraContainer") then return end

@@ -1,7 +1,7 @@
 """Writes Modules/SpellDamageInfo/SpellCoefficients.lua: for every id in SpellIDs.lua, the share of spell power the
 client's own spell tables give it, on WoW: Forever and on Classic Era.
 
-    python tools/make_coefficients.py [--forever-build 1.60.1.71427] [--era-build 1.15.9.71313]
+    python tools/make_coefficients.py [--forever-build 1.60.1.71619] [--era-build 1.15.9.71313]
 
 The tables are wago.tools' CSVs of the client's DB2 files: SpellEffect (EffectBonusCoefficient,
 BonusCoefficientFromAP, the aura, its period and the spell it triggers), SpellMisc and SpellDuration
@@ -48,7 +48,7 @@ root = Path(__file__).resolve().parent.parent
 CACHE = root / "tools" / "db2-cache"
 OUT = root / "Modules" / "SpellDamageInfo" / "SpellCoefficients.lua"
 IDS = root / "Modules" / "SpellDamageInfo" / "SpellIDs.lua"
-FOREVER = "1.60.1.71427"
+FOREVER = "1.60.1.71619"
 ERA = "1.15.9.71313"
 TABLES = ("SpellEffect", "SpellMisc", "SpellDuration", "SpellItemEnchantment", "SpellName", "SpellShapeshiftForm", "SpellLevels")
 

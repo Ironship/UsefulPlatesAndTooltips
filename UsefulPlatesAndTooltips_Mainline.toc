@@ -1,4 +1,4 @@
-## Interface: 120100, 120105, 120107
+## Interface: 120100, 120105, 120107, 120200
 ## Title: DoesItDiePlus (Retail)
 ## Notes: Retail test build: cast/channel damage, DoT estimates, incoming heals, rogue aura icons/timers, resource sounds/markers, absorb overlays and spell damage numbers. /upt
 ## Notes-deDE: Retail-Testversion: Zauber- und Kanalschaden, DoT-Schätzungen, eingehende Heilung, Aurasymbole und Timer für Schurken, Ressourcentöne und -markierungen, Absorptionsanzeigen und Zauberschadenszahlen. /upt

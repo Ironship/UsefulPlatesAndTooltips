@@ -76,6 +76,7 @@ local function classifyAfter(after, sentence)
   if word and SCHOOL_EN[word] then return "damage", SCHOOL_EN[word] end
   if sub(s, 1, 6) == "health" then
     if find(sentence, "transfers ") then return "drain", nil end
+    if find(sentence, "drains ") and find(sentence, "from the target") then return "damage", "shadow" end
     if find(sentence, "gives ") then
       -- Health Funnel, "Gives X health to the caster's pet": the caster's own
       if (find(sentence, " pet", 1, true) or find(sentence, "pet ", 1, true) or find(sentence, "pet'", 1, true) or find(sentence, "pets", 1, true)) then return "petheal", nil end
@@ -496,7 +497,7 @@ Parser.RegisterPack("en", {
   weaponWord = "weapon damage",
   pointsMarker = "points?",
   healWords = { "^ *heals ", " heals ", " healing ", " heal ", " healed for " },
-  clauseSeparators = { ", and ", " and " },
+  clauseSeparators = { ", and ", " and ", ", plus ", " plus " },
   reduceVerbs = REDUCE_VERBS,
   -- The enemy has to be named somewhere in the sentence.
   enemyWords = { "target", "enem" },

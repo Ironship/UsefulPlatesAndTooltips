@@ -225,7 +225,8 @@ local DEFAULTS = {
     nativeShowAll = false, -- diagnostic (Forever): native segments are drawn even where a plain DoT of the same name is
     nativeStacks = true, -- Forever: the stack count of the Deadly Poison segment as a small number above the bar
     nativeAllDots = true, -- experimental (Forever): a native aura segment for every DoT you know (RogueAuras.lua)
-    nativeAllDotsRetail = false, -- experimental (Retail): native aura segments for the tracked DoTs (RogueAuras.lua)
+    nativeSpreadRetail = true, -- Retail: native aura segments for spread/AoE DoTs matched by debuff ID (RogueAuras.lua)
+    nativeAllDotsRetail = false, -- experimental (Retail): native aura segments for all tracked DoTs (RogueAuras.lua)
     deathMark = "dots", -- Forever rogue: "dots" (stored DoT damage, safe), "cap", or "off" (DeathMark.lua)
     debug = false,
     -- Accuracy
@@ -1351,22 +1352,58 @@ function ns._boostChoices(dot)
     return ns._boostOne
 end
 
+-- Apply an extra Retail DoT triggered by the same cast (e.g. Outbreak -> Dread Plague, VT + Misery -> SW:P).
+-- Field on ns to preserve Lua 5.1's 200-local headroom in Core.lua.
+function ns._applyRetailExtraDot(key, extraID, now)
+    if not key or not ns.Retail then return end
+    local ok, name, desc = pcall(ns.Retail.SpellDescription, extraID, spellNameAndDescription)
+    if not ok or isSecret(name) or not name or isSecret(desc) or IGNORED_SPELLS[name] then return end
+    local total, school, duration, statedInterval, isPermanent = ns.Retail.Parse(extraID, desc, nil, parseDot)
+    if not total then
+        if not isSecret(desc) and ns.locale.shouldLogUnread(extraID, desc) then
+            trace(string.format("NOT READ %s (id %d): %s", name, extraID, desc))
+        end
+        return
+    end
+    dotsByTarget[key] = dotsByTarget[key] or {}
+    local previous = dotsByTarget[key][name]
+    local dot = newDot(extraID, extraID, name, total, school, duration, statedInterval, now)
+    dot.targetKey = key
+    if isPermanent then
+        dot.permanent, dot.noPandemic, dot.noRefreshCue = true, true, true
+    end
+    ns.Retail.ApplyRefresh(dot, previous, now)
+    dot.segmentOrder = previous and previous.segmentOrder
+    dot.unsure = true
+    dotsByTarget[key][name] = dot
+    trace(string.format("CAST %s (id %d, extra): %d dmg over %ss, school %d, tick every %ss, from description%s",
+        name, extraID, total, duration, dot.school, dot.interval, dot.permanent and ", permanent" or ""))
+end
+
 -- Returns the target key the DoT was applied to, or nil if the cast wasn't a tracked DoT.
 local function onPlayerCast(spellID, castGUID)
     if isSecret(spellID) or type(spellID) ~= "number" then return end
+    local origSpellID = spellID
     local key = castRecipient(castGUID, spellID)
     local sent = ns._pendingForCast(castGUID, spellID)
     if sent then
         if pendingCast == sent then pendingCast = nil end
         if ns.Retail and type(sent.castGUID) == "string" then ns._retailPending[sent.castGUID] = nil end
     end
-    -- An ability that applies a listed disease (Howling Blast -> Frost Fever): the recipient
-    -- was resolved above with the casting spell; from here the disease's own id, name and
-    -- description are the DoT being tracked (its SENT snapshot is the applier's, not used).
-    local appliedDisease
+    -- An ability that applies listed DoTs (Howling Blast -> Frost Fever, Outbreak -> Virulent + Dread Plague,
+    -- Voltaic Blaze -> Flame Shock, Soul Fire -> Immolate/Wither, Death's Caress -> Blood Plague):
+    -- the recipient was resolved above with the casting spell; from here the DoT's own id, name and
+    -- description are tracked (its SENT snapshot is the applier's, not used).
+    local appliedDisease, appliedList
     if ns.Retail then
-        appliedDisease = ns.Retail.AppliedDisease(spellID)
-        if appliedDisease then spellID = appliedDisease end
+        appliedList = ns.Retail.AppliedDots and ns.Retail.AppliedDots(origSpellID) or nil
+        if appliedList and appliedList[1] then
+            appliedDisease = appliedList[1]
+            spellID = appliedDisease
+        else
+            appliedDisease = ns.Retail.AppliedDisease(origSpellID)
+            if appliedDisease then spellID = appliedDisease end
+        end
     end
     local ok, name, desc
     if ns.Retail then ok, name, desc = pcall(ns.Retail.SpellDescription, spellID, spellNameAndDescription) end
@@ -1433,9 +1470,12 @@ local function onPlayerCast(spellID, castGUID)
         trace(string.format("IGNORED %s (id %d): on the ignore list", name, spellID))
         return nil, nil, dirty
     end
-    local total, school, duration, statedInterval
-    if ns.Retail then total, school, duration, statedInterval = ns.Retail.Parse(spellID, desc, comboPoints, parseDot)
+    local total, school, duration, statedInterval, isPermanent
+    if ns.Retail then total, school, duration, statedInterval, isPermanent = ns.Retail.Parse(spellID, desc, comboPoints, parseDot)
     else total, school, duration, statedInterval = parseDot(desc, comboPoints or 1) end
+    if ns.Retail and origSpellID == 285381 and ns.Retail.NoteCast then
+        ns.Retail.NoteCast(origSpellID, name, nil, comboPoints)
+    end
     if not total then
         if not isSecret(desc) and ns.locale.shouldLogUnread(spellID, desc) then
             trace(string.format("NOT READ %s (id %d): %s", name, spellID, desc))
@@ -1493,6 +1533,9 @@ local function onPlayerCast(spellID, castGUID)
         (ns.Amps and ns.Amps.Factor(dot, now) or 1) * (ns.Talents and ns.Talents.TickFactor(dot, now) or 1)
     ) or 1
     dot.confirmationPending = not ns.Retail and ns.CONFIRM_PROJECTILE_DOTS[name] or nil
+    if ns.Retail and isPermanent then
+        dot.permanent, dot.noPandemic, dot.noRefreshCue = true, true, true
+    end
     if ns.Retail then ns.Retail.ApplyRefresh(dot, previous, now) end
     if not ns.Retail and ns.Immune then ns.Immune.CheckOnCast(dot, key, name) end
     local stacking = not ns.Retail and ns.STACKING_DOTS[name] or nil
@@ -1515,6 +1558,16 @@ local function onPlayerCast(spellID, castGUID)
         dot.verifyAt = now + ns._auraCheck.delay + (dot.travel or 0)
     end
     dotsByTarget[key][name] = dot
+    if ns.Retail then
+        if appliedList and #appliedList > 1 then
+            for i = 2, #appliedList do ns._applyRetailExtraDot(key, appliedList[i], now) end
+        end
+        local extras = ns.Retail.ExtraApplied and ns.Retail.ExtraApplied(origSpellID) or nil
+        if extras then
+            for i = 1, #extras do ns._applyRetailExtraDot(key, extras[i], now) end
+        end
+        if ns.Retail.NoteCast then ns.Retail.NoteCast(origSpellID, name, total, comboPoints) end
+    end
     lastDotCast = { key = key, name = name, dot = dot, previous = previous, at = now,
         comboRead = not ns.Retail and isFinisher and comboSource == "read" and comboPoints or nil,
         builderRead = not ns.Retail and awarded and pointsBefore or nil,
@@ -1609,31 +1662,40 @@ end
 local function onCastStart(castGUID, spellID)
     castInProgress = nil
     if not db.estimateDuringCast or isSecret(spellID) then return end
+    local applied
+    if ns.Retail and ns.Retail.AppliedDots then
+        local list = ns.Retail.AppliedDots(spellID)
+        applied = list and list[1] or nil
+    end
+    local previewID = applied or spellID
     local ok, name, desc
-    if ns.Retail then ok, name, desc = pcall(ns.Retail.SpellDescription, spellID, spellNameAndDescription) end
+    if ns.Retail then ok, name, desc = pcall(ns.Retail.SpellDescription, previewID, spellNameAndDescription) end
     if not ns.Retail then ok, name, desc = pcall(spellNameAndDescription, spellID) end
     local sent = ns._pendingForCast(castGUID, spellID)
-    if ns.Retail and sent and sent.name and sent.desc then
+    if ns.Retail and not applied and sent and sent.name and sent.desc then
         ok, name, desc = true, sent.name, sent.desc
     end
     if not ok or isSecret(name) or not name or isSecret(desc) or IGNORED_SPELLS[name] or isFinisherDescription(desc)
-        or (ns.Retail and ns.Retail.IsFinisher(spellID)) then return end
-    local total, school, duration, statedInterval
-    if ns.Retail then total, school, duration, statedInterval = ns.Retail.Parse(spellID, desc, nil, parseDot)
+        or (ns.Retail and ns.Retail.IsFinisher(previewID)) then return end
+    local total, school, duration, statedInterval, isPermanent
+    if ns.Retail then total, school, duration, statedInterval, isPermanent = ns.Retail.Parse(previewID, desc, nil, parseDot)
     else total, school, duration, statedInterval = parseDot(desc, 1) end
     if not total then return end
     local key = castRecipient(castGUID, spellID)
     if not key then return end
     local now = GetTime()
-    local dot = newDot(spellID, spellID, name, total, school, duration, statedInterval, now)
+    local dot = newDot(previewID, previewID, name, total, school, duration, statedInterval, now)
     dot.targetKey = key
+    if ns.Retail and isPermanent then
+        dot.permanent, dot.noPandemic, dot.noRefreshCue = true, true, true
+    end
     if ns.Retail then ns.Retail.ApplyRefresh(dot, dotsByTarget[key] and dotsByTarget[key][name], now) end
     local learned = not ns.Retail and db.ticks[spellID]
     dot.unsure = not learned
     dot.provisional = true
-    castInProgress = { key = key, name = name, dot = dot, spellID = spellID, startedAt = now,
+    castInProgress = { key = key, name = name, dot = dot, spellID = previewID, startedAt = now,
         castGUID = not isSecret(castGUID) and castGUID or nil }
-    trace(string.format("CASTING %s (id %d): %d dmg over %ss, per-tick %s%s", name, spellID, total, duration,
+    trace(string.format("CASTING %s (id %d): %d dmg over %ss, per-tick %s%s", name, previewID, total, duration,
         learned and ("learned " .. learned) or "from description", isWaiting(dot) and ", waiting for first tick" or ""))
     return key
 end
@@ -2360,6 +2422,31 @@ local function housekeep(now)
                 and dot.missed - (dot.missedUnseen or 0) >= CFG.MISSED_TICKS_BEFORE_DROP + 1 then
                 dots[name] = nil
                 trace("DROP " .. name .. " stopped ticking (dispelled?)")
+            elseif dot.permanent then
+                local obs = ns._unitForKey(key)
+                if obs then
+                    local okD, dead = pcall(UnitIsDeadOrGhost, obs)
+                    if okD and not isSecret(dead) and dead == true then
+                        dots[name] = nil
+                        trace("EXPIRE " .. name .. " (target dead)")
+                    else
+                        local okPC, pc = pcall(UnitAffectingCombat, "player")
+                        local okP, isPl = pcall(UnitIsPlayer, obs)
+                        local okUC, uc = pcall(UnitAffectingCombat, obs)
+                        if okPC and not isSecret(pc) and pc == false
+                            and okP and not isSecret(isPl) and isPl == false
+                            and okUC and not isSecret(uc) and uc == false then
+                            dots[name] = nil
+                            trace("EXPIRE " .. name .. " (combat ended)")
+                        end
+                    end
+                else
+                    local okPC, pc = pcall(UnitAffectingCombat, "player")
+                    if (okPC and not isSecret(pc) and pc == false) or (now - dot.appliedAt > 300) then
+                        dots[name] = nil
+                        trace("EXPIRE " .. name .. " (permanent DoT dropped)")
+                    end
+                end
             elseif now > dot.expiresAt + CFG.TICK_MATCH_WINDOW then
                 dots[name] = nil
                 trace("EXPIRE " .. name)
@@ -2526,10 +2613,13 @@ function ns.ownDots()
     for key, dots in pairs(dotsByTarget) do
         local list = {}
         for name, dot in pairs(dots) do
-            if not isWaiting(dot) and (type(dot.expiresAt) ~= "number" or now < dot.expiresAt) then
+            if not isWaiting(dot) and (dot.permanent or type(dot.expiresAt) ~= "number" or now < dot.expiresAt) then
                 local nextTickAt = dot.nextTickAt
                 local damage = remainingDamage(dot)
-                if dot.predictionOnly and type(nextTickAt) == "number" and type(dot.interval) == "number"
+                local expiresAt = dot.expiresAt
+                if dot.permanent then
+                    expiresAt = now + dot.duration
+                elseif dot.predictionOnly and type(nextTickAt) == "number" and type(dot.interval) == "number"
                     and dot.interval > 0 and type(dot.expiresAt) == "number" then
                     if nextTickAt <= now then
                         nextTickAt = nextTickAt + (math.floor((now - nextTickAt) / dot.interval) + 1) * dot.interval
@@ -2544,7 +2634,7 @@ function ns.ownDots()
                 end
                 if type(damage) == "number" and damage > 0 then
                     list[#list + 1] = { name = name, spellID = dot.spellID, school = dot.school,
-                        damage = damage, nextTickAt = nextTickAt, expiresAt = dot.expiresAt,
+                        damage = damage, nextTickAt = nextTickAt, expiresAt = expiresAt,
                         interval = dot.interval }
                 end
             end

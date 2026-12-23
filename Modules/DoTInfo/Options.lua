@@ -676,6 +676,7 @@ local function buildTabs()
             { tooltip = "Forget the tick sizes learned from earlier casts." })
     end
     if ns.Retail then
+        behavior:checkbox("nativeSpreadRetail", "Native segments for spread/AoE DoTs", { enabledIf = function(s) return s.showMarkers ~= false and (s.targetMarkers ~= false or s.nameplateMode ~= "off") end, tooltip = "Draws a native aura segment (matched by debuff ID) for DoTs that spread or hit extra enemies — such as Shared Agony, Seed of Corruption, Twin Moons, Sunfire, Double-Clawed Rake, Primal Wrath, Flame Shock, Living Bomb, Wildfire Bomb and Death Knight diseases — wherever Lua has no cast estimate on that mob. On by default on Retail." })
         behavior:checkbox("nativeAllDotsRetail", "Native segment for every DoT (experimental)", { enabledIf = function(s) return s.showMarkers ~= false and (s.targetMarkers ~= false or s.nameplateMode ~= "off") end, tooltip = "Draws a segment from the real aura (its start, time left and removal) for every tracked DoT you know, wherever Lua has no DoT of its own on that mob: other mobs and effects nothing announces. One or two extra aura frames per spell on every hostile nameplate: check /upt perf before keeping it on. Off by default on Retail." })
     end
     -- Another addon's unit frames live on the hub's Frames page (Core/FramesPage.lua): they steer every marker.
@@ -710,7 +711,7 @@ local function buildTabs()
             .. "still drop tick by tick), so a segment is shown only while the real aura is on the mob: when a mob resets "
             .. "after you run away, a DoT is dispelled or resisted, it disappears at once instead of a few seconds later. "
             .. "The addon never reads the aura. Only DoTs whose spell puts the aura on the target itself are drawn this "
-            .. "way (not Curse of Agony, Siphon Life, traps, poisons), and only with a colour per DoT (not \"One colour\"). "
+            .. "way (not traps or poisons), and only with a colour per DoT (not \"One colour\"). "
             .. "The kill icon and the damage number still use the addon's own numbers. On by default in this beta." })
         native:checkbox("nativeGate", "Aura-gated segment on the target frame (experiment)", { enabledIf = function(s) return s.showMarkers ~= false and s.nativeDots ~= false and not s.nativeGateReplace end, tooltip = "An experiment: a second thin "
             .. "row under the bar (cyan) as long as the addon's own remaining damage of a DoT it draws (so it drops tick by "

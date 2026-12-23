@@ -424,7 +424,7 @@ local TALENT_LIST = {
     { name = "Fire Power",           class = "MAGE",    ids = { 11124 },   perRank = 0.01, maxRank = 3, kind = "count", school = FIRE_SCHOOL, cap = 4 },
     { name = "Shadow and Flame",     class = "WARLOCK", ids = { 426316 },  perRank = 0.04, maxRank = 5, kind = "buff", duration = 20, triggers = SHADOW_FLAME_TRIGGERS },
     { name = "Improved Kidney Shot", class = "ROGUE",   ids = { 14174 },   perRank = 0.05, maxRank = 2, kind = "amp" },
-    { name = "Lacerating Strikes",   class = "HUNTER",  ids = { 1310536 }, perRank = 0,    maxRank = 1, kind = "trigger" },
+    { name = "Lacerating Strikes",   class = "HUNTER",  ids = { 1310533, 1310536 }, perRank = 0,    maxRank = 1, kind = "trigger" },
     { name = "Pandemic",             class = "WARLOCK", ids = { 427712 },  byRank = { 0.33, 0.67, 1.0 }, maxRank = 3, kind = "critBonus", spells = PANDEMIC_SPELLS },
     { name = "Ruin",                 class = "WARLOCK", ids = { 17959 },   perRank = 0.20,               maxRank = 5, kind = "critBonus", spells = RUIN_SPELLS },
     { name = "Vengeance",            class = "DRUID",   ids = { 16909 },   perRank = 0.20,               maxRank = 5, kind = "critBonus", spells = VENGEANCE_SPELLS },

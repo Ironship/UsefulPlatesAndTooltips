@@ -118,6 +118,7 @@ local function classifyAfter(after, sentence)
   if word and SCHOOL_DE[word] then return "damage", SCHOOL_DE[word] end
   if sub(s, 1, 10) == "gesundheit" then
     if find(sentence, "\195\188bertr\195\164gt") then return "drain", nil end
+    if find(sentence, "entzieht") and find(sentence, "ziel") then return "damage", "shadow" end
     -- "Gibt dem Begleiter ...", Forever's "Gewährt dem Begleiter ... 12 Gesundheit" (not
     -- Sentry Totem's "über 100 Gesundheit verfügt ... und Sicht ... gewährt")
     if find(sentence, "gibt ") or find(sentence, "gew\195\164hrt dem begleiter") then

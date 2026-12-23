@@ -9,38 +9,46 @@ ns.Retail = R
 
 -- Proc, ground and channel effects have no reliable recipient in a player cast event.
 R.spells = {
-    [172] = {}, [980] = {}, -- Corruption, Agony
+    [172] = { auraID = 146739, permanentWindow = 14 }, [980] = { agonyRamp = true }, -- Corruption, Agony
     [589] = {}, [34914] = {}, -- Shadow Word: Pain, Vampiric Touch
-    [8921] = {}, [93402] = {}, [1822] = {}, [1079] = { finisher = true }, -- Moonfire, Sunfire, Rake, Rip
+    [8921] = { auraID = 164812 }, [93402] = { auraID = 164815 }, [1822] = { auraID = 155722 }, [1079] = { finisher = true }, -- Moonfire, Sunfire, Rake, Rip
     [703] = {}, [1943] = { finisher = true }, -- Garrote, Rupture
     [385627] = { pandemic = false }, [360194] = { pandemic = false }, -- Kingsbane, Deathmark
-    [188389] = {}, [772] = {}, -- Flame Shock, Rend
-    [348] = {}, [335467] = {}, -- Immolate, Shadow Word: Madness: a direct hit and a DoT in one description (the last clause is read)
-    [63106] = {}, [445465] = {}, -- Siphon Life, Wither (Hellcaller's Corruption)
-    [204197] = {}, [14914] = {}, -- Purge the Wicked, Holy Fire
-    [202347] = {}, [44457] = {}, [217694] = {}, [271788] = {}, [204021] = {}, -- Stellar Flare, Living Bomb (cast 44457; 217694 variant), Serpent Sting, Fiery Brand
+    [188389] = {}, [772] = { auraID = 388539 }, -- Flame Shock, Rend
+    [348] = { auraID = 157736 }, [335467] = { pandemic = false, rolling = true }, -- Immolate, Shadow Word: Madness (direct hit + DoT; recast rolls remaining damage)
+    [63106] = {}, [445465] = { auraID = 445474, permanentWindow = 18 }, [445468] = { auraID = 445474, permanentWindow = 18 }, -- Siphon Life, Wither (passive + cast)
+    [204197] = { auraID = 204213 }, [14914] = {}, -- Purge the Wicked, Holy Fire
+    [202347] = {}, [44457] = { auraID = 217694 }, [217694] = {}, [271788] = {}, [204021] = { auraID = 207771 }, -- Stellar Flare, Living Bomb (cast 44457; 217694 variant), Serpent Sting, Fiery Brand
     -- Death knight diseases and evoker Living Flame: no Pandemic carry-over until checked in game (conservative).
-    [55095] = { pandemic = false }, [55078] = { pandemic = false }, [191587] = { pandemic = false }, -- Frost Fever, Blood Plague, Virulent Plague
+    [55095] = { pandemic = false }, [55078] = { pandemic = false }, [191587] = { pandemic = false }, [1240996] = { pandemic = false }, -- Frost Fever, Blood Plague, Virulent Plague, Dread Plague
     [361469] = { pandemic = false }, -- Living Flame (361469; 356995 is Disintegrate, a channel CastPrediction handles)
     [27243] = { pandemic = false }, -- Seed of Corruption (the over-time part only; the explosion is not counted)
-    [259495] = { pandemic = false }, -- Wildfire Bomb (primary target only, like Sunfire)
-    -- Added from the client data of 12.1.5 (SpellEffect: a periodic damage aura on the target of the cast, a description that
+    [259495] = { pandemic = false, auraID = 269747 }, -- Wildfire Bomb (primary target only, like Sunfire)
+    -- Added from the client data of 12.1.5 / 12.2.0 (SpellEffect: a periodic damage aura on the target of the cast, a description that
     -- reads "N damage over D sec"). Where a recast adds the rest to the new one or stacks, there is no Pandemic carry-over.
     [114923] = {}, -- Nether Tempest
-    [1259790] = { pandemic = false }, [466930] = { pandemic = false }, -- Unstable Affliction, Black Arrow (Dark Ranger)
-    [217200] = { pandemic = false }, [274837] = { pandemic = false }, -- Barbed Shot, Feral Frenzy
+    [1259790] = { pandemic = false, rolling = true }, [466930] = { pandemic = false, auraID = 468572 }, -- Unstable Affliction, Black Arrow (Dark Ranger)
+    [217200] = { pandemic = false, rolling = true }, [274837] = { pandemic = false, auraID = 274838 }, -- Barbed Shot, Feral Frenzy
     [376103] = { pandemic = false }, [385408] = { pandemic = false }, [207407] = { pandemic = false }, -- Radiant Spark, Sepsis, Soul Carver
 }
 
 -- Aura IDs are deliberately separate: casting a weapon coating does not poison the target.
 R.poisonSpells = { [2818] = { descriptionID = 2823 } }
 
--- Abilities that apply a listed disease to their target instead of casting it (the disease's
--- own description is the one read). Primary recipient only, like Sunfire's neighbours.
+-- Abilities that apply listed DoTs to their target instead of casting them (the DoT's
+-- own description is the one read). Primary recipient only; spread copies use native aura segments.
 R.applies = {
-    [49184] = 55095, -- Howling Blast -> Frost Fever
-    [50842] = 55078, -- Blood Boil -> Blood Plague
-    [77575] = 191587, -- Outbreak -> Virulent Plague
+    [49184] = 55095,               -- Howling Blast -> Frost Fever
+    [50842] = 55078,               -- Blood Boil -> Blood Plague
+    [195292] = 55078,              -- Death's Caress -> Blood Plague
+    [77575] = { 191587, 1240996 }, -- Outbreak -> Virulent Plague + Dread Plague (191587 first for backwards compat)
+    [470057] = 188389,             -- Voltaic Blaze -> Flame Shock
+    [6353] = 348,                  -- Soul Fire -> Immolate (overrides to Wither 445468 via GetOverrideSpell)
+}
+
+-- Spells that also apply an extra tracked DoT when a talent is known.
+R.extraApplies = {
+    [34914] = { { spellID = 589, talent = 238558 } }, -- Vampiric Touch + Misery -> Shadow Word: Pain
 }
 
 local secret = BIT.IsSecret
@@ -65,16 +73,80 @@ function R.IsFinisher(spellID)
     return base and R.spells[base].finisher
 end
 
--- The listed disease an applying ability puts on its target (R.applies), or nil.
+function R.IsKnown(id)
+    if not integer(id, 1) then return false end
+    return ask(IsPlayerSpell, id) == true or ask(IsSpellKnown, id) == true
+        or ask(IsSpellKnownOrOverridesKnown, id) == true
+end
+
+function R.EffectiveSpellID(spellID)
+    local base = R.SpellID(spellID)
+    if not base then return end
+    if C_Spell and type(C_Spell.GetOverrideSpell) == "function" then
+        local ok, override = pcall(C_Spell.GetOverrideSpell, base)
+        if ok and integer(override, 1) and R.spells[override] then return override end
+    end
+    return base
+end
+
+function R.AuraID(spellID)
+    local eff = R.EffectiveSpellID(spellID)
+    if eff and R.spells[eff] then return R.spells[eff].auraID or eff end
+end
+
+-- The first listed DoT an applying ability puts on its target (R.applies), or nil.
 function R.AppliedDisease(spellID)
     if not integer(spellID, 1) then return end
-    local disease = R.applies[spellID]
-    if not disease then
+    local entry = R.applies[spellID]
+    if not entry then
         -- The event can name an override or base id for the applier, as R.SpellID allows for casts.
         local base = ask(C_Spell and C_Spell.GetBaseSpell, spellID)
-        disease = integer(base, 1) and R.applies[base] or nil
+        entry = integer(base, 1) and R.applies[base] or nil
     end
+    local disease = type(entry) == "table" and entry[1] or entry
     if disease and R.spells[disease] then return disease end
+end
+
+-- All listed DoTs an applying ability puts on its target (R.applies), or nil.
+function R.AppliedDots(spellID)
+    if not integer(spellID, 1) then return end
+    local entry = R.applies[spellID]
+    if not entry then
+        local base = ask(C_Spell and C_Spell.GetBaseSpell, spellID)
+        entry = integer(base, 1) and R.applies[base] or nil
+    end
+    if not entry then return end
+    local out = {}
+    if type(entry) == "table" then
+        for i = 1, #entry do
+            local id = entry[i]
+            if id and R.spells[id] then out[#out + 1] = id end
+        end
+    elseif R.spells[entry] then
+        out[1] = entry
+    end
+    if #out > 0 then return out end
+end
+
+-- Extra tracked DoTs applied alongside a spell when their talent is known (R.extraApplies), or nil.
+function R.ExtraApplied(spellID)
+    if not integer(spellID, 1) then return end
+    local entries = R.extraApplies[spellID]
+    if not entries then
+        local base = ask(C_Spell and C_Spell.GetBaseSpell, spellID)
+        entries = integer(base, 1) and R.extraApplies[base] or nil
+    end
+    if not entries then return end
+    local out
+    for i = 1, #entries do
+        local item = entries[i]
+        if item and item.spellID and R.spells[item.spellID]
+            and (not item.talent or R.IsKnown(item.talent)) then
+            out = out or {}
+            out[#out + 1] = item.spellID
+        end
+    end
+    return out
 end
 
 function R.SpellDescription(spellID, readDescription)
@@ -232,7 +304,8 @@ function R.Recipient(sentName, spellID)
 end
 
 function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
-    spellID = (auraConfig and integer(spellID, 1) and spellID) or R.SpellID(spellID)
+    local effID = (not auraConfig) and R.EffectiveSpellID(spellID) or nil
+    spellID = (auraConfig and integer(spellID, 1) and spellID) or effID or R.SpellID(spellID)
         or (integer(spellID, 1) and R.poisonSpells[spellID] and spellID)
     if not spellID or secret(desc) or type(desc) ~= "string" then return end
     local config = auraConfig or R.spells[spellID] or R.poisonSpells[spellID]
@@ -254,11 +327,26 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         text = text:gsub("(%d),(%d)", "%1.%2")
     end
     text = text:gsub("%d+%.?%d*%s*%%", "") -- AP/talent percentages are not flat damage amounts.
-    local total, school, duration, interval
+    local total, school, duration, interval, isPermanent
     local byPoints, hasRows = {}, false
+    local function englishSchool(words)
+        words = words:lower()
+        if words:find("shadowflame", 1, true) then return 36 end
+        for word, mask in pairs({
+            volcanic = 4, astral = 72, radiant = 6, plague = 40,
+            shadow = 32, fire = 4, nature = 8, arcane = 64, holy = 2, frost = 16,
+        }) do
+            if words:find(word, 1, true) then return mask end
+        end
+        return 1
+    end
     local function germanSchool(words)
         words = words:lower()
-        for word, mask in pairs({ schatten = 32, feuer = 4, natur = 8, arkan = 64, heilig = 2, frost = 16 }) do
+        if words:find("schattenflammen", 1, true) then return 36 end
+        for word, mask in pairs({
+            vulkan = 4, astral = 72, strahlen = 6, seuchen = 40,
+            schatten = 32, feuer = 4, natur = 8, arkan = 64, heilig = 2, frost = 16,
+        }) do
             if words:find(word, 1, true) then return mask end
         end
         return 1
@@ -274,9 +362,34 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         if not hasRows then
             for amount, words, secs in text:gmatch("(%d+%.?%d*)%s*([%a ]-)%s*[Dd]amage over (%d+%.?%d*) sec") do
                 total, duration = tonumber(amount), tonumber(secs)
-                school = 1
-                for word, mask in pairs({ Shadow = 32, Fire = 4, Nature = 8, Arcane = 64, Holy = 2, Frost = 16 }) do
-                    if words:find(word, 1, true) then school = mask end
+                school = englishSchool(words)
+            end
+            if not total then
+                -- Deathmark / shared-duration clauses: "dealing X Bleed damage and restoring Y Energy to you over D sec."
+                for amount, words, middle, secs in text:gmatch("(%d+%.?%d*)%s*([%a ]-)%s*[Dd]amage%s+and%s+([^%.]-)%s+over%s+(%d+%.?%d*)%s*sec") do
+                    local low = middle:lower()
+                    if low:find("restoring", 1, true) or low:find("draining", 1, true) or low:find("generating", 1, true) then
+                        total, duration, school = tonumber(amount), tonumber(secs), englishSchool(words)
+                    end
+                end
+            end
+            if not total then
+                -- Blood Plague: "drains X health from the target over D sec."
+                for amount, secs in text:gmatch("drains%s+(%d+%.?%d*)%s+health%s+from%s+[^%.]-over%s+(%d+%.?%d*)%s*sec") do
+                    total, duration, school = tonumber(amount), tonumber(secs), 32
+                end
+            end
+            if not total and config and config.permanentWindow then
+                -- Absolute Corruption: "X Shadow damage every 2 sec." with no duration.
+                for amount, words, every in text:gmatch("(%d+%.?%d*)%s*([%a ]-)%s*[Dd]amage every (%d+%.?%d*) sec") do
+                    local tickAmt, tickIv = tonumber(amount), tonumber(every)
+                    if tickAmt and tickIv and tickAmt > 0 and tickIv > 0 then
+                        duration = config.permanentWindow
+                        interval = tickIv
+                        total = tickAmt * (duration / tickIv)
+                        school = englishSchool(words)
+                        isPermanent = true
+                    end
                 end
             end
         end
@@ -310,6 +423,52 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
                     end
                 end
             end
+            if not total then
+                for secs, amount in text:gmatch("entzieht.-im Verlauf von (%d+%.?%d*) Sek%.?%s+(%d+%.?%d*)[^%d%.\n]-Gesundheit") do
+                    total, school, duration = tonumber(amount), 32, tonumber(secs)
+                end
+                if not total then
+                    for secs, amount in text:gmatch("im Verlauf von (%d+%.?%d*) Sek%.?%s+(%d+%.?%d*)[^%d%.\n]-Gesundheit%s+entzieht") do
+                        total, school, duration = tonumber(amount), 32, tonumber(secs)
+                    end
+                end
+                if not total then
+                    for amount, secs in text:gmatch("entzieht.-(%d+%.?%d*)[^%d%.\n]-Gesundheit%s+im Verlauf von (%d+%.?%d*) Sek") do
+                        total, school, duration = tonumber(amount), 32, tonumber(secs)
+                    end
+                end
+                if not total then
+                    for amount, secs in text:gmatch("(%d+%.?%d*)[^%d%.\n]-Gesundheit%s+im Verlauf von (%d+%.?%d*) Sek[^%.\n]-entzieht") do
+                        total, school, duration = tonumber(amount), 32, tonumber(secs)
+                    end
+                end
+                if not total then
+                    for amount, secs in text:gmatch("entzieht.-(%d+%.?%d*)[^%d%.\n]-Gesundheit%s+über (%d+%.?%d*) Sek") do
+                        total, school, duration = tonumber(amount), 32, tonumber(secs)
+                    end
+                end
+                if not total then
+                    for amount, secs in text:gmatch("(%d+%.?%d*)[^%d%.\n]-Gesundheit%s+über (%d+%.?%d*) Sek[^%.\n]-entzieht") do
+                        total, school, duration = tonumber(amount), 32, tonumber(secs)
+                    end
+                end
+            end
+            if not total and config and config.permanentWindow then
+                for every, amount, words in text:gmatch("alle (%d+%.?%d*) Sek%a*%.?%s*(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden") do
+                    local tickAmt, tickIv = tonumber(amount), tonumber(every)
+                    if tickAmt and tickIv and tickAmt > 0 and tickIv > 0 then
+                        duration, interval, total, school, isPermanent = config.permanentWindow, tickIv, tickAmt * (config.permanentWindow / tickIv), germanSchool(words), true
+                    end
+                end
+                if not total then
+                    for amount, words, every in text:gmatch("(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden%s+alle (%d+%.?%d*) Sek") do
+                        local tickAmt, tickIv = tonumber(amount), tonumber(every)
+                        if tickAmt and tickIv and tickAmt > 0 and tickIv > 0 then
+                            duration, interval, total, school, isPermanent = config.permanentWindow, tickIv, tickAmt * (config.permanentWindow / tickIv), germanSchool(words), true
+                        end
+                    end
+                end
+            end
         end
     end
     if hasRows then
@@ -332,32 +491,94 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
     end
     if type(total) ~= "number" or type(duration) ~= "number" or total <= 0 or duration <= 0
         or total ~= total or duration ~= duration or total == math.huge or duration == math.huge then return end
-    return total, school or 1, duration, interval
+    return total, school or 1, duration, interval, isPermanent
+end
+
+local function agonyMaxStacks()
+    if C_Spell and type(C_Spell.GetSpellMaxCumulativeAuraApplications) == "function" then
+        local v = ask(C_Spell.GetSpellMaxCumulativeAuraApplications, 980)
+        if integer(v, 4) then return v end
+    end
+    return R.IsKnown(1329241) and 12 or 8 -- 12.2.0 Pure Agony adds +4 max stacks to base 8.
+end
+
+function R.AgonyStacksAt(dot, now)
+    local iv = (dot.interval and dot.interval > 0) and dot.interval or 2
+    local elapsed = math.max(0, now - (dot.appliedAt or now))
+    return math.min(dot.maxStacks or 8, (dot.startStack or 1) + math.floor(elapsed / iv))
+end
+
+local function agonySumTicks(s0, n, maxS)
+    if n <= 0 then return 0 end
+    local r = math.min(n, math.max(0, maxS - s0))
+    return r * s0 + r * (r - 1) * 0.5 + (n - r) * maxS
 end
 
 function R.Prepare(dot)
     dot.predictionOnly = true
     dot.tickKey, dot.learnedAtApply, dot.shape = nil, nil, nil
-    local config = R.spells[R.SpellID(dot.spellID)]
+    local config = R.spells[R.EffectiveSpellID(dot.spellID) or R.SpellID(dot.spellID)]
     dot.noPandemic = config and config.pandemic == false or nil
+    dot.rolling = config and config.rolling == true or nil
+    dot.agonyRamp = config and config.agonyRamp == true or nil
+    if config and config.permanentWindow and (dot.permanent or R.IsKnown(196103)) then
+        dot.permanent = true
+        dot.noPandemic = true
+        dot.noRefreshCue = true
+    end
+    if dot.agonyRamp then
+        dot.interval = (dot.interval and dot.interval > 0) and dot.interval or 2
+        dot.maxStacks = agonyMaxStacks()
+        dot.startStack = R.IsKnown(1260209) and 3 or 1 -- Sudden Onset starts Agony at 3 stacks.
+    end
 end
 
--- Apply Pandemic only to effects that support it.
+-- Apply Pandemic only to effects that support it; rolling DoTs add remaining damage to the new total.
 function R.ApplyRefresh(dot, previous, now)
-    if dot.noPandemic then return end
+    if dot.rolling then
+        if previous and previous.predictionOnly then
+            local left = R.Remaining(previous, now)
+            if left > 0 then dot.total = dot.total + left end
+        end
+        return
+    end
+    if dot.permanent or dot.noPandemic then return end
     if previous and previous.predictionOnly then
         local carry = math.min(math.max(0, previous.expiresAt - now), dot.duration * 0.3)
         dot.expiresAt = dot.expiresAt + carry
     end
+    if dot.agonyRamp and previous and previous.predictionOnly and previous.agonyRamp then
+        local carried = R.AgonyStacksAt(previous, now)
+        if carried > (dot.startStack or 1) then dot.startStack = carried end
+    end
 end
 
 function R.RefreshDue(dot, now)
-    if dot.poison or dot.noPandemic or dot.noRefreshCue then return false end
+    if dot.poison or dot.permanent or dot.noPandemic or dot.noRefreshCue then return false end
     local remaining = dot.expiresAt - now
     return remaining > 0 and remaining <= dot.duration * 0.3 + 0.001
 end
 
 function R.Remaining(dot, now)
+    if dot.permanent then return dot.total end
+    if dot.agonyRamp then
+        local rem = math.max(0, math.min(dot.duration * 1.3, dot.expiresAt - now))
+        if rem <= 0 then return 0 end
+        local iv = (dot.interval and dot.interval > 0) and dot.interval or 2
+        local maxS = dot.maxStacks or 8
+        local totalTicks = math.max(1, dot.duration / iv)
+        local perStackTick = dot.total / (totalTicks * maxS)
+        local elapsed = math.max(0, now - (dot.appliedAt or now))
+        local ticksElapsed = elapsed / iv
+        local completed = math.floor(ticksElapsed)
+        local inTick = ticksElapsed - completed
+        local curStack = math.min(maxS, (dot.startStack or 1) + completed)
+        local span = (rem / iv) + inTick
+        local nFull = math.floor(span)
+        local tail = span - nFull
+        local stackTicks = agonySumTicks(curStack, nFull, maxS) + tail * math.min(maxS, curStack + nFull) - inTick * curStack
+        return math.max(0, stackTicks * perStackTick)
+    end
     return dot.total * math.max(0, math.min((dot.poison or dot.noPandemic) and 1 or 1.3,
         (dot.expiresAt - now) / dot.duration))
 end

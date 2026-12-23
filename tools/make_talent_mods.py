@@ -1,6 +1,6 @@
 """Writes Core/TalentModsData.lua: the talents of WoW: Forever that raise damage or healing, with the percent of every rank.
 
-    python tools/make_talent_mods.py [--build 1.60.1.71427]
+    python tools/make_talent_mods.py [--build 1.60.1.71619]
 
 Everything comes from the client's own tables (wago.tools CSVs, cached in tools/db2-cache, delete it to fetch again):
   TraitTree / TraitNode / TraitNodeXTraitNodeEntry / TraitNodeEntry   which talents sit on a live class tree, and their ranks
@@ -60,7 +60,7 @@ def fetch(table, build):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--build", default="1.60.1.71427")
+    ap.add_argument("--build", default="1.60.1.71619")
     build = ap.parse_args().build
 
     def rows(table):

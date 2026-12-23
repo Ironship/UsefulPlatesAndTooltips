@@ -699,6 +699,9 @@ function Format.TooltipLines(view, L)
   end
   if view.direct then add(L.DAMAGE, rangeText(view.direct, L), view.direct.added, DAMAGE_COLOR) end
   if view.dot then add(L.DOT, periodic(view.dot), view.dot.added, DAMAGE_COLOR) end
+  if view.perTick and not view.dot then
+    lines[#lines + 1] = { L.DOT .. ": " .. rangeText(view.perTick, L) .. string.format(L.EVERY, Format.Seconds(view.perTick.every, L)), DAMAGE_COLOR[1], DAMAGE_COLOR[2], DAMAGE_COLOR[3] }
+  end
   if view.heal then add(L.HEAL, rangeText(view.heal, L), view.heal.added, HEAL_COLOR) end
   if view.hot then add(L.HOT, periodic(view.hot), view.hot.added, HEAL_COLOR) end
   if view.healPercent then

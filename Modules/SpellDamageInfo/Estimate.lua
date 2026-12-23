@@ -157,6 +157,7 @@ function Estimate.Apply(parsed, castTime, damageBonus, healBonus, coef, downrank
   -- are (a pet transfer's cost in healthCost, a transfer's flag beside its two ends)
   view.healthCost, view.petHeal, view.hp5, view.transfer = parsed.healthCost, parsed.petHeal, parsed.hp5, parsed.transfer
   view.healTargets = parsed.healTargets
+  view.perTick = parsed.perTick
   if scale and view.estimated then view.downrankShare = scale end
   return view
 end

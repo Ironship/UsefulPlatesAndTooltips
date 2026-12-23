@@ -403,11 +403,16 @@ local function resolveText(text, lang)
   return text, textLang
 end
 
--- "draining 150 mana" / "zieht 30 Sek. lang 150 Mana ab": a pack's drain verb with its mana word
-local function drainsMana(raw)
+-- "draining 150 mana" / "zieht 30 Sek. lang 150 Mana ab" or Deathmark's "restoring 120 Energy to you over 16 sec":
+-- a clause whose duration is shared with the preceding damage clause.
+local function sharesDurationWithPrevious(raw)
   for _, code in ipairs(order) do
     local p = packs[code]
     if hasAny(raw, p.drainWords) and find(raw, p.manaWord, 1, true) then return true end
+  end
+  if find(raw, "restoring", 1, true) and find(raw, "energy", 1, true) then return true end
+  if (find(raw, "stellt", 1, true) or find(raw, "wieder her", 1, true)) and find(raw, "energie", 1, true) then
+    return true
   end
   return false
 end
@@ -478,7 +483,7 @@ local function parsePrepared(t, lang)
       local a, b = clauses[i], clauses[i + 1]
       if #a.amounts > 0 and #a.durations == 0 and not a.interval
         and #b.amounts == 0 and #b.durations == 1 and not b.interval
-        and drainsMana(b.raw) then
+        and sharesDurationWithPrevious(b.raw) then
         a.durations = { b.durations[1] }
       end
     end
@@ -487,6 +492,11 @@ local function parsePrepared(t, lang)
       if a1 and cl.interval and #cl.amounts == 1 and #cl.durations == 0 and not lasts and not lastsAmbiguous and not tick and not found
         and (a1.kind == "damage" or a1.kind == "heal") then
         tick = { kind = a1.kind, min = a1.min, max = a1.max, school = a1.school, every = cl.interval }
+      elseif a1 and cl.interval and #cl.amounts == 1 and #cl.durations == 0 and not lasts and not lastsAmbiguous and not tick
+        and found and result.direct and not result.dot and not result.perTick and a1.kind == "damage" then
+        -- Permanent DoT with an upfront hit (e.g. Retail Absolute Corruption): keep the direct hit and attach the tick clause.
+        result.perTick = { min = a1.min, max = a1.max, every = cl.interval }
+        if result.school == nil then result.school = a1.school end
       elseif #cl.amounts > 0 then
         local periodic, duration, ticks
         if cl.interval then
