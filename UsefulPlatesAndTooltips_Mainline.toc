@@ -4,7 +4,7 @@
 ## Notes-deDE: Retail-Testversion: Zauber- und Kanalschaden, DoT-Schätzungen, eingehende Heilung, Aurasymbole und Timer für Schurken, Ressourcentöne und -markierungen, Absorptionsanzeigen und Zauberschadenszahlen. /upt
 ## Notes-ruRU: Тестовая версия Retail: урон заклинаний, периодический урон, лечение, эффекты разбойника, ресурсы, щиты и числа урона. /upt
 ## Author: Ironship
-## Version: 0.9.180-retail
+## Version: 0.9.181-retail-ice-hud-beta
 ## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, AutoBar, IceHUD
 ## SavedVariables: UsefulPlatesAndTooltipsDB, UsefulPlatesAndTooltips_SpellDamageInfoDB, UsefulPlatesAndTooltips_DoTInfoDB, UsefulPlatesAndTooltips_ResourceDingDB
 
