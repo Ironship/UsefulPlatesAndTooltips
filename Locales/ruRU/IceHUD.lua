@@ -6,8 +6,8 @@ local _, BIT = ...
 BIT.RegisterLocale("ruRU", {
   ["Shows DoesItDiePlus DoT damage, pending cast damage, kill icons and healing predictions on IceHUD's health bars."] =
     "Показывает урон от DoT, урон накладываемых заклинаний, значки добивания и прогноз исцеления от DoesItDiePlus на полосах здоровья IceHUD.",
-  ["Draws predictions on IceHUD's vertical health bars, masked to each bar. You can turn DoTInfo, HealPrediction or CastPrediction off and use only the pieces you want here."] =
-    "Рисует прогнозы на вертикальных полосах здоровья IceHUD с обрезкой по каждой полосе. DoTInfo, HealPrediction или CastPrediction можно отключать по отдельности и использовать здесь только нужные части.",
+  ["Draws predictions on IceHUD's vertical health bars, masked to each bar. Uses DoTInfo, HealPrediction and CastPrediction as data sources, so a source module that is switched off stops feeding its overlay here. Overlays on Blizzard's unit frames keep each module's own settings."] =
+    "Рисует прогнозы на вертикальных полосах здоровья IceHUD с обрезкой по каждой полосе. Использует DoTInfo, HealPrediction и CastPrediction как источники данных: отключённый исходный модуль перестаёт давать свои значения и сюда. Наложения на фреймы Blizzard сохраняют настройки каждого модуля.",
   ["IceHUD preview for 10 seconds (sample overlays)."] =
     "Предпросмотр IceHUD на 10 секунд (пример наложений).",
   ["IceHUD is not running right now."] = "IceHUD сейчас не запущен.",
@@ -22,7 +22,6 @@ BIT.RegisterLocale("ruRU", {
   ["FOCUS BAR"] = "ПОЛОСА ФОКУСА",
   ["TARGET OF TARGET (EXPERIMENTAL)"] = "ЦЕЛЬ ЦЕЛИ (ЭКСПЕРИМЕНТАЛЬНО)",
   ["SEGMENT COLORS"] = "ЦВЕТА СЕГМЕНТОВ",
-  ["KILL ICON"] = "ЗНАЧОК ДОБИВАНИЯ",
   ["SKULL POSITION"] = "ПОЗИЦИЯ ЧЕРЕПА",
 
   ["On the player bar, IceHUD can already draw direct incoming heals itself, so Incoming heals starts off there and HoT prediction starts on."] =

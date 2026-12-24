@@ -43,8 +43,9 @@ local BARS = {
 }
 
 -- Flat settings keys so BIT.Settings, Profiles and the standard Reset flow merge/validate them all.
+-- Note: `enabled` intentionally lives outside DEFAULTS (BIT.IsSwitchedOn treats missing as true),
+-- so Reset this tab / Reset module never re-enables a switched-off module.
 local DEFAULTS = {
-    enabled = true,
     skullSize = 22, skullDot = true, skullCast = true,
     incomingColor = "cyan", incomingOpacity = 55,
     hotColor = "green", hotOpacity = 65,
@@ -118,14 +119,26 @@ local function standaloneBridgeLoaded()
     return isAddOnLoadedSafe("IceHUD_DIDP_Bridge")
 end
 
+local function iceHUDPresent()
+    return type(IceHUD) == "table" or isAddOnLoadedSafe("IceHUD")
+end
+
 local function drawingAllowed()
-    if not running then return false end
+    if not running or not iceHUDPresent() then return false end
     local s = M.settings
     if s and s.enabled == false then return false end
     if BIT.IsSwitchedOn and not BIT.IsSwitchedOn("IceHUD") then return false end
     -- The standalone bridge draws on the same bars; never paint on top of it.
     if standaloneBridgeLoaded() then return false end
     return true
+end
+
+local FALLBACK_COLOR = { incoming = "cyan", hot = "green", dot = "purple", cast = "orange" }
+
+local function clampSize(v)
+    local n = tonumber(v) or DEFAULTS.skullSize
+    if n < 12 then n = 12 elseif n > 48 then n = 48 end
+    return math.floor(n + 0.5)
 end
 
 local function colorOf(s, key, fallbackId)
@@ -201,7 +214,7 @@ local function layout(seg, mod, anchor, refL, refR, h, path, s)
     seg.limit:SetAllPoints(bounds)
 
     seg.tex:SetTexture(path or WHITE)
-    local r, g, b, a = colorOf(s, seg.key, "green")
+    local r, g, b, a = colorOf(s, seg.key, FALLBACK_COLOR[seg.key] or "green")
     seg.tex:SetVertexColor(r, g, b, a)
 
     seg.bounds, seg.bar, seg.anchor, seg.refL, seg.h, seg.path, seg.gen = bounds, bar, anchor, refL, h, path, gen
@@ -226,7 +239,7 @@ local function newSkull(parent)
 end
 
 local function skullLayout(sk, bounds, bar, s)
-    local size = tonumber(s.skullSize) or DEFAULTS.skullSize
+    local size = clampSize(s.skullSize)
     sk.win:SetParent(bounds)
     local st = strataOf(bar)
     if st then sk.win:SetFrameStrata(st) end
@@ -277,15 +290,24 @@ local function unsupported(mod, bar)
 end
 
 -- ---------------------------------------------------------------- refresh
-local function refresh(st)
+local reportedErrors = {}
+local function reportOnce(err)
+    local msg = tostring(err)
+    if reportedErrors[msg] then return end
+    reportedErrors[msg] = true
+    pcall(BIT.Say, "IceHUD overlay error: " .. msg)
+end
+
+local refresh
+local function refreshBar(st)
     local s = M.settings
     local cfg = st.cfg
     local mod = IceHUD and IceHUD[cfg.module]
     if type(mod) ~= "table" then return hideAll(st) end
 
     if st.hookedMod ~= mod and type(mod.Redraw) == "function" and type(hooksecurefunc) == "function" then
-        local ok = pcall(hooksecurefunc, mod, "Redraw", function() gen = gen + 1; refresh(st) end)
-        if ok then st.hookedMod = mod end
+        local ok, herr = pcall(hooksecurefunc, mod, "Redraw", function() gen = gen + 1; refresh(st) end)
+        if ok then st.hookedMod = mod else reportOnce("Redraw hook: " .. tostring(herr)) end
     end
 
     local unit = cfg.unit
@@ -314,9 +336,13 @@ local function refresh(st)
         end
         if fxOn.skull then skullDmg = 1 end
     else
-        hp = UnitHealthMax and ask(UnitHealthMax, unit)
-        if not readable(hp) and hp == nil then return hideAll(st) end
-        if readable(hp) and (not hp or hp <= 0) then return hideAll(st) end
+        -- UnitHealthMax is a secret number on Forever/Retail: pass it raw into StatusBar setters.
+        -- Never BIT.SafeCall (it drops secrets) and never compare a secret against nil.
+        if type(UnitHealthMax) ~= "function" then return hideAll(st) end
+        local okH, rawHP = pcall(UnitHealthMax, unit)
+        if not okH or type(rawHP) ~= "number" then return hideAll(st) end
+        if readable(rawHP) and rawHP <= 0 then return hideAll(st) end
+        hp = rawHP
 
         if healAPI then
             if fxOn.hot and healAPI.GetHotAmount then vals.hot = num(healAPI.GetHotAmount(unit)) end
@@ -388,7 +414,7 @@ local function refresh(st)
             st.skull = sk
         end
         sk.sx, sk.sy = barFlag(cfg, "skullX", s) or 0, barFlag(cfg, "skullY", s) or 0
-        local size = tonumber(s.skullSize) or DEFAULTS.skullSize
+        local size = clampSize(s.skullSize)
         if sk.gen ~= gen or sk.bounds ~= bounds or sk.size ~= size then
             skullLayout(sk, bounds, bar, s)
             sk.size, sk.gen = size, gen
@@ -398,6 +424,14 @@ local function refresh(st)
         skullValue(st)
     elseif sk then
         sk.win:Hide()
+    end
+end
+
+refresh = function(st)
+    local ok, err = pcall(refreshBar, st)
+    if not ok then
+        pcall(hideAll, st)
+        reportOnce(err)
     end
 end
 
@@ -435,8 +469,9 @@ local function connectAPI()
     if type(api.RegisterCallback) ~= "function" then return end
     local function sub(event, fn)
         if connectedEvents[event] then return end
-        local ok = pcall(api.RegisterCallback, api, M, event, fn)
-        if ok then connectedEvents[event] = true end
+        -- Root.RegisterCallback(owner, event, func) is a plain function (dot call), not a method.
+        local ok, err = pcall(api.RegisterCallback, M, event, fn)
+        if ok then connectedEvents[event] = true else reportOnce("RegisterCallback " .. event .. ": " .. tostring(err)) end
     end
     sub("DOTS_CHANGED", function(_, u) refreshUnit(u) end)
     sub("HEAL_PREDICTION_CHANGED", function(_, u) refreshUnit(u) end)
@@ -460,7 +495,7 @@ local unitFrames = {}
 local driver
 
 local function start()
-    if running then return end
+    if running or not iceHUDPresent() then return end
     running = true
     ensureSettings()
     connectAPI()
@@ -519,13 +554,14 @@ local function start()
     refreshAll()
 end
 
+-- One tiny frame listening to ADDON_LOADED (rare event) so IceHUD loading late still starts us
+-- without /reload; users without IceHUD get no unit frames, no ticker and no SavedVariables table.
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, name)
-    if name ~= BIT.name then return end
-    self:UnregisterAllEvents()
-    if not BIT.ShouldRun("IceHUD") then return end
-    start()
+    if name ~= BIT.name and name ~= "IceHUD" then return end
+    if name == BIT.name and not BIT.ShouldRun("IceHUD") then return end
+    if BIT.IsRunning("IceHUD") then start() end
 end)
 
 if BIT.RegisterWaker then BIT.RegisterWaker("IceHUD", function() ensureSettings() end) end
@@ -554,7 +590,8 @@ local function statusSummary()
 end
 
 M.StatusLines = statusSummary
-M.IsIceHUDLoaded = function() return isAddOnLoadedSafe("IceHUD") end
+M.IsIceHUDLoaded = iceHUDPresent
+M.IsRunning = function() return running end
 M.IsStandaloneBridgeLoaded = standaloneBridgeLoaded
 M.EnsureSettings = ensureSettings
 
@@ -562,8 +599,12 @@ if BIT.RegisterCommand then
     BIT.RegisterCommand("icehud", function(rest)
         local cmd = (type(rest) == "string" and rest or ""):lower():match("^%s*(%S+)") or ""
         if cmd == "test" then
-            if running then startPreview(10) end
-            BIT.Say(BIT.L("IceHUD preview for 10 seconds (sample overlays)."))
+            if running then
+                startPreview(10)
+                BIT.Say(BIT.L("IceHUD preview for 10 seconds (sample overlays)."))
+            else
+                BIT.Say(BIT.L("IceHUD is not running right now."))
+            end
         elseif cmd == "status" then
             for _, line in ipairs(statusSummary()) do BIT.Say(line) end
         else

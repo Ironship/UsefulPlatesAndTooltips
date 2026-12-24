@@ -6,8 +6,8 @@ local _, BIT = ...
 BIT.RegisterLocale("deDE", {
   ["Shows DoesItDiePlus DoT damage, pending cast damage, kill icons and healing predictions on IceHUD's health bars."] =
     "Zeigt Schaden über Zeit, anstehenden Zauberschaden, Tötungszeichen und Heilungsvorhersagen von DoesItDiePlus auf IceHUDs Gesundheitsleisten.",
-  ["Draws predictions on IceHUD's vertical health bars, masked to each bar. You can turn DoTInfo, HealPrediction or CastPrediction off and use only the pieces you want here."] =
-    "Zeichnet Vorhersagen auf IceHUDs senkrechte Gesundheitsleisten, passend auf jede Leiste zugeschnitten. DoTInfo, HealPrediction oder CastPrediction können einzeln ausgeschaltet werden.",
+  ["Draws predictions on IceHUD's vertical health bars, masked to each bar. Uses DoTInfo, HealPrediction and CastPrediction as data sources, so a source module that is switched off stops feeding its overlay here. Overlays on Blizzard's unit frames keep each module's own settings."] =
+    "Zeichnet Vorhersagen auf IceHUDs senkrechte Gesundheitsleisten, passend auf jede Leiste zugeschnitten. Nutzt DoTInfo, HealPrediction und CastPrediction als Datenquellen: ein ausgeschaltetes Quellmodul liefert seine Werte hier auch nicht mehr. Einblendungen auf Blizzards Einheitenfenstern behalten die Einstellungen des jeweiligen Moduls.",
   ["IceHUD preview for 10 seconds (sample overlays)."] =
     "IceHUD-Vorschau für 10 Sekunden (Beispiel-Einblendungen).",
   ["IceHUD is not running right now."] = "IceHUD läuft gerade nicht.",
@@ -22,7 +22,6 @@ BIT.RegisterLocale("deDE", {
   ["FOCUS BAR"] = "FOKUSLEISTE",
   ["TARGET OF TARGET (EXPERIMENTAL)"] = "ZIEL DES ZIELS (EXPERIMENTELL)",
   ["SEGMENT COLORS"] = "SEGMENTFARBEN",
-  ["KILL ICON"] = "TÖTUNGSZEICHEN",
   ["SKULL POSITION"] = "TOTENKOPF-POSITION",
 
   ["On the player bar, IceHUD can already draw direct incoming heals itself, so Incoming heals starts off there and HoT prediction starts on."] =

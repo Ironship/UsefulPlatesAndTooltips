@@ -43,7 +43,8 @@ if BIT.RegisterTab then
             controls = {}
             M.EnsureSettings()
             BIT.UI.TabSummary(parent, BIT.L("Draws predictions on IceHUD's vertical health bars, masked to each bar. "
-                .. "You can turn DoTInfo, HealPrediction or CastPrediction off and use only the pieces you want here."))
+                .. "Uses DoTInfo, HealPrediction and CastPrediction as data sources, so a source module that is switched "
+                .. "off stops feeding its overlay here. Overlays on Blizzard's unit frames keep each module's own settings."))
 
             local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
             area:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
@@ -69,14 +70,22 @@ if BIT.RegisterTab then
                 local text = table.concat(M.StatusLines(), "\n")
                 statusText:SetText(text)
                 local h = statusText:GetStringHeight()
-                h = math.max(30, type(h) == "number" and math.ceil(h) or 60)
+                if type(h) ~= "number" or h < 30 then h = 60 end
+                h = math.ceil(h)
+                local oldBlock = statusRow._blockH or 22
+                local newBlock = h + 8
                 statusRow:SetHeight(h)
-                if statusTab then statusTab:Finish() end
+                statusRow._blockH = newBlock
+                if statusTab then
+                    statusTab.y = statusTab.y + (newBlock - oldBlock)
+                    statusTab:Finish()
+                end
             end
 
             local subTabs = BIT.UI.SubTabs(area, {
                 list = tabs,
                 perRow = 3,
+                topInset = 40,
                 onSelect = function(tab)
                     if statusTab and tab == statusTab then updateStatusRow() end
                 end,
@@ -203,20 +212,20 @@ if BIT.RegisterTab then
             lookTab:slider("skullSize", "Skull size", 12, 48, 1, "Size of the kill icon in pixels (default 22).")
             lookTab:check("skullDot", "Count DoT damage for the kill icon", "The kill icon appears when DoT damage (and optionally cast damage) reaches current health.")
             lookTab:check("skullCast", "Count cast damage for the kill icon", "Include pending cast damage in the kill-icon check.")
+            lookTab:header("SKULL POSITION")
+            lookTab:note("Offsets of the kill icon from the top center of each bar, in pixels. Negative Y moves it down over the bar.", true)
+            for _, spec in ipairs({ { key = "target", label = "Target" }, { key = "focus", label = "Focus" }, { key = "targettarget", label = "Target of target" } }) do
+                lookTab:slider(spec.key .. "_skullX", spec.label .. " X offset", -200, 200, 1, "Horizontal offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
+                lookTab:slider(spec.key .. "_skullY", spec.label .. " Y offset", -200, 200, 1, "Vertical offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
+            end
             lookTab:button("Test overlays", "Preview for 10 s", function()
-                if M.IsIceHUDLoaded() then M.StartPreview(10) else BIT.Say(BIT.L("IceHUD is not running right now.")) end
+                if M.IsIceHUDLoaded() and M.IsRunning() then
+                    M.StartPreview(10)
+                else
+                    BIT.Say(BIT.L("IceHUD is not running right now."))
+                end
             end, "Shows sample overlays on IceHUD bars that have a unit for 10 seconds. Does not save anything.")
             lookTab:Finish()
-
-            -- Skull position rows for each bar (small offsets around TOP center of the bar)
-            local posTab = addTab("Skull offsets")
-            posTab:header("SKULL POSITION")
-            posTab:note("Offsets of the kill icon from the top center of each bar, in pixels. Negative Y moves it down over the bar.", true)
-            for _, spec in ipairs({ { key = "target", label = "Target" }, { key = "focus", label = "Focus" }, { key = "targettarget", label = "Target of target" } }) do
-                posTab:slider(spec.key .. "_skullX", spec.label .. " X offset", -200, 200, 1, "Horizontal offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
-                posTab:slider(spec.key .. "_skullY", spec.label .. " Y offset", -200, 200, 1, "Vertical offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
-            end
-            posTab:Finish()
 
             statusTab = addTab("Status")
             statusTab:note("Supported IceHUD bar settings: normal (not rotated) vertical bars with standard bottom-to-top fill. Bars with Rotate bar, inverse/expand/reverse fill or masked fill are skipped on purpose so predictions never draw on the wrong edge.", true)
