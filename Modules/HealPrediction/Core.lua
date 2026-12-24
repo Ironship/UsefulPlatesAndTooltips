@@ -42,7 +42,10 @@ local DEFAULTS = {
     showFood = true,    -- the health the food you are eating still has to give, as one more heal over time on your frame
     showDrink = true,   -- the mana the drink you are drinking still has to give, on your mana bar
     heightPercent = 100, -- full interior height by default (matches DoTInfo / CastPrediction / Blizzard native)
-    showText = true,   -- a small number at the segment's right end ("~120")
+    showText = true,          -- a small number for the incoming heal ("~120")
+    textPosition = "outside", -- "outside" | "left" | "right" | "above" | "center" | "segment"
+    textColor = "green",      -- distinct from white health text (BIT.Looks palette id or "#rrggbb")
+    textSize = 10,            -- font size in px (8..18)
     overheal = false,  -- draw the part past full health outside the bar's far end, in its own color
     overColor = "cyan",
     overOpacity = 70,
@@ -617,7 +620,26 @@ local function setLayer(layer, maxHealth, value)
     layer.clip:Show()
 end
 
-local function setLabel(o, incoming, hot, everyone)
+local function styleLabel(o)
+    local s = db()
+    local size = tonumber(s and s.textSize) or DEFAULTS.textSize
+    if size ~= size or size < 8 then size = 8 elseif size > 18 then size = 18 end
+    size = math.floor(size + 0.5)
+    local colorId = (s and type(s.textColor) == "string" and s.textColor ~= "") and s.textColor or DEFAULTS.textColor
+    if o.labelFontSize ~= size then
+        local font = (type(GameFontHighlightSmall) == "table" and type(GameFontHighlightSmall.GetFont) == "function"
+            and GameFontHighlightSmall:GetFont()) or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+        pcall(o.label.SetFont, o.label, font, size, "OUTLINE")
+        o.labelFontSize = size
+    end
+    if o.labelColorId ~= colorId then
+        local r, g, b = colorOf(colorId, 100)
+        pcall(o.label.SetTextColor, o.label, r, g, b, 1)
+        o.labelColorId = colorId
+    end
+end
+
+local function setLabel(o, healthBar, incoming, hot, everyone)
     local amount
     if not isSecret(incoming) and (incoming == nil or type(incoming) == "number") then
         -- Match the anchor: the label sits at the furthest band's end, which is the total
@@ -640,20 +662,51 @@ local function setLabel(o, incoming, hot, everyone)
     if o.labelHost then pcall(o.labelHost.SetShown, o.labelHost, shown and true or false) end
     o.label:SetShown(shown and true or false)
     if shown then
+        styleLabel(o)
+        local pos = db().textPosition or DEFAULTS.textPosition
+        local yMid = ((o.layBot or 0) - (o.layTop or 0)) * 0.5
         o.label:ClearAllPoints()
-        local anchorBar = (hot and hot > 0 and o.hot.bar)
-            or (everyone and o.others and o.others.bar)
-            or o.bar
-        if o.vertical then
-            if o.reversed then
-                o.label:SetPoint("TOP", anchorBar:GetStatusBarTexture(), "BOTTOM", 0, -2)
+        if pos == "segment" then
+            local anchorBar = (hot and hot > 0 and o.hot.bar)
+                or (everyone and o.others and o.others.bar)
+                or o.bar
+            if o.vertical then
+                if o.reversed then
+                    o.label:SetPoint("TOP", anchorBar:GetStatusBarTexture(), "BOTTOM", 0, -2)
+                else
+                    o.label:SetPoint("BOTTOM", anchorBar:GetStatusBarTexture(), "TOP", 0, 2)
+                end
+            elseif o.reversed then
+                o.label:SetPoint("RIGHT", anchorBar:GetStatusBarTexture(), "LEFT", -2, 0)
             else
-                o.label:SetPoint("BOTTOM", anchorBar:GetStatusBarTexture(), "TOP", 0, 2)
+                o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
             end
-        elseif o.reversed then
-            o.label:SetPoint("RIGHT", anchorBar:GetStatusBarTexture(), "LEFT", -2, 0)
+        elseif pos == "center" then
+            o.label:SetPoint("CENTER", healthBar, "CENTER", 0, yMid)
+        elseif pos == "left" then
+            o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
+        elseif pos == "right" then
+            o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
+        elseif pos == "above" then
+            o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 2 - (o.layTop or 0))
+        elseif o.vertical then
+            if o.compact then
+                o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2)
+            elseif o.reversed then
+                o.label:SetPoint("TOP", healthBar, "BOTTOM", 0, -4)
+            else
+                o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 4)
+            end
+        elseif o.compact then
+            if (o.layH or 20) >= 24 then
+                o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2 - (o.layTop or 0))
+            else
+                o.label:SetPoint("RIGHT", healthBar, "RIGHT", -3, yMid)
+            end
+        elseif o.isPlate or o.unit == "target" or o.unit == "focus" or o.unit == "nameplates" then
+            o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
         else
-            o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
+            o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
         end
         if secretAmount ~= nil then
             -- Do not concatenate "~" in Lua: TruncateWhenZero(secret 0) yields a secret ""
@@ -696,13 +749,13 @@ local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyo
         setLayer(o.overDirect, maxHealth, everyone or incoming)
         setLayer(o.overHot, maxHealth, hot)
     end
-    setLabel(o, plainZero and 0 or incoming, hot, everyone)
+    setLabel(o, healthBar, plainZero and 0 or incoming, hot, everyone)
     o.shown = true
 end
 
 -- One unit's incoming heals on one health bar. Secret-safe: the reading (plain or secret) is
 -- fed only into SetMinMaxValues/SetValue; only a proven-plain zero hides the segment.
-local function updateBar(unit, healthBar, enabled, plate)
+local function updateBar(unit, healthBar, enabled, plate, compact)
     local o = type(healthBar) == "table" and overlays[healthBar] or nil
     -- Pre-create out of combat (ShieldsInfo does the same): creation is refused in combat on
     -- protected bars, and the first heal of a fight must not be the first creation attempt.
@@ -749,6 +802,7 @@ local function updateBar(unit, healthBar, enabled, plate)
         o.plate = plate
     end
     o.unit = unit
+    o.compact = compact and true or false
     local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
     if not ok then
         o.layoutSignature, o.layW = nil, nil
@@ -821,7 +875,7 @@ local function isFrameForbidden(frame)
     return not ok or isSecret(forbidden) or forbidden == true
 end
 
-local function collectMember(frame, bars)
+local function collectMember(frame, bars, compact)
     if type(frame) ~= "table" or isFrameForbidden(frame) then return end
     local unit = memberUnit(frame)
     if not unit then return end
@@ -830,10 +884,10 @@ local function collectMember(frame, bars)
         bar = frame.HealthBarContainer.HealthBar
     end
     if type(bar) ~= "table" then return end
-    bars[#bars + 1] = { unit = unit, bar = bar }
+    bars[#bars + 1] = { unit = unit, bar = bar, compact = compact and true or false }
 end
 
-local function poolFrames(pool, bars)
+local function poolFrames(pool, bars, compact)
     if type(pool) ~= "table" then return end
     local members = pool.unitFrames or pool.activeFrames
     if type(members) == "table" then
@@ -841,7 +895,7 @@ local function poolFrames(pool, bars)
             local unit = memberUnit(frame)
             if unit then
                 local bar = frame.HealthBar or frame.healthBar
-                if type(bar) == "table" then bars[#bars + 1] = { unit = unit, bar = bar } end
+                if type(bar) == "table" then bars[#bars + 1] = { unit = unit, bar = bar, compact = compact and true or false } end
             end
         end
     end
@@ -866,24 +920,28 @@ local function groupBars()
         local g = _G["PartyMemberFrame" .. i]
         local bar = g and (g.HealthBar or g.healthBar)
         if type(bar) ~= "table" then bar = _G["PartyMemberFrame" .. i .. "HealthBar"] end
-        if type(bar) == "table" then bars[#bars + 1] = { unit = "party" .. i, bar = bar } end
+        if type(bar) == "table" then bars[#bars + 1] = { unit = "party" .. i, bar = bar, compact = false } end
     end
     local pf = _G.PartyFrame
-    if type(pf) == "table" then poolFrames(pf.PartyMemberFramePool, bars) end
+    if type(pf) == "table" then poolFrames(pf.PartyMemberFramePool, bars, false) end
     local cpf = _G.CompactPartyFrame
     if type(cpf) == "table" and type(cpf.memberUnitFrames) == "table" then
-        for _, frame in pairs(cpf.memberUnitFrames) do collectMember(frame, bars) end
+        for _, frame in pairs(cpf.memberUnitFrames) do collectMember(frame, bars, true) end
     end
     local crc = _G.CompactRaidFrameContainer
     if type(crc) == "table" then
         if type(crc.memberUnitFrames) == "table" then
-            for _, frame in pairs(crc.memberUnitFrames) do collectMember(frame, bars) end
+            for _, frame in pairs(crc.memberUnitFrames) do collectMember(frame, bars, true) end
         else
-            poolFrames(crc, bars)
+            poolFrames(crc, bars, true)
         end
     end
     if BIT.Plate and BIT.Plate.CollectGroupFrames then
+        local before = #bars
         BIT.Plate.CollectGroupFrames(bars)
+        for i = before + 1, #bars do
+            if bars[i].compact == nil then bars[i].compact = true end
+        end
     end
     for _, b in ipairs(bars) do
         if not seen[b.bar] then
@@ -1132,7 +1190,7 @@ local function updateAll()
             local wanted
             if isRaid then wanted = settings.raid else wanted = settings.party end
             if type(entry.bar) == "table" then seen[entry.bar] = true end
-            updateBar(entry.unit, entry.bar, wanted)
+            updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
         end
     end
     if settings.nameplates then
@@ -1404,7 +1462,9 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
             setLayer(o.overDirect, maxHealth, everyone or incoming)
             setLayer(o.overHot, maxHealth, shownHot)
         end
-        setLabel(o, incoming, shownHot, everyone)
+        o.unit = flag or "target"
+        o.compact = false
+        setLabel(o, healthBar, incoming, shownHot, everyone)
         o.shown = true
     end)
     return ok

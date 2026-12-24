@@ -94,6 +94,17 @@ BIT.RegisterLocale("ruRU", {
   ["Show a number"] = "Показывать число",
   ["A small ~ number for the direct heal plus your heals over time at the segment's right end, when the amounts are readable."] =
     "Небольшое число с символом ~ у правого края сегмента показывает прямое и периодическое исцеление, если эти значения доступны.",
+  ["A small ~ number for the direct heal plus your heals over time, when the amounts are readable."] =
+    "Небольшое число с символом ~ показывает прямое и периодическое исцеление, если эти значения доступны.",
+  ["Outside the bar"] = "За пределами полосы",
+  ["At the segment's end"] = "У края сегмента",
+  ["Number color"] = "Цвет числа",
+  ["Where the ~ heal number sits. Outside the bar places it past the clear end away from the portrait (right on player, pet and classic party frames; left on target, focus and nameplates; inside compact raid cells)."] =
+    "Где отображается число исцеления с символом ~. Вариант «За пределами полосы» размещает его со свободной стороны подальше от портрета (справа на рамке игрока, питомца и классической группы; слева на цели, фокусе и табличках; внутри компактных ячеек рейда).",
+  ["The color of the ~ heal number, kept distinct from the white health bar text."] =
+    "Цвет числа исцеления с символом ~, чтобы оно отличалось от белого текста полосы здоровья.",
+  ["The font size of the ~ heal number."] =
+    "Размер шрифта числа исцеления с символом ~.",
   ["Show overheal outside the bar"] = "Показывать избыточное исцеление за пределами полосы",
   ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
     "Отображает часть входящего исцеления сверх полного здоровья отдельным цветом за дальним краем полосы, чтобы избыточное исцеление было видно, а не обрезалось у края. По умолчанию выключено: полоса выходит за пределы рамки поверх соседних табличек или ячеек рейда.",

@@ -334,8 +334,9 @@ local function rewardEntry(kind, index, screenIndex, questLog, questID)
   if not link then link = modernLink(questLog, kind, index) end
   if not link then link = hiddenTooltipLink(kind, index, questLog) end
   if isSecret(apiUsable) then apiUsable = nil end
+  local plainID = (type(itemID) == "number" and not isSecret(itemID)) and itemID or nil
   local quantity = not isSecret(count) and (count == nil and 1 or cleanCount(count)) or 0
-  return { kind = kind, index = screenIndex, link = link, apiUsable = apiUsable,
+  return { kind = kind, index = screenIndex, link = link, itemID = plainID, apiUsable = apiUsable,
     quantity = quantity > 0 and quantity or nil }
 end
 
@@ -346,7 +347,7 @@ end
 -- The vendor price: C_Item.GetItemInfo's 11th return. A missing, hidden or malformed price
 -- never buys the coin (0 is "nothing to gain" and loses to any real price).
 local function sellPriceOf(link)
-  if type(link) ~= "string" or isSecret(link) then return nil end
+  if isSecret(link) or (type(link) ~= "string" and type(link) ~= "number") then return nil end
   if not (C_Item and type(C_Item.GetItemInfo) == "function") then return nil end
   local ok, _, _, _, _, _, _, _, _, _, _, price = pcall(C_Item.GetItemInfo, link)
   if not ok then return nil end
@@ -386,7 +387,7 @@ end
 
 local function evalRewards(rewards)
   for _, r in ipairs(rewards) do
-    local id = rewardItemID(r.link)
+    local id = rewardItemID(r.link) or r.itemID
     if type(id) == "number" and not isSecret(id) then lastRewardIds[id] = true end
     if isUpgrade(r) then
       r.upgrade = true
@@ -430,7 +431,8 @@ local function updateQuestRewards()
   if not (M.settings and M.settings.questMarkers == true) then return end
   if not (BIT.IsRunning("StatsInfo") and BIT.IsSwitchedOn("StatsInfo")) then return end
   if type(QuestInfoFrame) ~= "table" then return end
-  if not frameVisible(QuestInfoFrame) then return end
+  -- QuestInfoFrame itself is hidden="true" in Blizzard's QuestInfo.xml; only rewardsFrame
+  -- is reparented onto the visible quest scroll child and shown.
   local rewardsFrame = QuestInfoFrame.rewardsFrame
   if rewardsFrame == nil or not frameVisible(rewardsFrame) then return end
   local questLog = QuestInfoFrame.questLog == true
@@ -464,7 +466,7 @@ local function updateQuestRewards()
   local bestPrice = 0
   for _, r in ipairs(rewards) do
     if r.kind == "choice" then
-      local unitPrice = sellPriceOf(r.link)
+      local unitPrice = sellPriceOf(r.link or r.itemID)
       local price = unitPrice and r.quantity and unitPrice * r.quantity
       if price and price < math.huge and price > bestPrice then picked, bestPrice = r, price end
     end
@@ -480,12 +482,17 @@ M.UpdateQuestRewards = updateQuestRewards -- test seam, not part of the addon's 
 -- QuestInfo_Display draws its blocks from a template list; when the rewards block is among
 -- them the reward buttons exist and the badge can be laid out. The scan looks at every entry
 -- of the list -- the client's own stride through it is its own business.
+local scheduleRefresh
+
 local function onQuestInfoDisplay(template)
   if type(QuestInfo_ShowRewards) ~= "function" then return end
   if type(template) ~= "table" or type(template.elements) ~= "table" then return end
   for _, fn in pairs(template.elements) do
     if fn == QuestInfo_ShowRewards then
       updateQuestRewards()
+      if type(QuestInfoFrame) == "table" and not frameVisible(QuestInfoFrame.rewardsFrame) then
+        scheduleRefresh()
+      end
       return
     end
   end
@@ -505,7 +512,7 @@ local function flushRefresh()
   updateQuestRewards()
 end
 
-local function scheduleRefresh()
+scheduleRefresh = function()
   if not active then return end
   if scheduled then return end
   scheduled = true

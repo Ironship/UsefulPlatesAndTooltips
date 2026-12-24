@@ -58,12 +58,14 @@ local function hotsOn() return value("showHots") ~= false end
 local function overTimeOn() return value("showHots") ~= false or value("showFood") ~= false or value("showDrink") ~= false end
 local function overhealOn() return value("overheal") == true end
 local function playerOn() return value("player") ~= false end
+local function textOn() return value("showText") ~= false end
 
 local WHEN = {
     showOthers = function() return not value("allHealers") end,
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
     hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
     showFood = playerOn, showDrink = playerOn,
+    textPosition = textOn, textColor = textOn, textSize = textOn,
     overColor = overhealOn, overOpacity = overhealOn,
 }
 
@@ -172,8 +174,21 @@ local function buildSettings(parent)
     y = place(sliderRow(parent, "Height", "heightPercent", 15, 100, 5, nil,
         "How tall the segment is against the health bar; the top edge is the anchor."), y, 40)
     y = place(checkRow(parent, "Show a number", "showText",
-        "A small ~ number for the direct heal plus your heals over time at the segment's right end, "
-        .. "when the amounts are readable."), y)
+        "A small ~ number for the direct heal plus your heals over time, when the amounts are readable."), y)
+    y = place(choiceRow(parent, "Number position", "textPosition", {
+        { id = "outside", label = "Outside the bar" },
+        { id = "left", label = "Left of the bar" },
+        { id = "right", label = "Right of the bar" },
+        { id = "above", label = "Above the bar" },
+        { id = "center", label = "Centered on the bar" },
+        { id = "segment", label = "At the segment's end" },
+    }, "Where the ~ heal number sits. Outside the bar places it past the clear end away from the portrait "
+        .. "(right on player, pet and classic party frames; left on target, focus and nameplates; inside compact raid cells)."), y)
+    y = place(choiceRow(parent, "Number color", "textColor", BIT.Looks.ColorList(),
+        "The color of the ~ heal number, kept distinct from the white health bar text."), y)
+    y = place(sliderRow(parent, "Number size", "textSize", 8, 18, 1,
+        function(v) return math.floor(v + 0.5) .. " px" end,
+        "The font size of the ~ heal number."), y, 40)
     y = place(checkRow(parent, "Show overheal outside the bar", "overheal",
         "Draws the part of the incoming heal that would go past full health outside the bar's far end, "
         .. "in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: "

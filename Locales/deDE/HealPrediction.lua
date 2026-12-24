@@ -94,6 +94,17 @@ BIT.RegisterLocale("deDE", {
   ["Show a number"] = "Zahl zeigen",
   ["A small ~ number for the direct heal plus your heals over time at the segment's right end, when the amounts are readable."] =
     "Eine kleine ~-Zahl für die direkte Heilung plus Eure Heilung über Zeit am rechten Ende des Segments, wenn die Mengen lesbar sind.",
+  ["A small ~ number for the direct heal plus your heals over time, when the amounts are readable."] =
+    "Eine kleine ~-Zahl für die direkte Heilung plus Eure Heilung über Zeit, wenn die Mengen lesbar sind.",
+  ["Outside the bar"] = "Außerhalb der Leiste",
+  ["At the segment's end"] = "Am Ende des Segments",
+  ["Number color"] = "Farbe der Zahl",
+  ["Where the ~ heal number sits. Outside the bar places it past the clear end away from the portrait (right on player, pet and classic party frames; left on target, focus and nameplates; inside compact raid cells)."] =
+    "Wo die ~-Heilungszahl sitzt. Außerhalb der Leiste platziert sie am freien Ende weg vom Porträt (rechts bei Spieler-, Begleiter- und klassischen Gruppenfenstern; links bei Ziel, Fokus und Namensplaketten; innerhalb kompakter Schlachtzugszellen).",
+  ["The color of the ~ heal number, kept distinct from the white health bar text."] =
+    "Die Farbe der ~-Heilungszahl, damit sie sich vom weißen Text der Gesundheitsleiste abhebt.",
+  ["The font size of the ~ heal number."] =
+    "Die Schriftgröße der ~-Heilungszahl.",
   ["Show overheal outside the bar"] = "Überheilung außerhalb der Leiste zeigen",
   ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
     "Zeichnet den Teil der eingehenden Heilung, der über volle Gesundheit hinausgehen würde, in eigener Farbe außerhalb des hinteren Endes der Leiste, damit verschwendete Heilung sichtbar bleibt, statt am Rand abgeschnitten zu werden. Standardmäßig aus: Es malt außerhalb der Leiste über benachbarte Namensplaketten oder Schlachtzugsfelder.",
