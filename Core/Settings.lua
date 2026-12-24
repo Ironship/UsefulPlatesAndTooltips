@@ -330,15 +330,15 @@ end
 -- Still running: only the pending-reload line changes.
 -- Ticked on while off: wake defaults and swap to the real settings page.
 -- Ticked off while not running: swap back to the off note. Gameplay waits for /reload.
-local function swapPage(name, page)
-  page:Hide()
-  pages[name], parkedPages[name] = parkedPages[name], page
-  if current == name and window then
-    selectTab(name)
-  elseif pages[name] then
-    refreshSwitch(pages[name])
-  end
+local function wantLivePage(tab, name)
+  local live = (tab.plain or BIT.IsRunning(name) or (BIT.woke and BIT.woke[name])) and type(tab.build) == "function"
+  return live and true or false
 end
+
+-- Assigned after buildPage. Enforces that pages[name].builtLive matches wantLivePage: parkedPages
+-- only ever keeps a page of the OTHER kind, so Enable toggled from Profiles or Profiles' Enable all /
+-- Disable all can never pair two off pages or two live pages together.
+local ensureLivePageType
 
 function BIT.SyncModuleSwitch(name, on)
   local tab = BIT.tabs[name]
@@ -353,22 +353,12 @@ function BIT.SyncModuleSwitch(name, on)
   elseif BIT.woke then
     BIT.woke[name] = nil
   end
-  if not page then
-    -- Enabling from Profiles parks the off page; disabling again must bring it back, otherwise
-    -- entering the module tab builds a second off page and both slots stay stuck until /reload.
-    if not on and parkedPages[name] then
-      pages[name], parkedPages[name] = parkedPages[name], nil
-      if current == name and window then selectTab(name)
-      elseif pages[name] then refreshSwitch(pages[name]) end
-    end
-    return
+  if ensureLivePageType then ensureLivePageType(name) end
+  if current == name and window then
+    selectTab(name)
+  elseif pages[name] then
+    refreshSwitch(pages[name])
   end
-  local wantLive = (on and BIT.woke and BIT.woke[name] and type(tab.build) == "function") and true or false
-  if (page.builtLive == true) == wantLive then
-    refreshSwitch(page)
-    return
-  end
-  swapPage(name, page)
 end
 
 local function buildPage(name)
@@ -470,8 +460,34 @@ local function buildPage(name)
   return page
 end
 
+ensureLivePageType = function(name)
+  local tab = BIT.tabs[name]
+  if not tab or tab.plain then return end
+  local want = wantLivePage(tab, name)
+  local page = pages[name]
+  if page and (page.builtLive == true) == want then return end
+  local parked = parkedPages[name]
+  local parkedMatches = (parked ~= nil and (parked.builtLive == true) == want)
+  local pageOpposite = (page ~= nil and (page.builtLive == true) ~= want)
+  if page then page:Hide() end
+  if parkedMatches then
+    pages[name] = parked
+    parkedPages[name] = pageOpposite and page or nil
+    return
+  end
+  -- No matching parked page: keep at most one page of the opposite kind, build only with a window.
+  pages[name] = nil
+  parkedPages[name] = pageOpposite and page or parked
+  if window then pages[name] = buildPage(name) end
+end
+
 selectTab = function(name)
-  if not pages[name] then pages[name] = buildPage(name) end
+  local tab = BIT.tabs[name] or {}
+  if tab.plain then
+    if not pages[name] then pages[name] = buildPage(name) end
+  elseif ensureLivePageType then
+    ensureLivePageType(name)
+  end
   for n, page in pairs(pages) do page:SetShown(n == name) end
   for _, button in ipairs(tabButtons) do
     local on = button.name == name

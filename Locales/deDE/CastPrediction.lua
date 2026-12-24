@@ -111,8 +111,8 @@ BIT.RegisterLocale("deDE", {
   ["Highest of the range"] = "Höchster Wert der Spanne",
   ["The expected damage the description and your spell power give."] =
     "Der erwartete Schaden, den die Beschreibung und Eure Zaubermacht ergeben.",
-  ["The expected damage the description gives (plus spell power through coefficients on Forever)."] =
-    "Der erwartete Schaden aus der Beschreibung (in Forever zuzüglich Zaubermacht über die Koeffizienten).",
+  ["The expected damage the description gives (plus spell power through coefficients on Classic Era only)."] =
+    "Der erwartete Schaden aus der Beschreibung (Zaubermacht über Koeffizienten nur in Classic Era zuzüglich).",
   ["Only cast spells"] = "Nur gewirkte Zauber",
   ["Show casts and channels. Instant spells are hidden unless this option is switched off."] =
     "Zeigt gewirkte und kanalisierte Zauber. Spontanzauber werden ausgeblendet, solange diese Option nicht ausgeschaltet ist.",
@@ -123,24 +123,26 @@ BIT.RegisterLocale("deDE", {
   ["Every non-crit hit that matches the cast bends the estimate toward what you actually deal. On Retail the description already holds your spell power, so only physical hits are learned there: the target's armor takes a share off them that the description does not say."] =
     "Jeder nicht kritische Treffer, der zum Zauber passt, biegt die Schätzung in Richtung dessen, was Ihr tatsächlich verursacht. In Retail enthält die Beschreibung bereits Eure Zaubermacht, daher werden dort nur physische Treffer gelernt: Die Rüstung des Ziels nimmt ihnen einen Anteil ab, den die Beschreibung nicht nennt.",
   ["Manual spell power"] = "Manuelle Zaubermacht",
-  ["Use your own number instead of the client's reading, for testing or when the client hides it."] =
-    "Verwendet Eure eigene Zahl statt des vom Client gelesenen Werts, zum Testen oder wenn der Client ihn verbirgt.",
+  ["Classic Era only (Forever and Retail descriptions already include your spell power): use your own number instead of the client's reading, for testing or when the client hides it."] =
+    "Nur Classic Era (Beschreibungen in Forever und Retail enthalten Eure Zaubermacht bereits): Verwendet Eure eigene Zahl statt des vom Client gelesenen Werts, zum Testen oder wenn der Client ihn verbirgt.",
   ["Spell power"] = "Zaubermacht",
-  ["Applied through the spell's own coefficient, like the client's own reading would be."] =
-    "Wird über den eigenen Koeffizienten des Zaubers angewendet, so wie es der vom Client gelesene Wert würde.",
+  ["Applied through the spell's own coefficient (Classic Era only)."] =
+    "Wird über den eigenen Koeffizienten des Zaubers angewendet (nur Classic Era).",
   ["Learned factors"] = "Gelernte Faktoren",
   ["Forget what earlier hits taught the estimate."] = "Vergisst, was frühere Treffer die Schätzung gelehrt haben.",
   ["TALENTS (FOREVER)"] = "TALENTE (FOREVER)",
   ["No curated passive talent multipliers for this class (or the character class could not be read). Retail tooltips already include talents, so nothing is added there."] =
     "Für diese Klasse gibt es keine ausgewählten passiven Talent-Multiplikatoren (oder die Klasse des Charakters konnte nicht gelesen werden). Retail-Tooltips enthalten Talente bereits, daher wird dort nichts hinzugefügt.",
-  ["No curated passive talent multipliers for this class (or the character class could not be read)."] =
-    "Für diese Klasse gibt es keine ausgewählten passiven Talent-Multiplikatoren (oder die Klasse des Charakters konnte nicht gelesen werden).",
+  ["No dynamic talent multipliers apply to this class (Forever descriptions already hold static talents)."] =
+    "Für diese Klasse gelten keine dynamischen Talent-Multiplikatoren (Forever-Beschreibungen enthalten statische Talente bereits).",
   ["Retail descriptions already include talents, so no talent multipliers are added here."] =
     "Beschreibungen in Retail enthalten Talente bereits, daher werden hier keine Talent-Multiplikatoren hinzugefügt.",
   ["Auto (detect)"] = "Automatisch (erkennen)",
   ["Max rank"] = "Höchster Rang",
-  ["Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; Max rank applies it without asking. Retail never adds talents: its descriptions hold them."] =
-    "Automatisch liest den Rang des Talents aus dem Talentbaum des Clients (C_Traits). Aus überspringt es; Höchster Rang wendet es ohne Nachfrage an. Retail fügt nie Talente hinzu: Seine Beschreibungen enthalten sie bereits.",
+  ["Forever descriptions already hold static talent bonuses. Only talents depending on debuffs on the target and weapon talents on weapon damage are listed here."] =
+    "Statische Talentboni stecken bereits in den Forever-Beschreibungen. Hier aufgelistet sind nur Talente, die von Schwächungszaubern auf dem Ziel abhängen, und Waffentalente.",
+  ["Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; Max rank applies it without asking. Static talent multipliers are in Forever's and Retail's descriptions."] =
+    "Automatisch liest den Rang des Talents aus dem Talentbaum des Clients (C_Traits). Aus überspringt es; Höchster Rang wendet es ohne Nachfrage an. Statische Talent-Multiplikatoren stecken bereits in den Beschreibungen von Forever und Retail.",
   ["AURAS (READ WHEN VISIBLE)"] = "AUREN (GELESEN, WENN SICHTBAR)",
   ["Include auras"] = "Auren einbeziehen",
   ["Buffs on you and debuffs on the target that the description does not hold: Arcane Power, Power Infusion, Improved Scorch, Curse of the Elements."] =
@@ -150,6 +152,8 @@ BIT.RegisterLocale("deDE", {
   ["Auto (read)"] = "Automatisch (auslesen)",
   ["Auto applies this while the client shows it. WoW: Forever hides auras in combat, so there it only ever applies out of combat; the hit calibration carries the rest. /upt castpred auras prints what is readable right now."] =
     "Automatisch wendet dies an, solange der Client es anzeigt. WoW: Forever verbirgt Auren im Kampf, daher gilt es dort nur außerhalb des Kampfes; den Rest übernimmt die Kalibrierung durch Treffer. /upt castpred auras gibt aus, was gerade lesbar ist.",
+  ["The estimate starts from the description's damage range (which on Forever already holds spell power and static talents), with target-dependent/weapon talents and readable auras applied on top. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
+    "Die Schätzung beginnt mit der Schadensspanne aus der Beschreibung (in Forever enthalten diese bereits Zaubermacht und statische Talente); darauf wirken Talente für Schwächungszauber auf dem Ziel / Waffentalente und lesbare Auren. Kritische Treffer verursachen etwa doppelt so viel Schaden: Die Prognose ist eine ehrliche Schätzung, kein Versprechen. /upt castpred talents und /upt castpred auras zeigen die Antworten des Clients.",
   ["The estimate is the description's own damage range plus your spell power through the spell's coefficient, the detected passive talents and the readable auras. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
     "Die Schätzung ist die eigene Schadensspanne der Beschreibung plus Eure Zaubermacht über den Koeffizienten des Zaubers, die erkannten passiven Talente und die lesbaren Auren. Kritische Treffer verursachen etwa doppelt so viel, ein kritischer Treffer kann die Markierung also überholen: Die Prognose ist eine ehrliche Schätzung, nie ein Versprechen. /upt castpred talents und /upt castpred auras geben aus, was der Client antwortet.",
   ["The estimate is the description's own damage range: Retail descriptions already hold spell power, talents and your buffs. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =

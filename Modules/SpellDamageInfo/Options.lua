@@ -127,14 +127,14 @@ end
 -- neither the estimate nor the weapon arithmetic (the descriptions hold the stats), so neither does this.
 local function sampleText(sample)
   local view
-  local retail = ns.IsRetail and ns.IsRetail()
+  local bakedIn = ns.DescriptionHasStats and ns.DescriptionHasStats() or (ns.IsRetail and ns.IsRetail())
   if sample.view then
     view = sample.view
   elseif sample.weapon then
     local w = db().weapon and ns.WeaponView(sample.weapon, SAMPLE_WEAPON) or nil
     view = w and { weapon = w } or nil
   elseif sample.parsed then
-    local bonus = db().estimate and not retail and Estimate.DamageBonus(sample.parsed.school, SAMPLE_POWER) or nil
+    local bonus = db().estimate and not bakedIn and Estimate.DamageBonus(sample.parsed.school, SAMPLE_POWER) or nil
     local coef = sample.spellID and ns.SpellCoefficientsFor and ns.SpellCoefficientsFor(sample.spellID) or nil
     view = Estimate.Apply(sample.parsed, sample.castTime, bonus, nil, coef)
     if view then view.castTime = sample.castTime or 0 end
@@ -290,7 +290,12 @@ local function rowOpts(labelText, opts)
     localize = function(fontString) localizedText(fontString, labelKey) end,
     tooltipFor = opts.tooltip and function()
       local body = L[tooltipKey] or opts.tooltip
-      if opts.retailNote and ns.IsRetail() then body = body .. " " .. L.OPT_RETAIL end
+      if opts.retailNote then
+        if ns.IsRetail() then body = body .. " " .. L.OPT_RETAIL
+        elseif ns.DescriptionHasStats and ns.DescriptionHasStats() and L.OPT_FOREVER then
+          body = body .. " " .. L.OPT_FOREVER
+        end
+      end
       return L[labelKey] or labelText, body
     end or nil,
     labelOf = choiceLabel }
@@ -392,12 +397,15 @@ local function buildSettings(area)
     { tooltip = L.OPT_SKIP_BARS_TIP, enabledIf = numbersShown }))
   gap(8)
   place("headEstimate", heading(area, "OPT_H_ESTIMATE"))
-  -- On Retail the descriptions already hold the player's stats, so both estimates stand down.
-  local notRetail = function() return not ns.IsRetail() end
+  -- On Retail and Forever the descriptions already hold the player's stats, so both estimates stand down.
+  local notBakedIn = function()
+    if ns.DescriptionHasStats then return not ns.DescriptionHasStats() end
+    return not ns.IsRetail()
+  end
   place("estimate", checkbox(area, "estimate", L.OPT_ESTIMATE,
-    { tooltip = L.OPT_ESTIMATE_TIP, retailNote = true, enabledIf = notRetail }))
+    { tooltip = L.OPT_ESTIMATE_TIP, retailNote = true, enabledIf = notBakedIn }))
   place("talents", checkbox(area, "talents", L.OPT_TALENTS,
-    { tooltip = L.OPT_TALENTS_TIP, retailNote = true, enabledIf = notRetail }))
+    { tooltip = L.OPT_TALENTS_TIP, retailNote = true, enabledIf = notBakedIn }))
   place("weapon", checkbox(area, "weapon", L.OPT_WEAPON, { tooltip = L.OPT_WEAPON_TIP }))
   place("reduction", checkbox(area, "reduction", L.OPT_REDUCTION, { tooltip = L.OPT_REDUCTION_TIP }))
   gap(8)

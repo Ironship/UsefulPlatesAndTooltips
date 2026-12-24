@@ -188,7 +188,10 @@ local function scheduleRequestFlush()
 end
 
 local function requestState(link)
-  if not active then return "dead" end
+  -- World and Quest markers and the shared verdict engine use this machine even when bag
+  -- arrows themselves (active) are off; only the module switch gates loading.
+  if not (BIT.IsRunning and BIT.IsRunning("StatsInfo")) then return "dead" end
+  if BIT.IsSwitchedOn and not BIT.IsSwitchedOn("StatsInfo") then return "dead" end
   local id = itemIDOf(link)
   if not id then return "dead" end
   -- A secret id must never key the plain request tables (arrived/waits/outstanding/wanted):
@@ -242,31 +245,69 @@ local function itemReadiness(link)
 end
 
 -- The arrival events (ITEM_DATA_LOAD_RESULT / GET_ITEM_INFO_RECEIVED): forget the pending
--- request, mark the id as arrived-once, and wake both renderers.
+-- request, mark the id as arrived-once, and wake the renderers.
 local function onItemDataArrived(id)
   -- Same secret-id rule as requestState: type() reads a secret number as a number, and a
   -- secret id must never key outstanding/wanted/arrived below ("cannot be indexed with
   -- secret keys"), so it is asked once here, before any of them is touched.
   if type(id) ~= "number" or isSecret(id) then return end
-  if outstanding[id] or wanted[id] or arrived[id] then
-    outstanding[id] = nil
-    wanted[id] = nil
-    arrived[id] = (arrived[id] or 0) + 1
-    waits[id] = nil -- the arrival starts a fresh bounded wait cycle
-    -- Only an id this module asked for (or already saw) repaints anything: other addons load
-    -- items while a tooltip is hovered, and every one of those events used to recompute every
-    -- bag button's corner widget (issue #75).
+  local wasWaiting = (outstanding[id] or wanted[id]) ~= nil
+  -- Count only answered request cycles: two client events for one load must not consume both
+  -- tries and mark the item "dead" before its request was ever re-issued.
+  if not wasWaiting then return end
+  outstanding[id] = nil
+  wanted[id] = nil
+  arrived[id] = (arrived[id] or 0) + 1
+  waits[id] = nil -- the arrival starts a fresh bounded wait cycle
+  -- Only an id this module asked for repaints anything: other addons load items while a tooltip
+  -- is hovered, and every one of those events used to recompute every bag button (issue #75).
+  if active then
     pendingBaganator = true
+    pendingBump = true -- an unchanged link may now include stats or an enchant absent on the last pass
     scheduleRefresh()
   end
+  -- Wake world/quest renderers once from here (independent of frame event order and of whether
+  -- bag arrows are enabled): they handle equipped baseline IDs that are not in their own lists.
+  if type(M.RefreshWorldMarkers) == "function" then pcall(M.RefreshWorldMarkers) end
+  if type(M.ScheduleQuestRefresh) == "function" then pcall(M.ScheduleQuestRefresh) end
 end
 
--- Shared cache-readiness check for the world/quest marker drivers: those need to wake on the
--- arrival of an equipped item that the verdict engine requested as the comparison baseline too.
-function M.IsPendingItemData(id)
-  if type(id) ~= "number" or isSecret(id) then return false end
-  return outstanding[id] or wanted[id] or arrived[id] or false
+-- One owner for item-data arrival events, independent of bag marker active state and its
+-- loader's registration (so bag arrows off never kills loading for World/Quest, and two frames
+-- never count one arrival twice).
+local itemDataFrame = CreateFrame("Frame")
+local itemDataWired = false
+
+local function setItemDataEvents(on)
+  itemDataFrame:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+  pcall(itemDataFrame.UnregisterEvent, itemDataFrame, "ITEM_DATA_LOAD_RESULT")
+  if not on then return end
+  itemDataFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+  pcall(itemDataFrame.RegisterEvent, itemDataFrame, "ITEM_DATA_LOAD_RESULT")
 end
+
+itemDataFrame:RegisterEvent("ADDON_LOADED")
+itemDataFrame:RegisterEvent("PLAYER_LOGIN")
+itemDataFrame:SetScript("OnEvent", function(self, event, arg1)
+  if event == "ADDON_LOADED" then
+    if arg1 == BIT.name then self:UnregisterEvent("ADDON_LOADED") end
+    return
+  end
+  if event == "PLAYER_LOGIN" then
+    self:UnregisterEvent("PLAYER_LOGIN")
+    local on = (BIT.IsSwitchedOn and BIT.IsSwitchedOn("StatsInfo")) or false
+    if not on and type(BIT.IsSwitchedOn) ~= "function" and BIT.ShouldRun then on = BIT.ShouldRun("StatsInfo") end
+    setItemDataEvents(on and true or false)
+    if type(BIT.SetSwitchedOn) == "function" and type(hooksecurefunc) == "function" and not itemDataWired then
+      itemDataWired = true
+      hooksecurefunc(BIT, "SetSwitchedOn", function(name, switched)
+        if name == "StatsInfo" then setItemDataEvents(switched == true) end
+      end)
+    end
+    return
+  end
+  onItemDataArrived(arg1)
+end)
 
 -- Stat keys the model prices for this class (any spec, any measure, nonzero):
 -- only their losses can veto an arrow. An unmodelled loss (3 armor the class
@@ -1534,7 +1575,7 @@ local function flushRefresh()
   refreshVisible()
   if pendingBaganator then
     pendingBaganator = false
-    requestBaganatorRefresh()
+    if active then requestBaganatorRefresh() end
   end
 end
 
@@ -1572,14 +1613,13 @@ end
 local REFRESH_EVENTS = {
   -- NOTE: there is no ITEM_DATA_LOADED on any client (Baganator only ever touches
   -- ITEM_DATA_LOAD_RESULT); registering it raises and kills the whole wiring.
-  "BAG_UPDATE", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED",
+  "BAG_UPDATE", "BAG_UPDATE_DELAYED",
   "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
 }
 
 local function ensureEvents()
   if not active then return end
   for _, e in ipairs(REFRESH_EVENTS) do loader:RegisterEvent(e) end
-  loader:RegisterEvent("ITEM_DATA_LOAD_RESULT") -- request arrivals (Baganator's loader too)
   loader:RegisterEvent("ADDON_LOADED")           -- a LATE Baganator load still registers
   -- A new spec or a talent change moves "Specs to rate: Automatic"; every name is tried alone,
   -- a client that does not know one raises on it (see the note on ITEM_DATA_LOADED above).
@@ -1685,15 +1725,6 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     return
   end
   if not active then return end
-  if event == "ITEM_DATA_LOAD_RESULT" or event == "GET_ITEM_INFO_RECEIVED" then
-    -- Ids this module never requested are ignored (a secret id is not used as a key at all).
-    if type(arg1) == "number" and not isSecret(arg1)
-        and (outstanding[arg1] or wanted[arg1] or arrived[arg1]) then
-      pendingBump = true -- an unchanged link may now include stats or an enchant absent on the last pass
-      onItemDataArrived(arg1)
-    end
-    return
-  end
   if event == "PLAYER_REGEN_ENABLED" then
     local waiting = {}
     for button in pairs(pendingCreate) do

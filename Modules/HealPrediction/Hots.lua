@@ -653,7 +653,11 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         end
         return
     end
-    if event == "SPELL_TEXT_UPDATE" then clearEstimateMemo(); return end -- descriptions finished loading
+    if event == "SPELL_TEXT_UPDATE" then
+        clearEstimateMemo() -- descriptions finished loading
+        for u in pairs(auraCache) do dirtyAuras[u] = true end
+        return
+    end
     if event == "PLAYER_TARGET_CHANGED" then
         dirtyAuras["target"] = true
         dirtyAuras["targettarget"] = true

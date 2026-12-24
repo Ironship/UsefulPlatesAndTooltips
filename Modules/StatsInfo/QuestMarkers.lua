@@ -428,6 +428,10 @@ M._selectUpgradeRewards = selectUpgradeRewards -- the selection regression test 
 -- events, coalesced through scheduleRefresh below.
 local function updateQuestRewards()
   hideOverlays()
+  -- Clear both sets before every early return below, so closing the quest window never leaves
+  -- stale reward IDs waking refreshes.
+  for k in pairs(pendingIds) do pendingIds[k] = nil end
+  for k in pairs(lastRewardIds) do lastRewardIds[k] = nil end
   if not active then return end
   if not (M.settings and M.settings.questMarkers == true) then return end
   if not (BIT.IsRunning("StatsInfo") and BIT.IsSwitchedOn("StatsInfo")) then return end
@@ -442,8 +446,6 @@ local function updateQuestRewards()
   local nChoices = numRewards(questLog, questID, true)
   local nFixed = numRewards(questLog, questID, false)
   if nChoices + nFixed <= 0 then return end
-  for k in pairs(pendingIds) do pendingIds[k] = nil end
-  for k in pairs(lastRewardIds) do lastRewardIds[k] = nil end
   local rewards = {}
   for i = 1, nChoices do
     rewards[#rewards + 1] = rewardEntry("choice", i, i, questLog, questID)
@@ -523,6 +525,7 @@ scheduleRefresh = function()
     flushRefresh()
   end
 end
+M.ScheduleQuestRefresh = scheduleRefresh
 
 -- The quest events are the safety net under the display hook: the reward data can arrive
 -- after the screen is up, and the quest itself can change while it is open. An event name the
@@ -569,10 +572,16 @@ end
 
 -- The settings box (StatsInfo.lua) and the core module switch call these when the user flips
 -- their toggles.
+local function clearPendingRewards()
+  for k in pairs(pendingIds) do pendingIds[k] = nil end
+  for k in pairs(lastRewardIds) do lastRewardIds[k] = nil end
+end
+
 function M.EnableQuestMarkers()
   if not (M.settings and M.settings.questMarkers == true) then
     active = false
     clearEvents()
+    clearPendingRewards()
     hideOverlays()
     return
   end
@@ -585,6 +594,7 @@ end
 function M.DisableQuestMarkers()
   active = false
   clearEvents()
+  clearPendingRewards()
   hideOverlays()
 end
 
@@ -607,10 +617,9 @@ loader:SetScript("OnEvent", function(self, event, arg1)
   if not active then return end
   if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
     if type(arg1) ~= "number" or isSecret(arg1) then return end
-    -- Also wake when the shared verdict engine requested the equipped comparison item.
-    if not (pendingIds[arg1] or lastRewardIds[arg1]
-        or (M.IsPendingItemData and M.IsPendingItemData(arg1))) then return end
+    if not (pendingIds[arg1] or lastRewardIds[arg1]) then return end
     pendingIds[arg1] = nil
+    lastRewardIds[arg1] = nil
   end
   scheduleRefresh()
 end)

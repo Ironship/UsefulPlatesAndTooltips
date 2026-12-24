@@ -300,6 +300,14 @@ local function isRetail()
     return (module and type(module.IsRetail) == "function" and module.IsRetail()) and true or false
 end
 
+-- Retail's and Forever 1.60's spell descriptions already hold spell power and passive talents.
+local function descriptionHasStats()
+    if isRetail() then return true end
+    local module = sdi()
+    return (module and type(module.DescriptionHasStats) == "function" and module.DescriptionHasStats()) and true or false
+end
+ns.DescriptionHasStats = descriptionHasStats
+
 local function spellName(spellID)
     local fn = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
     if type(fn) ~= "function" then return nil end
@@ -601,10 +609,10 @@ local function buildView(spellID, channel)
         local j = sealID and module.SealJudgement and module.SealJudgement(sealID) or nil
         if j and j.direct then
             local bonus
-            if not isRetail() and settings and settings.manualPower then
+            if not descriptionHasStats() and settings and settings.manualPower then
                 local perSchool = tonumber(settings.manualPowerValue)
                 bonus = perSchool and perSchool > 0 and perSchool or nil
-            elseif not isRetail() then
+            elseif not descriptionHasStats() then
                 readBonus()
                 bonus = module.Estimate.DamageBonus(j.school, bonusDamage)
             end
@@ -635,10 +643,10 @@ local function buildView(spellID, channel)
             local castTime = getCastTime(spellID)
             local coef = module.SpellCoefficientsFor and module.SpellCoefficientsFor(spellID) or nil
             local bonus
-            if not isRetail() and settings and settings.manualPower then
+            if not descriptionHasStats() and settings and settings.manualPower then
                 local perSchool = tonumber(settings.manualPowerValue)
                 bonus = perSchool and perSchool > 0 and perSchool or nil
-            elseif not isRetail() then
+            elseif not descriptionHasStats() then
                 readBonus()
                 bonus = module.Estimate.DamageBonus(parsed.school, bonusDamage)
             end
@@ -2881,6 +2889,15 @@ function ns.ensureDB()
     if settings.talentEngine ~= 1 then
         settings.learned = {}
         settings.talentEngine = 1
+    end
+    -- Factors learned while Forever predictions double-counted spell power and talents (~0.59 ratios
+    -- against 2089 predictions) must not pull the corrected predictions down on load. Forever only:
+    -- Classic Era and Retail descriptions did not change. Preserved across profile resets too.
+    local sdiMod = sdi()
+    local onForever = (sdiMod and type(sdiMod.IsForever) == "function" and sdiMod.IsForever()) and true or false
+    if onForever and settings.bakedDescVersion ~= 1 then
+        settings.learned = {}
+        settings.bakedDescVersion = 1
     end
     -- Entries saved by the first versions (no `v`) hold the square root of the factor they were meant to find: the old
     -- update blended each hit's ratio to the already scaled prediction into the factor. Squared they are the factor,

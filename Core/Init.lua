@@ -87,7 +87,7 @@ local TRANSIENT_PORTED_KEYS = {
   SpellDamageInfo = { castHistory = true, misses = true, dump = true, dumpAll = true, dumpItems = true, interfaceLang = true },
 }
 local PRESERVED_MODULE_KEYS = {
-  CastPrediction = { learned = true, talentEngine = true },
+  CastPrediction = { learned = true, talentEngine = true, bakedDescVersion = true },
 }
 local PRESERVED_PORTED_KEYS = {
   DoTInfo = { chars = true, ticks = true, tickWeights = true, intervals = true, version = true,
@@ -193,6 +193,10 @@ end
 visitLayerNode = function(frame, depth)
   if type(frame) ~= "table" or isSecret(frame) then return end
   if frame == layerState.skip or (BIT.OwnOverlays and BIT.OwnOverlays[frame]) then return end
+  -- Count examined nodes before the visibility/forbidden filters so maxFrames stays a hard cap
+  -- on traversal work (and callers' visited > maxFrames truncation check stays truthful).
+  layerState.visited = layerState.visited + 1
+  if layerState.visited > layerState.maxFrames then return end
   if depth > 0 and type(frame.IsShown) == "function" then
     local okShown, isShown = pcall(frame.IsShown, frame)
     if okShown and not isSecret(isShown) and isShown == false then return end
@@ -201,8 +205,6 @@ visitLayerNode = function(frame, depth)
     local okF, forbidden = pcall(frame.IsForbidden, frame)
     if not okF or isSecret(forbidden) or forbidden then return end
   end
-  layerState.visited = layerState.visited + 1
-  if layerState.visited > layerState.maxFrames then return end
   local okS, strata = pcall(frame.GetFrameStrata, frame)
   local okL, level = pcall(frame.GetFrameLevel, frame)
   if not okS or not okL then return end

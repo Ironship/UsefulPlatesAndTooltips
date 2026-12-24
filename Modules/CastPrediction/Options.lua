@@ -150,6 +150,10 @@ local function plateOutlineOn(s) return platesOn(s) and s.plateOutlineStyle ~= "
 local function plateIconOn(s) return s.showMarker and s.showKillIcon and s.nameplateMode == "markerIcon" end
 local function finisherOn(s) return s.finisherPreview end
 local function notRetail() return not (ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()) end
+local function statsInDescription()
+    if ns.DescriptionHasStats then return ns.DescriptionHasStats() and true or false end
+    return not notRetail()
+end
 local function hasApplicableAuras()
     if not (ns.Auras and ns.Auras.LIST and type(ns.Auras.AppliesHere) == "function") then return false end
     local playerClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
@@ -172,8 +176,8 @@ local WHEN = {
     plateOutlineColor = plateOutlineOn, plateOutlineOpacity = plateOutlineOn,
     plateIconSize = plateIconOn, plateIconPosition = plateIconOn, plateIconOffsetX = plateIconOn, plateIconOffsetY = plateIconOn,
     finisherTexture = finisherOn, finisherColor = finisherOn, finisherOpacity = finisherOn,
-    manualPower = notRetail,
-    manualPowerValue = function(s) return notRetail(s) and s.manualPower end,
+    manualPower = function() return not statsInDescription() end,
+    manualPowerValue = function(s) return not statsInDescription() and s.manualPower end,
     useAuras = hasApplicableAuras,
 }
 
@@ -401,7 +405,7 @@ local function buildPredictionTab(parent)
         { id = "average", label = "Average of the range" },
         { id = "min", label = "Lowest of the range" },
         { id = "max", label = "Highest of the range" },
-    }, "The expected damage the description gives (plus spell power through coefficients on Forever)."), y)
+    }, "The expected damage the description gives (plus spell power through coefficients on Classic Era only)."), y)
     y = place(checkRow(parent, "Only cast spells", "castOnly",
         "Show casts and channels. Instant spells are hidden unless this option is switched off."), y)
     y = place(checkRow(parent, "Finisher preview", "finisherPreview",
@@ -414,29 +418,36 @@ local function buildPredictionTab(parent)
         .. "On Retail the description already holds your spell power, so only physical hits are learned there: "
         .. "the target's armor takes a share off them that the description does not say."), y)
     y = place(checkRow(parent, "Manual spell power", "manualPower",
-        "Use your own number instead of the client's reading, for testing or when the client hides it."), y)
+        "Classic Era only (Forever and Retail descriptions already include your spell power): use your own number "
+        .. "instead of the client's reading, for testing or when the client hides it."), y)
     y = place(sliderRow(parent, "Spell power", "manualPowerValue", 0, 1200, 10, nil,
-        "Applied through the spell's own coefficient, like the client's own reading would be."), y, 40)
+        "Applied through the spell's own coefficient (Classic Era only)."), y, 40)
     y = place(buttonRow(parent, "Learned factors", "Reset", function()
         ns.resetLearned()
     end, "Forget what earlier hits taught the estimate."), y)
     y = section(parent, y, "TALENTS (FOREVER)")
     local retail = ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()
+    local bakedIn = statsInDescription() and not retail
     local playerClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
     local applicable = {}
     if ns.Talents and ns.Talents.LIST then
         for _, entry in ipairs(ns.Talents.LIST) do
-            if entry.class == playerClass then applicable[#applicable + 1] = entry end
+            local staticBaked = bakedIn and not entry.dotCount and not entry.spells and not entry.spellIds
+            if entry.class == playerClass and not staticBaked then applicable[#applicable + 1] = entry end
         end
     end
     if #applicable == 0 or retail then
         y = noteRow(parent, y, retail and "Retail descriptions already include talents, so no talent multipliers are added here."
-            or "No curated passive talent multipliers for this class (or the character class could not be read).")
+            or "No dynamic talent multipliers apply to this class (Forever descriptions already hold static talents).")
     else
+        if bakedIn then
+            y = noteRow(parent, y, "Forever descriptions already hold static talent bonuses. Only talents depending on "
+                .. "debuffs on the target and weapon talents on weapon damage are listed here.")
+        end
         for _, entry in ipairs(applicable) do
             y = place(talentForceRow(parent, entry,
                 "Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; "
-                .. "Max rank applies it without asking. Retail never adds talents: its descriptions hold them."), y)
+                .. "Max rank applies it without asking. Static talent multipliers are in Forever's and Retail's descriptions."), y)
         end
     end
     y = section(parent, y, "AURAS (READ WHEN VISIBLE)")
@@ -458,6 +469,10 @@ local function buildPredictionTab(parent)
             .. "already hold spell power, talents and your buffs. Critical strikes roll about double, so a crit can "
             .. "outrun the marker: the prediction is an honest estimate, never a promise. "
             .. "/upt castpred talents and /upt castpred auras print what the client answers."
+        or bakedIn and "The estimate starts from the description's damage range (which on Forever already holds spell "
+            .. "power and static talents), with target-dependent/weapon talents and readable auras applied on top. "
+            .. "Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest "
+            .. "estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."
         or "The estimate is the description's own damage range plus your spell "
             .. "power through the spell's coefficient, the detected passive talents and the readable auras. "
             .. "Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest "

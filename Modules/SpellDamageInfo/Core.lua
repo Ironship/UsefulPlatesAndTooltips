@@ -23,7 +23,7 @@ local DEFAULTS = {
   skipUtilityBars = true,   -- no numbers on the stance bar or the pet bar
   interfaceLang = "auto",  -- interface language: "auto", "en", "de", "ru"
   weapon = true,        -- potential damage of weapon abilities and attack power spells, in blue
-  talents = true,       -- add the percent your talents give a spell (Forever's descriptions leave talents out)
+  talents = true,       -- add the percent your talents give a spell (Classic Era only; Forever's and Retail's descriptions already include them)
   -- which kinds of number the buttons show (weapon and reduction above are two more); all on by default
   showDamage = true,    -- the damage of one cast (what the spell is predicted to do)
   showDot = true,       -- damage over time
@@ -386,6 +386,22 @@ local function coefficientClient()
   ns._coefClient = (tonumber(minor) >= 60) and "forever" or "era"
   return ns._coefClient
 end
+
+local function isForever()
+  return coefficientClient() == "forever"
+end
+
+-- Retail's AND WoW: Forever 1.60's spell descriptions already bake in the player's spell/heal
+-- power (and the level-gap downranking of it) and the talents that raise the spell. Measured on
+-- Forever build 1.60.1: Renew r8 1225 = (510 base + 473 BH) x 1.10 x 1.10 x 1.03, dropping to 974
+-- when 201 BH of gear comes off; PW: Shield 852 -> 832 (10% share); Greater Heal and Smite move by
+-- their SP share too. Adding SP or talents again counted them twice (1225 -> 2089), so on both
+-- clients the description's own numbers stand as written.
+local function descriptionHasStats()
+  return isRetail() or isForever()
+end
+ns.IsForever = isForever
+ns.DescriptionHasStats = descriptionHasStats
 
 -- The spell's entry in SpellCoefficients for the running client: a table of shares, false (a
 -- totem or trap, whose own spell the tables do not name), or nil when the tables have nothing.
@@ -783,9 +799,9 @@ local function spellName(spellID)
   return nil
 end
 
--- The talents of Forever (Core/TalentMods.lua): their percent on the direct and the over-time part of a view. Forever's
--- descriptions leave talents out; Retail's already hold them, so there nothing is added. The spell's numbers (base and
--- spell power) are scaled together, as the game does with a "spell mod".
+-- The talents of Classic Era (Core/TalentMods.lua): their percent on the direct and the over-time part of a view.
+-- Classic Era's descriptions leave talents out; Retail's and Forever 1.60's already hold them, so there nothing is
+-- added. The spell's numbers (base and spell power) are scaled together, as the game does with a "spell mod".
 local function scaleRange(r, factor)
   if r then r.min, r.max = r.min * factor, r.max * factor; if r.added then r.added = r.added * factor end end
 end
@@ -794,7 +810,7 @@ local function scalePeriodic(p, factor)
 end
 local function applyTalents(view, spellID, pet)
   local mods = BIT.TalentMods
-  if not view or pet or not db.talents or not mods or isRetail() or type(spellID) ~= "number" then return view end
+  if not view or pet or not db.talents or not mods or descriptionHasStats() or type(spellID) ~= "number" then return view end
   local dDirect, dPeriodic, hDirect, hPeriodic = 0, 0, 0, 0
   if view.direct then
     local ok, v = pcall(mods.Percent, spellID, view.school, "d", false)
@@ -832,7 +848,7 @@ end
 -- not get, so without the tables' share for what it triggers it shows the description's number.
 local function withEstimate(parsed, spellID, pet, castTime, noBonus, downrankID)
   -- (a tick without a duration is the description's own figure: no spell power added to a number of unknown share)
-  if pet or not db.estimate or isRetail() or parsed.tickOnly then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
+  if pet or not db.estimate or descriptionHasStats() or parsed.tickOnly then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
   local coef = spellCoefficients(spellID)
   if coef == false or (noBonus and not coef) then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
   if parsed.hits and not coef then return applyTalents(Estimate.Apply(parsed, nil, nil, nil), spellID, pet) end
@@ -889,10 +905,10 @@ local function specialView(s, spellID, pet, noBonus)
     return { absorb = mh * s.absorbPercent / 100 }
   end
   if s.absorb then
-    -- Forever: a talent (Improved Power Word: Shield) raises the base amount, and the shield gets its share of spell
-    -- power (Power Word: Shield 10%; the other shields carry their own term in the description). Retail: as written.
+    -- Classic Era: a talent (Improved Power Word: Shield) raises the base amount, and the shield gets its share of
+    -- spell power (Power Word: Shield 10%). Forever's and Retail's descriptions already hold both: as written.
     local amount = s.absorb
-    if not pet and not isRetail() and type(spellID) == "number" then
+    if not pet and not descriptionHasStats() and type(spellID) == "number" then
       -- Rank 1 of Power Word: Shield (id 17) writes the talent into its own description, so it is already in the number.
       if db.talents and BIT.TalentMods and spellID ~= 17 then
         local ok, percent = pcall(BIT.TalentMods.Percent, spellID, nil, "a", true)
@@ -1072,7 +1088,7 @@ function ns.ComputeHot(spellID)
   readHealingBonus()
   local coef = spellCoefficients(spellID)
   local view
-  if isRetail() or coef == false then
+  if descriptionHasStats() or coef == false then
     view = Estimate.Apply(parsed, nil, nil, nil)
   else
     view = Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
@@ -1740,6 +1756,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     if not isSecret(arg1) and type(arg1) == "number" then
       local e1 = parsedCache[arg1]
       if e1 then e1.due = 0 end
+      consumableMemo[arg1] = nil -- do not keep a pre-load `false` consumable verdict for 30 s
       sealCast.isSeal[arg1] = nil
       local ov = overrideMemo[arg1]
       if ov then

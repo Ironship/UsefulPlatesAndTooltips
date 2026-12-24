@@ -111,8 +111,8 @@ BIT.RegisterLocale("ruRU", {
   ["Highest of the range"] = "Максимальное значение диапазона",
   ["The expected damage the description and your spell power give."] =
     "Ожидаемый урон по описанию заклинания и вашей силе заклинаний.",
-  ["The expected damage the description gives (plus spell power through coefficients on Forever)."] =
-    "Ожидаемый урон из описания (в Forever — дополнительно сила заклинаний через коэффициенты).",
+  ["The expected damage the description gives (plus spell power through coefficients on Classic Era only)."] =
+    "Ожидаемый урон из описания (сила заклинаний через коэффициенты добавляется только в Classic Era).",
   ["Only cast spells"] = "Только применяемые заклинания",
   ["Show casts and channels. Instant spells are hidden unless this option is switched off."] =
     "Показывать применяемые и направленные заклинания. Мгновенные заклинания скрыты, пока эта настройка включена.",
@@ -123,24 +123,26 @@ BIT.RegisterLocale("ruRU", {
   ["Every non-crit hit that matches the cast bends the estimate toward what you actually deal. On Retail the description already holds your spell power, so only physical hits are learned there: the target's armor takes a share off them that the description does not say."] =
     "Каждое подходящее попадание без критического удара уточняет оценку в соответствии с фактическим уроном. В Retail описание уже учитывает силу заклинаний, поэтому там учитываются только физические удары: броня цели поглощает часть урона, не указанную в описании.",
   ["Manual spell power"] = "Задать силу заклинаний вручную",
-  ["Use your own number instead of the client's reading, for testing or when the client hides it."] =
-    "Использовать указанное вами значение вместо полученного от клиента — для проверки или если клиент его скрывает.",
+  ["Classic Era only (Forever and Retail descriptions already include your spell power): use your own number instead of the client's reading, for testing or when the client hides it."] =
+    "Только Classic Era (описания в Forever и Retail уже учитывают вашу силу заклинаний): использовать указанное вами значение вместо полученного от клиента — для проверки или если клиент его скрывает.",
   ["Spell power"] = "Сила заклинаний",
-  ["Applied through the spell's own coefficient, like the client's own reading would be."] =
-    "Учитывается с коэффициентом самого заклинания, как и значение, полученное от клиента.",
+  ["Applied through the spell's own coefficient (Classic Era only)."] =
+    "Учитывается с коэффициентом самого заклинания (только Classic Era).",
   ["Learned factors"] = "Накопленные коэффициенты",
   ["Forget what earlier hits taught the estimate."] = "Забыть, чему предыдущие попадания научили оценку.",
   ["TALENTS (FOREVER)"] = "ТАЛАНТЫ (FOREVER)",
   ["No curated passive talent multipliers for this class (or the character class could not be read). Retail tooltips already include talents, so nothing is added there."] =
     "Для этого класса нет настроенных множителей пассивных талантов (либо класс персонажа не удалось определить). В Retail подсказки уже учитывают таланты, поэтому дополнительные значения не применяются.",
-  ["No curated passive talent multipliers for this class (or the character class could not be read)."] =
-    "Для этого класса нет настроенных множителей пассивных талантов (либо класс персонажа не удалось определить).",
+  ["No dynamic talent multipliers apply to this class (Forever descriptions already hold static talents)."] =
+    "К этому классу не применяются динамические множители талантов (описания в Forever уже учитывают статические таланты).",
   ["Retail descriptions already include talents, so no talent multipliers are added here."] =
     "В Retail описания уже учитывают таланты, поэтому множители талантов здесь не добавляются.",
   ["Auto (detect)"] = "Автоматически (определять)",
   ["Max rank"] = "Максимальный ранг",
-  ["Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; Max rank applies it without asking. Retail never adds talents: its descriptions hold them."] =
-    "Автоматически считывает ранг таланта из дерева талантов клиента (C_Traits). «Выкл.» не учитывает талант; «Максимальный ранг» применяет его на максимуме. В Retail таланты не добавляются отдельно: они уже учтены в описаниях.",
+  ["Forever descriptions already hold static talent bonuses. Only talents depending on debuffs on the target and weapon talents on weapon damage are listed here."] =
+    "Статические бонусы талантов уже учтены в описаниях Forever. Здесь перечислены только таланты, зависящие от дебаффов на цели, и таланты урона оружия.",
+  ["Auto reads the talent's rank from the client's talent tree (C_Traits). Off skips it; Max rank applies it without asking. Static talent multipliers are in Forever's and Retail's descriptions."] =
+    "Автоматически считывает ранг таланта из дерева талантов клиента (C_Traits). «Выкл.» не учитывает талант; «Максимальный ранг» применяет его на максимуме. Статические множители талантов уже учтены в описаниях Forever и Retail.",
   ["AURAS (READ WHEN VISIBLE)"] = "АУРЫ (СЧИТЫВАЮТСЯ, КОГДА ВИДНЫ)",
   ["Include auras"] = "Учитывать ауры",
   ["Buffs on you and debuffs on the target that the description does not hold: Arcane Power, Power Infusion, Improved Scorch, Curse of the Elements."] =
@@ -150,6 +152,8 @@ BIT.RegisterLocale("ruRU", {
   ["Auto (read)"] = "Автоматически (считывать)",
   ["Auto applies this while the client shows it. WoW: Forever hides auras in combat, so there it only ever applies out of combat; the hit calibration carries the rest. /upt castpred auras prints what is readable right now."] =
     "Автоматически учитывает эффект, пока клиент его показывает. WoW: Forever скрывает ауры в бою, поэтому там они учитываются только вне боя; остальное уточняется по попаданиям. Команда /upt castpred auras выводит доступные данные.",
+  ["The estimate starts from the description's damage range (which on Forever already holds spell power and static talents), with target-dependent/weapon talents and readable auras applied on top. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
+    "Оценка начинается с диапазона урона из описания (в Forever оно уже учитывает силу заклинаний и статические таланты), поверх применяются таланты от дебаффов цели / оружия и доступные ауры. Критические удары наносят примерно вдвое больше урона: прогноз — честная оценка, а не гарантия. Команды /upt castpred talents и /upt castpred auras выводят ответы клиента.",
   ["The estimate is the description's own damage range plus your spell power through the spell's coefficient, the detected passive talents and the readable auras. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =
     "Оценка складывается из диапазона урона в описании, вашей силы заклинаний с коэффициентом заклинания, обнаруженных пассивных талантов и доступных аур. Критические удары наносят примерно вдвое больше урона, поэтому могут превысить маркер: прогноз — честная оценка, а не гарантия. Команды /upt castpred talents и /upt castpred auras выводят ответы клиента.",
   ["The estimate is the description's own damage range: Retail descriptions already hold spell power, talents and your buffs. Critical strikes roll about double, so a crit can outrun the marker: the prediction is an honest estimate, never a promise. /upt castpred talents and /upt castpred auras print what the client answers."] =

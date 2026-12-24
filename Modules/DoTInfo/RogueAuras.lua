@@ -88,7 +88,7 @@ local function initialize(button)
 end
 
 local function known(id)
-    return ask(IsSpellKnown, id) == true or ask(IsPlayerSpell, id) == true
+    return ask(C_SpellBook and C_SpellBook.IsSpellKnown, id) == true or ask(IsSpellKnown, id) == true or ask(IsPlayerSpell, id) == true
         or ask(IsSpellKnownOrOverridesKnown, id) == true
 end
 
@@ -203,6 +203,17 @@ local function retailDotTotal(castID, spec)
     return dotTotal({ castID }, castID, spec)
 end
 
+-- As long as a fresh Agony you cast yourself. The description's total is at full stacks: scaled by the stacks there are, a
+-- copy that has just spread (one stack of eight) would be a few pixels.
+local function agonySize(spec)
+    local _, _, desc = pcall(R.SpellDescription, 980, function(id)
+        return ask(C_Spell and C_Spell.GetSpellName, id), ask(C_Spell and C_Spell.GetSpellDescription, id)
+    end)
+    local total, _, duration, interval = R.Parse(980, desc, nil, ns.Internals and ns.Internals.parseDot)
+    if not total then return retailDotTotal(980, spec) end
+    return R.FreshTotal(980, total, duration, interval)
+end
+
 local function primalWrathRipSize(spec)
     local cp = (spec and type(spec.lastComboPoints) == "number" and spec.lastComboPoints >= 1) and spec.lastComboPoints or 5
     local ripDesc = ask(C_Spell and C_Spell.GetSpellDescription, 1079)
@@ -233,12 +244,6 @@ local function specMaxStacks(spec)
         return spec.maxStacks
     end
     return MAX_STACKS
-end
-
-local function agonyMaxStacks()
-    local v = ask(C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications, 980)
-    if type(v) == "number" and v >= 4 and v == math.floor(v) then return v end
-    return known(1329241) and 12 or 8 -- 12.2.0 Pure Agony (+4 max stacks)
 end
 
 local SPECS
@@ -338,6 +343,18 @@ else
         ROGUE = { { key = "poison", slot = "deadlyDamage", label = "POISON", ids = { [2818] = true }, school = 8,
             familyID = 2818, nameID = 2818, fallback = "Deadly Poison", size = poisonAmount } },
         WARLOCK = {
+            -- Corruption and Wither last: a permanent segment has a fixed length, so nothing may start at its end.
+            { key = "agony", slot = "agony", label = "AGONY", ids = { [980] = true }, school = 32,
+                luaName = "Agony", nameID = 980, fallback = "Agony", spread = true,
+                -- The stack bar only answers "is it there" (one stack fills it): without Agony the segment has no width
+                -- and the next one moves up.
+                stacked = true, stackedFromMax = true, maxStacks = 1,
+                learned = function() return known(980) end,
+                size = agonySize },
+            { key = "ua", slot = "unstableAffliction", label = "UNSTABLE AFFLICTION", ids = { [1259790] = true }, school = 32,
+                luaName = "Unstable Affliction", nameID = 1259790, fallback = "Unstable Affliction", spread = true,
+                learned = function() return known(1259790) and known(1329235) end,
+                size = function(spec) return retailDotTotal(1259790, spec) end },
             { key = "corruption", slot = "corruption", label = "CORRUPTION", ids = { [146739] = true }, school = 32,
                 luaName = "Corruption", nameID = 172, fallback = "Corruption", spread = true,
                 learned = function() return known(172) and overrideOf(172) ~= 445468 end,
@@ -348,15 +365,6 @@ else
                 learned = function() return known(445465) or known(445468) or overrideOf(172) == 445468 or overrideOf(348) == 445468 end,
                 isPermanent = function() return known(196103) end,
                 size = function(spec) return retailDotTotal(445468, spec) end },
-            { key = "agony", slot = "agony", label = "AGONY", ids = { [980] = true }, school = 32,
-                luaName = "Agony", nameID = 980, fallback = "Agony", spread = true,
-                stacked = true, stackedFromMax = true, maxStacks = agonyMaxStacks,
-                learned = function() return known(980) end,
-                size = function(spec) return retailDotTotal(980, spec) end },
-            { key = "ua", slot = "unstableAffliction", label = "UNSTABLE AFFLICTION", ids = { [1259790] = true }, school = 32,
-                luaName = "Unstable Affliction", nameID = 1259790, fallback = "Unstable Affliction", spread = true,
-                learned = function() return known(1259790) and known(1329235) end,
-                size = function(spec) return retailDotTotal(1259790, spec) end },
         },
         DRUID = {
             { key = "moonfire", slot = "moonfire", label = "MOONFIRE", ids = { [164812] = true }, school = 64,
@@ -780,7 +788,8 @@ local function poisonConfig(entry, spec)
     config.onPlate = onPlate
     config.name = ask(C_Spell and C_Spell.GetSpellName, spec.nameID) or spec.fallback
     config.school = spec.school
-    config.stacksText = spec.stacked == true and db.nativeStacks == true
+    -- Not for spread segments: the number would sit above the bar's left end, on Blizzard's debuff icons and countdowns.
+    config.stacksText = spec.stacked == true and db.nativeStacks == true and not spec.spread
     -- Diagnostic (nativeShowAll): the native segment is white and half transparent, so it can be told from the plain one of the
     -- same DoT, which is drawn in the DoT's own colour.
     local probing = forever and db.nativeShowAll == true
@@ -792,7 +801,8 @@ local function poisonConfig(entry, spec)
     if spec.gated and (not gateReplace() or probing) then config.dotColors, config.fillColor, config.fillOpacity = "single", "cyan", 70 end
     -- On Forever nameplates a fill texture directly on `timer` is not shown reliably (only a child frame is, like the
     -- outline), so every nameplate segment gets fillAbove — not only gated twins.
-    config.fillAbove = forever and (onPlate == true or (spec.gated == true and gateReplace()))
+    config.fillAbove = (forever and (onPlate == true or (spec.gated == true and gateReplace())))
+        or (spec.spread == true and onPlate == true)
     return config
 end
 
@@ -856,7 +866,7 @@ local function createNativeDamage(entry, spec, config, signature)
         if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " duration formatting unavailable") end
         return
     end
-    local scale, base, container, formatter, staticLabel, initialized, initializerError, lane, insetTop, insetBottom, insetRatio
+    local scale, base, container, formatter, staticLabel, initialized, initializerError, fill, lane, insetTop, insetBottom, insetRatio
     local permanent = specPermanent(spec)
     local maxS = spec.stacked and specMaxStacks(spec) or MAX_STACKS
     local ok, err = pcall(function()
@@ -890,14 +900,14 @@ local function createNativeDamage(entry, spec, config, signature)
         markOwnOverlay(container)
         container:SetSize(1, 1)
         container:SetPoint("BOTTOMLEFT", entry.bar, "TOPLEFT", 0, 4)
-        if forever then
+        if forever or spec.spread then
             -- The segment's frames are made right below, as children of this one: it gets the strata and the level it will
             -- keep first, or they stay at the plate's own level, under its health bar, and a segment drawn over the bar
             -- is covered by it. Nameplate segments sit at +11 (above plain w.marker at +8 and its child bars/clip at +9,
             -- still under CastPrediction's kill icon at +20 and DoTInfo's at +22).
             local barStrata, barLevel = ask(entry.bar.GetFrameStrata, entry.bar), ask(entry.bar.GetFrameLevel, entry.bar)
             if type(barStrata) == "string" then container:SetFrameStrata(barStrata) end
-            container:SetFrameLevel(type(barLevel) == "number" and barLevel + ((entry.onPlate or (spec.gated and gateReplace())) and 11 or 5) or 200)
+            container:SetFrameLevel(type(barLevel) == "number" and barLevel + ((forever and (entry.onPlate or (spec.gated and gateReplace()))) and 11 or 5) or 200)
         end
         formatter = C_StringUtil.CreateNumericRuleFormatter()
         formatter:SetBreakpoints({ { threshold = 0, format = "" } })
@@ -906,7 +916,8 @@ local function createNativeDamage(entry, spec, config, signature)
             initializeFrame = function(button)
                 -- The native factory swallows callback errors, so retain setup failure explicitly.
                 initialized, initializerError = pcall(function()
-                    button:SetPoint("TOPLEFT", base:GetStatusBarTexture(), "TOPRIGHT")
+                    if spec.spread then button:SetPoint("TOPLEFT", scale, "TOPLEFT") -- the scale itself moves (updateNativeDamage)
+                    else button:SetPoint("TOPLEFT", base:GetStatusBarTexture(), "TOPRIGHT") end
                     button:SetPoint("BOTTOMRIGHT", scale:GetStatusBarTexture(), "BOTTOMRIGHT")
                     local clip = CreateFrame("Frame", nil, button, "DisableUntrustedLayoutScriptsTemplate")
                     local padding = (config.glowSize or 0) + (config.outlineThickness or 1)
@@ -930,6 +941,7 @@ local function createNativeDamage(entry, spec, config, signature)
                     else timer:SetAllPoints(button) end
                     timer:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                     timer:SetStatusBarColor(0.2, 1, 0.2, 0.9)
+                    fill = timer:GetStatusBarTexture()
                     if ns.stylePoisonSegment then ns.stylePoisonSegment(timer, entry.bar, config) end
                     local fontSize = config.labelSize or 11
                     local rowStep = fontSize + 2
@@ -987,7 +999,7 @@ local function createNativeDamage(entry, spec, config, signature)
     end
     if ns.TraceRogueAura then ns.TraceRogueAura("NATIVE " .. spec.label .. " damage display ready") end
     return { container = container, scale = scale, base = base, formatter = formatter, staticLabel = staticLabel,
-        signature = signature, spec = spec, lane = lane, insetTop = insetTop, insetBottom = insetBottom, insetRatio = insetRatio }
+        signature = signature, spec = spec, lane = lane, fill = fill, insetTop = insetTop, insetBottom = insetBottom, insetRatio = insetRatio }
 end
 
 -- Name under which plain DoTs and Nameplates.lua plans index this spec (localized for real cast spells).
@@ -1029,7 +1041,7 @@ local function updateNativeOffset(entry, unit, enabled, damage)
     local offset = enabled and not damage.lane and ns.nativePoisonBase and ns.nativePoisonBase(unit, entry.parent, entry.bar) or 0
     if offset ~= damage.offset or damage.total ~= damage.offsetTotal then
         damage.base:SetValue(offset)
-        damage.scale:SetValue(damage.width and (damage.total or 0) or offset + (damage.total or 0))
+        damage.scale:SetValue((damage.width or damage.spec.spread) and (damage.total or 0) or offset + (damage.total or 0))
         damage.offset, damage.offsetTotal = offset, damage.total
     end
 end
@@ -1137,7 +1149,9 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
     local damage = entry.natives[spec.key]
     if not damage or damage.failed then return end
     local total = nativeTotal(unit, spec, enabled, entries, entry)
-    local label = not spec.stacked and not spec.gated and ns.db and ns.db.showLabel == true
+    -- On nameplates the number of a spread segment would cover the debuff icons above the bar.
+    local label = not spec.stacked and not spec.gated and not (spec.spread and entry.onPlate)
+        and ns.db and ns.db.showLabel == true
     if total ~= damage.total or label ~= damage.label then
         damage.formatter:SetBreakpoints({ total and label and {
             -- Duration text supplies 0..100 percent, unlike the timer bar's 0..1 fraction.
@@ -1157,7 +1171,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
             local top, bottom, ratio = barFit(entry, damage.base)
             if top ~= damage.insetTop or bottom ~= damage.insetBottom or ratio ~= damage.insetRatio then
                 damage.insetTop, damage.insetBottom, damage.insetRatio = fitToBar(entry, damage.base)
-                if not damage.width then damage.scale:SetAllPoints(damage.base) end
+                if spec.spread then damage.placed = nil elseif not damage.width then damage.scale:SetAllPoints(damage.base) end
             end
         end
         local width = ask(entry.bar.GetWidth, entry.bar)
@@ -1168,7 +1182,38 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
             and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then width = width * barScale / ownScale
         else width = nil end
         if width and (width ~= width or width >= math.huge) then width = nil end
-        if width ~= damage.width then
+        -- Spread segments stand side by side: each starts where the one before it in the class's list ends. An absent
+        -- debuff's duration bar holds 0, so its fill has zero width at that point. Pure object anchoring (SetPoint to
+        -- before.fill) is deliberate: SetShown(secretwrap(...)) and SetDurationBar's secret BarValue make Lua reads
+        -- of IsShown/GetWidth return secrets (nil via SafeCall), whereas SetPoint follows the engine geometry live.
+        local start
+        if spec.spread then
+            for _, other in ipairs(activeSpecs) do
+                if other == spec then break end
+                local before = entry.natives[other.key]
+                if before and not before.failed and before.fill and not specPermanent(other) and specAvailable(other) then
+                    start = before.fill
+                end
+            end
+        end
+        if spec.spread then
+            if width ~= damage.width or start ~= damage.start or not damage.placed then
+                local function place(region)
+                    damage.scale:ClearAllPoints()
+                    damage.scale:SetPoint("TOPLEFT", region, "TOPRIGHT")
+                    if width then
+                        damage.scale:SetPoint("BOTTOMLEFT", region, "BOTTOMRIGHT")
+                        damage.scale:SetWidth(width)
+                    else damage.scale:SetPoint("BOTTOMRIGHT", damage.base, "BOTTOMRIGHT") end
+                end
+                local okPlace = start ~= nil and pcall(place, start)
+                if not okPlace then
+                    start = damage.base:GetStatusBarTexture()
+                    if not pcall(place, start) then damage.placed = false; return end
+                end
+                damage.start, damage.placed, damage.width, damage.offset = start, true, width, nil
+            end
+        elseif width ~= damage.width then
             damage.scale:ClearAllPoints()
             if width then
                 -- Translate a full HP-sized scale; clip the resulting countdown only at the HP bar's edge.
@@ -1284,7 +1329,8 @@ local function display(entry, unit, enabled, refresh)
     if not enabled and entry.heavyEnabled == false and entry.heavyUnit == unit and refresh ~= true then return end
     local allDots = wantGeneric()
     local now = GetTime()
-    local throttle = forever or allDots
+    local last = activeSpecs[#activeSpecs]
+    local throttle = forever or allDots or (last ~= nil and last.spread == true)
     local heavy = not throttle or refresh == true or not entry.heavyAt or now - entry.heavyAt >= HEAVY_INTERVAL
         or entry.heavyEnabled ~= enabled or entry.heavyUnit ~= unit
     local specs = currentSpecs(allDots)

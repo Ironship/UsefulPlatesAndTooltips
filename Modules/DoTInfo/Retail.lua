@@ -75,7 +75,9 @@ end
 
 function R.IsKnown(id)
     if not integer(id, 1) then return false end
-    return ask(IsPlayerSpell, id) == true or ask(IsSpellKnown, id) == true
+    -- The bare globals exist only while the client loads its deprecated functions.
+    return ask(C_SpellBook and C_SpellBook.IsSpellKnown, id) == true
+        or ask(IsPlayerSpell, id) == true or ask(IsSpellKnown, id) == true
         or ask(IsSpellKnownOrOverridesKnown, id) == true
 end
 
@@ -551,6 +553,16 @@ function R.ApplyRefresh(dot, previous, now)
         local carried = R.AgonyStacksAt(previous, now)
         if carried > (dot.startStack or 1) then dot.startStack = carried end
     end
+end
+
+-- What a fresh Agony (or any other DoT) does in all, for the segment of a copy no cast event announced.
+function R.FreshTotal(spellID, total, duration, interval)
+    if type(total) ~= "number" or type(duration) ~= "number" then return total end
+    local now = GetTime()
+    local dot = { spellID = spellID, total = total, duration = duration, interval = interval,
+        appliedAt = now, expiresAt = now + duration }
+    R.Prepare(dot)
+    return R.Remaining(dot, now)
 end
 
 function R.RefreshDue(dot, now)

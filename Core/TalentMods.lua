@@ -1,11 +1,11 @@
 -- DoesItDiePlus: what the talents of WoW: Forever add to the numbers of your spells.
 -- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
 --
--- Forever's spell descriptions leave talents out (unlike Retail's), so a spell's number is its base plus spell power.
 -- TalentModsData.lua (generated from the client's tables) lists every talent that raises damage or healing: for the
 -- spell ids or schools it reaches and the percent each rank adds. This file turns that into one answer: the
 -- percent your talents add to one spell's direct part or periodic part, read from the ranks the talent tree reports.
--- Retail gets 0 (its descriptions already hold the talents), so nothing is counted twice.
+-- Retail gets 0 (its descriptions already hold the talents). Forever 1.60's descriptions hold them too (measured on
+-- build 1.60.1), so SpellDamageInfo/CastPrediction stand down there as well and use this table only on Classic Era.
 --
 --   BIT.TalentMods.Percent(spellID, school, part, isHeal, skipSchool) -> fraction (0.1 = +10%), notes
 --     part: "d" the direct damage or healing, "o" the damage or healing over time.
@@ -107,7 +107,9 @@ function TM.Percent(spellID, school, part, isHeal, skipSchool)
     .. (skipSchool and "|ns" or "")
   local hit = answers[key]
   if hit then return hit[1], hit[2] end
-  local total, notes = 0, {}
+  -- Spell-mod damage/healing bonuses multiply with each other (10% x 10% x 3% = x1.10 x1.10 x1.03,
+  -- not 1 + 0.10 + 0.10 + 0.03), matching the client's own tooltip stacking measured on Forever.
+  local mult, notes = 1, {}
   for _, active in ipairs(activeTalents()) do
     local talent, rank = active.talent, active.rank
     for _, mod in ipairs(talent.mods) do
@@ -120,12 +122,13 @@ function TM.Percent(spellID, school, part, isHeal, skipSchool)
       if applies then
         local percent = mod.p[math.min(rank, #mod.p)] or 0
         if percent ~= 0 then
-          total = total + percent / 100
+          mult = mult * (1 + percent / 100)
           notes[#notes + 1] = string.format("%s %d/%d +%g%%", talent.en, rank, talent.max, percent)
         end
       end
     end
   end
+  local total = math.floor((mult - 1) * 1000000 + 0.5) / 1000000
   local text = table.concat(notes, ", ")
   answers[key] = { total, text }
   return total, text
@@ -142,4 +145,24 @@ function TM.Describe()
     lines[#lines + 1] = string.format("%s: rank %s/%d", talent.en, rank and tostring(rank) or "?", talent.max)
   end
   return lines
+end
+
+-- Invalidation must not depend on CastPrediction's frame: when CastPrediction is disabled, its
+-- event frame is unregistered, and a frozen TM cache would serve stale talents to the rest.
+do
+  local ok, f = pcall(CreateFrame, "Frame")
+  if ok and f and type(f.RegisterEvent) == "function" and type(f.SetScript) == "function" then
+    for _, e in ipairs({ "PLAYER_TALENT_UPDATE", "SPELLS_CHANGED", "TRAIT_CONFIG_UPDATED",
+      "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+      pcall(f.RegisterEvent, f, e)
+    end
+    f:SetScript("OnEvent", function()
+      TM.Invalidate()
+      -- NodeRank (RankProvider) also memoizes the talent tree for 300 s; clear that snapshot too.
+      local cns = type(BIT.Module) == "function" and BIT.Module("CastPrediction") or nil
+      if cns and cns.Talents and type(cns.Talents.InvalidateTreeOnly) == "function" then
+        cns.Talents.InvalidateTreeOnly()
+      end
+    end)
+  end
 end

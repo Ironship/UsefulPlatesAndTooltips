@@ -1,9 +1,7 @@
--- UsefulPlatesAndTooltips module CastPrediction: the passive talent multipliers a damage cast
--- actually sees on WoW: Forever, where the client's tooltip does NOT fold talents into the
--- numbers (unlike Retail, whose descriptions already hold them; there they must never be added
--- again). The list is curated from the Forever research (BattleInfoTool-audits/castprediction-
--- research/10-forever-classes-talents.md, section 7): only talents that multiply the damage of
--- a cast unconditionally, with their Forever magnitudes.
+-- UsefulPlatesAndTooltips module CastPrediction: talent multipliers a damage cast sees on WoW
+-- Forever / Classic Era. Classic Era's spell descriptions leave talents out; Retail's and Forever
+-- 1.60's descriptions bake static spell/talent power modifiers in, so there MultiplierFor adds only
+-- what descriptions cannot know (target-dependent debuff-count talents and weapon-sheet talents).
 --
 -- Ranks are read from the client's talent tree (C_ClassTalents/C_Traits, the modern trait API on
 -- both clients) by matching the node's spell NAME, with IsPlayerSpell as a last resort; a manual
@@ -311,8 +309,13 @@ end
 Talents._collectTree = collectTree
 
 local treeCache, idCache, treeSourceCache, treeCacheAt
-function Talents.Invalidate()
+-- Clears only the talent-tree snapshot (RankProvider / NodeRank reads it, up to 300 s TTL), without
+-- touching TalentMods so TalentMods' own event frame can call it without recursion.
+function Talents.InvalidateTreeOnly()
     treeCache, idCache, treeSourceCache, treeCacheAt = nil, nil, nil, nil
+end
+function Talents.Invalidate()
+    Talents.InvalidateTreeOnly()
     if BIT.TalentMods then BIT.TalentMods.Invalidate() end
 end
 
@@ -463,16 +466,21 @@ Talents.MatchesSpell = matchesSpell
 -- weaponSheet: true when the base damage comes from UnitDamage/UnitRangedDamage (which already holds
 -- passive physical school-wide modifiers such as Naturalist and Crusade, so only spell-specific ones apply).
 -- Returns multiplier, percent (0 when none), and a short note for the trace log.
+-- On Forever (bakedIn) descriptions already hold static school/spell talents, but cannot hold
+-- target-dependent talents (dotCount: Fire Power per Fire DoT, Soul Siphon per curse) nor spell-mod
+-- talents on weapon-effect spells built from UnitDamage ("% weapon damage" text holds no numbers).
 function Talents.MultiplierFor(name, school, class, spellID, weaponSheet, wantNotes)
     if isRetail() then return 1, 0 end
+    local bakedIn = (ns.DescriptionHasStats and ns.DescriptionHasStats()) and true or false
     local settings = ns._settings and ns._settings()
     if settings and settings.useTalents == false then return 1, 0 end
     class = class or playerClass()
     local skipSchool = weaponSheet == true and school == "physical"
-    local percent, notes, unknown = 0, wantNotes and {} or nil, false
+    local mult, notes, unknown = 1, wantNotes and {} or nil, false
     for i = 1, #Talents.LIST do
         local entry = Talents.LIST[i]
-        if entry.class == class and not entry.auraOnly then
+        local staticBaked = bakedIn and not entry.dotCount and not entry.spells and not entry.spellIds
+        if entry.class == class and not entry.auraOnly and not staticBaked then
             local applies = false
             if entry.spells or entry.spellIds then
                 applies = matchesSpell(entry, name, spellID)
@@ -504,7 +512,7 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet, wantNo
                         if notes and effects > 0 then countNote = string.format(" x%d", effects) end
                     end
                     if add > 0 then
-                        percent = percent + add
+                        mult = mult * (1 + add)
                         if notes then
                             notes[#notes + 1] = string.format("%s %d/%d%s +%.0f%%", entry.en, rank, entry.maxRank, countNote, add * 100)
                         end
@@ -514,14 +522,16 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet, wantNo
         end
     end
     -- The talents read from the client's tables: schools (Moonfury) and the direct part of the spells they reach.
-    if BIT.TalentMods and not (settings and settings.useTalents == false) then
+    -- Classic Era only: Forever's descriptions already hold these static modifiers.
+    if not bakedIn and BIT.TalentMods and not (settings and settings.useTalents == false) then
         local extra, text = BIT.TalentMods.Percent(spellID, school, "d", false, skipSchool)
         if extra and extra > 0 then
-            percent = percent + extra
+            mult = mult * (1 + extra)
             if notes then notes[#notes + 1] = text end
         end
     end
-    return 1 + percent, percent, notes and table.concat(notes, ", ") or "", unknown
+    local percent = math.floor((mult - 1) * 1000000 + 0.5) / 1000000
+    return mult, percent, notes and table.concat(notes, ", ") or "", unknown
 end
 
 ---------------------------------------------------------------------------------------------
