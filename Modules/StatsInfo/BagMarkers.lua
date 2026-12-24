@@ -261,6 +261,13 @@ local function onItemDataArrived(id)
   end
 end
 
+-- Shared cache-readiness check for the world/quest marker drivers: those need to wake on the
+-- arrival of an equipped item that the verdict engine requested as the comparison baseline too.
+function M.IsPendingItemData(id)
+  if type(id) ~= "number" or isSecret(id) then return false end
+  return outstanding[id] or wanted[id] or arrived[id] or false
+end
+
 -- Stat keys the model prices for this class (any spec, any measure, nonzero):
 -- only their losses can veto an arrow. An unmodelled loss (3 armor the class
 -- never converts) still prints its line, but never blocks an upgrade alone.
@@ -1199,6 +1206,14 @@ end
 -- Per-slot revision counter (declared here before paintEUI/paintPadBag capture it).
 local refreshCounter = 0
 
+-- Clear the link AND the painted memo together: the overlay hooks hide their marker on empty
+-- filtered/search data, and leaving the old refresh/paintedLink behind would suppress the repaint
+-- when the same item returns at the same revision.
+local function clearSlotMemo(record)
+  record.link = nil
+  record.refresh, record.paintedLink = nil, nil
+end
+
 -- EUI's public painter runs on secure item buttons: keep all state on our own frames/tables.
 local euiSlots = setmetatable({}, { __mode = "k" })
 local euiRegistered
@@ -1247,7 +1262,7 @@ local function euiOnUpdate(button, data)
       or type(data.bag) ~= "number" or type(data.slot) ~= "number" or data.slot < 1
       or type(data.itemLink) ~= "string" or isSecret(host) or type(host) ~= "table" then
     if record and record.marker then M.PaintVerdictMarker(record.marker, nil) end
-    if record then record.link = nil end
+    if record then clearSlotMemo(record) end
     return
   end
   if record and record.host ~= host then
@@ -1328,7 +1343,7 @@ local function padBagOnUpdate(button, data)
       or type(data.bag) ~= "number" or type(data.slot) ~= "number" or data.slot < 1
       or type(data.itemLink) ~= "string" or isSecret(data.host) or type(data.host) ~= "table" then
     if record and record.marker then M.PaintVerdictMarker(record.marker, nil) end
-    if record then record.link = nil end
+    if record then clearSlotMemo(record) end
     return
   end
   local host = data.host

@@ -614,7 +614,7 @@ local frame = CreateFrame("Frame")
 for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
-    "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
+    "SPELL_TEXT_UPDATE", "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
 function Hots.Disable()
@@ -653,7 +653,12 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         end
         return
     end
-    if event == "PLAYER_TARGET_CHANGED" then dirtyAuras["target"] = true; return end
+    if event == "SPELL_TEXT_UPDATE" then clearEstimateMemo(); return end -- descriptions finished loading
+    if event == "PLAYER_TARGET_CHANGED" then
+        dirtyAuras["target"] = true
+        dirtyAuras["targettarget"] = true
+        return
+    end
     if event == "PLAYER_FOCUS_CHANGED" then dirtyAuras["focus"] = true; return end
     if event == "GROUP_ROSTER_UPDATE" then
         clearMap(auraCache)

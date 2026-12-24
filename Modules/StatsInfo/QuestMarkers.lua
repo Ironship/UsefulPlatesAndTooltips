@@ -379,7 +379,7 @@ local function isUpgrade(entry)
   if not usableNow(entry) then return false end
   local state, verdict = M.BagVerdictState(entry.link)
   if state == "wait" then
-    local id = rewardItemID(entry.link)
+    local id = rewardItemID(entry.link) or entry.itemID
     if type(id) == "number" and not isSecret(id) then pendingIds[id] = true end
   end
   return state == "ok" and type(verdict) == "table" and verdict.verdict == "up"
@@ -399,7 +399,8 @@ local function evalRewards(rewards)
 end
 
 local function frameVisible(f)
-  if type(f) ~= "table" or type(f.IsVisible) ~= "function" then return true end
+  if type(f) ~= "table" then return false end
+  if type(f.IsVisible) ~= "function" then return true end
   local ok, v = pcall(f.IsVisible, f)
   if not ok or isSecret(v) then return true end
   return v ~= false
@@ -605,7 +606,10 @@ loader:SetScript("OnEvent", function(self, event, arg1)
   end
   if not active then return end
   if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
-    if type(arg1) ~= "number" or isSecret(arg1) or not (pendingIds[arg1] or lastRewardIds[arg1]) then return end
+    if type(arg1) ~= "number" or isSecret(arg1) then return end
+    -- Also wake when the shared verdict engine requested the equipped comparison item.
+    if not (pendingIds[arg1] or lastRewardIds[arg1]
+        or (M.IsPendingItemData and M.IsPendingItemData(arg1))) then return end
     pendingIds[arg1] = nil
   end
   scheduleRefresh()

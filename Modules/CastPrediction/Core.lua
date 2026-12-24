@@ -3064,6 +3064,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_FOCUS_CHANGED" then
         keyMemoAt = nil
+        ns._frameOverlayCacheAt = nil -- focus frames appear dynamically; drop the 1.5 s cache
         safeRefresh()
 
     elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then

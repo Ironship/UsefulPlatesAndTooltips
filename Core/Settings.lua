@@ -330,6 +330,16 @@ end
 -- Still running: only the pending-reload line changes.
 -- Ticked on while off: wake defaults and swap to the real settings page.
 -- Ticked off while not running: swap back to the off note. Gameplay waits for /reload.
+local function swapPage(name, page)
+  page:Hide()
+  pages[name], parkedPages[name] = parkedPages[name], page
+  if current == name and window then
+    selectTab(name)
+  elseif pages[name] then
+    refreshSwitch(pages[name])
+  end
+end
+
 function BIT.SyncModuleSwitch(name, on)
   local tab = BIT.tabs[name]
   if not tab or tab.plain then return end
@@ -343,19 +353,22 @@ function BIT.SyncModuleSwitch(name, on)
   elseif BIT.woke then
     BIT.woke[name] = nil
   end
-  if not page then return end
+  if not page then
+    -- Enabling from Profiles parks the off page; disabling again must bring it back, otherwise
+    -- entering the module tab builds a second off page and both slots stay stuck until /reload.
+    if not on and parkedPages[name] then
+      pages[name], parkedPages[name] = parkedPages[name], nil
+      if current == name and window then selectTab(name)
+      elseif pages[name] then refreshSwitch(pages[name]) end
+    end
+    return
+  end
   local wantLive = (on and BIT.woke and BIT.woke[name] and type(tab.build) == "function") and true or false
   if (page.builtLive == true) == wantLive then
     refreshSwitch(page)
     return
   end
-  page:Hide()
-  pages[name], parkedPages[name] = parkedPages[name], page
-  if current == name and window then
-    selectTab(name)
-  elseif pages[name] then
-    refreshSwitch(pages[name])
-  end
+  swapPage(name, page)
 end
 
 local function buildPage(name)

@@ -191,10 +191,8 @@ local function visitLayerChildren(depth, ok, ...)
   end
 end
 visitLayerNode = function(frame, depth)
-  if type(frame) ~= "table" then return end
+  if type(frame) ~= "table" or isSecret(frame) then return end
   if frame == layerState.skip or (BIT.OwnOverlays and BIT.OwnOverlays[frame]) then return end
-  layerState.visited = layerState.visited + 1
-  if layerState.visited > layerState.maxFrames then return end
   if depth > 0 and type(frame.IsShown) == "function" then
     local okShown, isShown = pcall(frame.IsShown, frame)
     if okShown and not isSecret(isShown) and isShown == false then return end
@@ -203,6 +201,8 @@ visitLayerNode = function(frame, depth)
     local okF, forbidden = pcall(frame.IsForbidden, frame)
     if not okF or isSecret(forbidden) or forbidden then return end
   end
+  layerState.visited = layerState.visited + 1
+  if layerState.visited > layerState.maxFrames then return end
   local okS, strata = pcall(frame.GetFrameStrata, frame)
   local okL, level = pcall(frame.GetFrameLevel, frame)
   if not okS or not okL then return end

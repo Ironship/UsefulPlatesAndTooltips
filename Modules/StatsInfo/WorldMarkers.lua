@@ -36,8 +36,7 @@ local function itemIDOf(link)
   return tonumber(link:match("item:(%d+)"))
 end
 
-local function notePending(link)
-  local id = itemIDOf(link)
+local function notePendingID(id)
   if type(id) ~= "number" or isSecret(id) or pendingIds[id] then return end
   if pendingCount >= 256 then
     for k in pairs(pendingIds) do pendingIds[k] = nil end
@@ -45,6 +44,10 @@ local function notePending(link)
   end
   pendingIds[id] = true
   pendingCount = pendingCount + 1
+end
+
+local function notePending(link)
+  notePendingID(itemIDOf(link))
 end
 
 local function ensure(button)
@@ -83,7 +86,9 @@ local function paintButton(button, link)
   end
   local last = lastPainted[button]
   if last and last.rev == revision and last.link == link then return end
-  local marker = ensure(button)
+  -- Repaint an existing marker even in combat (only frame creation is blocked); the initial
+  -- paint of a new button waits for PLAYER_REGEN_ENABLED.
+  local marker = markers[button] or ensure(button)
   if not marker or type(M.PaintVerdictMarker) ~= "function" then return end
   local verdict, settled = nil, true
   if type(M.BagVerdictState) == "function" then
@@ -120,6 +125,13 @@ local function slotLink(reader, slot)
   if type(reader) ~= "function" then return nil end
   local ok, link = pcall(reader, slot)
   if ok and type(link) == "string" and not isSecret(link) then return link end
+  return nil
+end
+
+local function slotID(reader, slot)
+  if type(reader) ~= "function" then return nil end
+  local ok, id = pcall(reader, slot)
+  if ok and type(id) == "number" and not isSecret(id) then return id end
   return nil
 end
 
@@ -173,16 +185,17 @@ local function merchantLink(button, index)
   local frame = _G.MerchantFrame
   local tab = type(frame) == "table" and frame.selectedTab or nil
   if tab ~= nil and tab ~= 1 then
-    return slotLink(GetBuybackItemLink, index)
+    return slotLink(GetBuybackItemLink, index), slotID(GetBuybackItemID, index)
   end
   if type(button) == "table" and type(button.link) == "string" and not isSecret(button.link) and button.link ~= "" then
-    return button.link
+    return button.link, itemIDOf(button.link)
   end
   local per = _G.MERCHANT_ITEMS_PER_PAGE
   if type(per) ~= "number" or per < 1 or per > 20 then per = 10 end
   local page = type(frame) == "table" and tonumber(frame.page) or 1
   if type(page) ~= "number" or page < 1 then page = 1 end
-  return slotLink(GetMerchantItemLink, (page - 1) * per + index)
+  local slot = (page - 1) * per + index
+  return slotLink(GetMerchantItemLink, slot), slotID(GetMerchantItemID, slot)
 end
 
 local function paintMerchant()
@@ -200,29 +213,34 @@ local function paintMerchant()
   end
   for i = 1, n do
     local button = _G["MerchantItem" .. i .. "ItemButton"]
-    local link = shownButton(button) and merchantLink(button, i) or nil
+    local link, id
+    if shownButton(button) then link, id = merchantLink(button, i) end
+    if not link and id then notePendingID(id) end -- first merchant open often has no link yet
     paintButton(button, link)
   end
 end
 
+local function paintVisible(l, r, m)
+  -- Combat-safe: paintButton reuses existing markers and ensure() refuses CreateFrame in combat;
+  -- PLAYER_REGEN_ENABLED schedules a refresh for anything deferred.
+  if l then paintLoot() end
+  if r then paintRolls() end
+  if m then paintMerchant() end
+end
+
 local function refresh()
-  if inCombat() then return end
-  paintLoot()
-  paintRolls()
-  paintMerchant()
+  paintVisible(true, true, true)
 end
 
 local function flushRefresh()
   scheduled = false
   local l, r, m = wantLoot, wantRolls, wantMerchant
   wantLoot, wantRolls, wantMerchant = false, false, false
-  if inCombat() then return end
-  if l then paintLoot() end
-  if r then paintRolls() end
-  if m then paintMerchant() end
+  paintVisible(l, r, m)
 end
 
 local function scheduleRefresh(l, r, m)
+  if not allowed() then return end
   if l then wantLoot = true end
   if r then wantRolls = true end
   if m then wantMerchant = true end
@@ -241,6 +259,7 @@ local function scheduleMerchant() scheduleRefresh(false, false, true) end
 
 local WORLD_EVENTS = {
   "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "START_LOOT_ROLL",
+  "CANCEL_LOOT_ROLL", "LOOT_ROLLS_COMPLETE",
   "MERCHANT_SHOW", "MERCHANT_UPDATE", "PLAYER_REGEN_ENABLED",
   "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "GET_ITEM_INFO_RECEIVED",
 }
@@ -304,7 +323,9 @@ driver:SetScript("OnEvent", function(self, event, arg1)
     return
   end
   if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
-    if type(arg1) ~= "number" or isSecret(arg1) or not pendingIds[arg1] then return end
+    if type(arg1) ~= "number" or isSecret(arg1) then return end
+    -- Also wake when the shared verdict engine requested the equipped comparison item.
+    if not (pendingIds[arg1] or (M.IsPendingItemData and M.IsPendingItemData(arg1))) then return end
     pendingIds[arg1] = nil
     if pendingCount > 0 then pendingCount = pendingCount - 1 end
     revision = revision + 1

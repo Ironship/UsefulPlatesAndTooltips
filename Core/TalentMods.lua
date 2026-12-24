@@ -95,7 +95,9 @@ local function activeTalents()
     if forced == "off" then rank = 0 elseif forced == "max" then rank = talent.max end
     if rank and rank > 0 then list[#list + 1] = { talent = talent, rank = math.min(rank, talent.max) } end
   end
-  if hasProvider then cachedActiveTalents = list end
+  -- Never freeze an empty read (transient provider failure or CastPrediction off: no talent
+  -- events reach TM.Invalidate then); the per-spell answers cache still avoids repeated scans.
+  if hasProvider and #list > 0 then cachedActiveTalents = list end
   return list
 end
 
