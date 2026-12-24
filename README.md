@@ -138,7 +138,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art**, and **Classic
 
 ![Gamepad and UI Compatibility](docs/images/gamepad-compat-banner.png)
 
-*   **Extensive UI Support:** Built-in integrations for *ElvUI, DaylightUI, HydraUI, EllesmereUI, Platynator, Plater, Threat Plates, X-Perl, Bartender4*, plus an interactive frame picker (`/upt frame` / `/upt pick`) for custom unit frames and nameplates.
+*   **Extensive UI Support:** Built-in integrations for *ElvUI, DaylightUI, HydraUI, EllesmereUI, Platynator, Plater, Threat Plates, X-Perl, Bartender4* and *IceHUD* (DoT, cast, HoT and incoming-heal overlays plus kill icons on IceHUD's vertical health bars, configured under `/upt icehud`), plus an interactive frame picker (`/upt frame` / `/upt pick`) for custom unit frames and nameplates.
 *   **Taint-Free Gamepad Support:** Fully tested and designed for gamepad players (the author plays primarily on a gamepad!).
 *   **Character & Named Profiles (`/upt profile`):** Use the shared *Default* profile, per-character profiles, or named profiles while keeping learned combat data and language intact.
 *   **Multi-Language Support:** Interface available in English, German (`deDE`), and Russian (`ruRU`), with spell/DoT tooltip parsing across 8 client languages (`enUS`, `deDE`, `ruRU`, `frFR`, `esES`, `ptBR`, `zhCN`, `koKR`).
@@ -150,7 +150,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art**, and **Classic
 *   `/upt art 2d | pixel | classic` — Switch icon & HUD art style live
 *   `/upt profile` — Open Profiles or switch profiles (`list`, `char`, `default`, `use <name>`)
 *   `/upt frame` / `/upt pick` — Inspect or interactively pick custom unit/plate frames
-*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` — Jump directly to module tabs
+*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` · `/upt icehud` — Jump directly to module tabs
 *   `/upt api` — Print public API versions and listener counts
 
 ***

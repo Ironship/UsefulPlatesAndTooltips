@@ -5,7 +5,7 @@
 ## Notes-ruRU: Тестовая версия Retail: урон заклинаний, периодический урон, лечение, эффекты разбойника, ресурсы, щиты и числа урона. /upt
 ## Author: Ironship
 ## Version: 0.9.180-retail
-## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, AutoBar
+## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, AutoBar, IceHUD
 ## SavedVariables: UsefulPlatesAndTooltipsDB, UsefulPlatesAndTooltips_SpellDamageInfoDB, UsefulPlatesAndTooltips_DoTInfoDB, UsefulPlatesAndTooltips_ResourceDingDB
 
 Core\Init.lua
@@ -21,6 +21,7 @@ Locales\deDE\Range.lua
 Locales\deDE\ShieldsInfo.lua
 Locales\deDE\HealPrediction.lua
 Locales\deDE\TriggerGlow.lua
+Locales\deDE\IceHUD.lua
 Locales\ruRU\Core.lua
 Locales\ruRU\CastPrediction.lua
 Locales\ruRU\DoTInfo.lua
@@ -29,6 +30,7 @@ Locales\ruRU\Range.lua
 Locales\ruRU\ShieldsInfo.lua
 Locales\ruRU\HealPrediction.lua
 Locales\ruRU\TriggerGlow.lua
+Locales\ruRU\IceHUD.lua
 Core\PlateLayout.lua
 Core\Integrations\ElvUI.lua
 Core\Integrations\HydraUI.lua
@@ -117,6 +119,10 @@ Modules\HealPrediction\Core.lua
 Modules\HealPrediction\Hots.lua
 Modules\HealPrediction\Options.lua
 Modules\HealPrediction\API.lua
+
+# IceHUD: draws DoT, cast and heal predictions on IceHUD's vertical health bars (bridge MIT notice in the file header)
+Modules\IceHUD\Core.lua
+Modules\IceHUD\Options.lua
 
 # TriggerGlow (experimental): a glow on the action bar button of a spell whose moment has come
 Modules\TriggerGlow\Data.lua

@@ -5,7 +5,7 @@
 ## Notes-ruRU: Информация для WoW: Forever: урон заклинаний, периодический урон, лечение, щиты, дальность, серии приемов, сравнение характеристик и числа на панелях действий. /upt
 ## Author: Ironship
 ## Version: 0.9.166
-## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUIBags, AutoBar
+## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUIBags, AutoBar, IceHUD
 ## SavedVariables: UsefulPlatesAndTooltipsDB, UsefulPlatesAndTooltips_SpellDamageInfoDB, UsefulPlatesAndTooltips_DoTInfoDB, UsefulPlatesAndTooltips_ResourceDingDB
 
 Core\Init.lua
@@ -23,6 +23,7 @@ Locales\deDE\ShieldsInfo.lua
 Locales\deDE\HealPrediction.lua
 Locales\deDE\HunterRangeFinder.lua
 Locales\deDE\TriggerGlow.lua
+Locales\deDE\IceHUD.lua
 Locales\ruRU\Core.lua
 Locales\ruRU\CastPrediction.lua
 Locales\ruRU\DoTInfo.lua
@@ -33,6 +34,7 @@ Locales\ruRU\ShieldsInfo.lua
 Locales\ruRU\HealPrediction.lua
 Locales\ruRU\HunterRangeFinder.lua
 Locales\ruRU\TriggerGlow.lua
+Locales\ruRU\IceHUD.lua
 Core\TalentModsData.lua
 Core\TalentMods.lua
 Core\PlateLayout.lua
@@ -139,6 +141,10 @@ Modules\HealPrediction\Core.lua
 Modules\HealPrediction\Hots.lua
 Modules\HealPrediction\Options.lua
 Modules\HealPrediction\API.lua
+
+# IceHUD: draws DoT, cast and heal predictions on IceHUD's vertical health bars (bridge MIT notice in the file header)
+Modules\IceHUD\Core.lua
+Modules\IceHUD\Options.lua
 
 # Hunter-specific range ladder, beside the existing class range marker
 Modules\HunterRangeFinder\HunterRangeFinder.lua
