@@ -341,10 +341,6 @@ local function refreshBar(st)
         st.reason = nil
         return hideAll(st)
     end
-    if ask(bounds.IsShown, bounds) == false then
-        st.reason = nil
-        return hideAll(st)
-    end
     local okU, reason = pcall(unsupported, mod, bar)
     if okU then st.reason = reason else st.reason = "unreadable bar settings" end
 
@@ -725,9 +721,9 @@ local function statusSummary()
         local mod = IceHUD and IceHUD[b.module]
         local shown = {}
         for k, seg in pairs(st.seg) do
-            if seg.frame:IsShown() then shown[#shown + 1] = k end
+            if (seg.frame.IsVisible and seg.frame:IsVisible()) or (not seg.frame.IsVisible and seg.frame:IsShown()) then shown[#shown + 1] = k end
         end
-        if st.skull and st.skull.win:IsShown() then shown[#shown + 1] = "skull" end
+        if st.skull and ((st.skull.win.IsVisible and st.skull.win:IsVisible()) or (not st.skull.win.IsVisible and st.skull.win:IsShown())) then shown[#shown + 1] = "skull" end
         lines[#lines + 1] = string.format("%s (%s): module=%s, bar=%s, unsupported=%s, shown=%s",
             b.label, b.module, type(mod) == "table" and "yes" or "NO",
             type(mod) == "table" and mod.barFrame and (mod.barFrame.isStatusBar and "StatusBar" or "Frame") or "NO",

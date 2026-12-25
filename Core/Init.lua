@@ -355,7 +355,7 @@ local function clientVersion()
   if type(GetBuildInfo) ~= "function" then return nil, nil end
   local ok, version = pcall(GetBuildInfo)
   if not ok or isSecret(version) or type(version) ~= "string" then return nil, nil end
-  local major, minor = version:match("^(%d+)%.(%d+)")
+  local major, minor = version:match("^(%d+)%.?(%d*)")
   major, minor = tonumber(major), tonumber(minor)
   if not major then return nil, nil end
   BIT._verFn = GetBuildInfo
