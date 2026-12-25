@@ -557,7 +557,7 @@ end
 
 -- What a fresh Agony (or any other DoT) does in all, for the segment of a copy no cast event announced.
 function R.FreshTotal(spellID, total, duration, interval)
-    if type(total) ~= "number" or type(duration) ~= "number" then return total end
+    if type(total) ~= "number" or total <= 0 or type(duration) ~= "number" or duration <= 0 then return total end
     local now = GetTime()
     local dot = { spellID = spellID, total = total, duration = duration, interval = interval,
         appliedAt = now, expiresAt = now + duration }

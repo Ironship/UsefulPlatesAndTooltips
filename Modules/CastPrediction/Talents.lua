@@ -479,7 +479,7 @@ function Talents.MultiplierFor(name, school, class, spellID, weaponSheet, wantNo
     local mult, notes, unknown = 1, wantNotes and {} or nil, false
     for i = 1, #Talents.LIST do
         local entry = Talents.LIST[i]
-        local staticBaked = bakedIn and not entry.dotCount and not entry.spells and not entry.spellIds
+        local staticBaked = bakedIn and not entry.dotCount and not (weaponSheet == true and (entry.spells or entry.spellIds))
         if entry.class == class and not entry.auraOnly and not staticBaked then
             local applies = false
             if entry.spells or entry.spellIds then

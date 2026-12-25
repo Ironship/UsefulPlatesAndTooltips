@@ -350,15 +350,29 @@ BIT.IsSecret = isSecret
 -- decides: Retail is 10 and up, Forever 1.60, Classic Era 1.15. Cached on the first readable
 -- answer; a failed or secret read returns false uncached and retries on the next call. The
 -- single implementation for every module (this file loads first in both TOCs).
-BIT.IsRetail = function()
-  if BIT._retailFn == GetBuildInfo and BIT._isRetail ~= nil then return BIT._isRetail end
-  if type(GetBuildInfo) ~= "function" then return false end
+local function clientVersion()
+  if BIT._verFn == GetBuildInfo and BIT._verMajor ~= nil then return BIT._verMajor, BIT._verMinor end
+  if type(GetBuildInfo) ~= "function" then return nil, nil end
   local ok, version = pcall(GetBuildInfo)
-  if not ok or isSecret(version) or type(version) ~= "string" then return false end
-  local major = tonumber(version:match("^(%d+)"))
-  BIT._retailFn = GetBuildInfo
-  BIT._isRetail = (major ~= nil and major >= 10)
-  return BIT._isRetail
+  if not ok or isSecret(version) or type(version) ~= "string" then return nil, nil end
+  local major, minor = version:match("^(%d+)%.(%d+)")
+  major, minor = tonumber(major), tonumber(minor)
+  if not major then return nil, nil end
+  BIT._verFn = GetBuildInfo
+  BIT._verMajor = major
+  BIT._verMinor = minor or 0
+  return BIT._verMajor, BIT._verMinor
+end
+BIT.IsRetail = function()
+  local major = clientVersion()
+  return major ~= nil and major >= 10
+end
+BIT.IsForever = function()
+  local major, minor = clientVersion()
+  return major == 1 and minor ~= nil and minor >= 60
+end
+BIT.DescriptionHasStats = function()
+  return BIT.IsRetail() or BIT.IsForever()
 end
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod

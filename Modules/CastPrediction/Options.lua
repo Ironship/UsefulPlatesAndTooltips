@@ -151,6 +151,7 @@ local function plateIconOn(s) return s.showMarker and s.showKillIcon and s.namep
 local function finisherOn(s) return s.finisherPreview end
 local function notRetail() return not (ns.Talents and ns.Talents.IsRetail and ns.Talents.IsRetail()) end
 local function statsInDescription()
+    if type(BIT.DescriptionHasStats) == "function" then return BIT.DescriptionHasStats() end
     if ns.DescriptionHasStats then return ns.DescriptionHasStats() and true or false end
     return not notRetail()
 end

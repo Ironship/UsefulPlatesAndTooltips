@@ -88,6 +88,7 @@ local function initialize(button)
 end
 
 local function known(id)
+    if type(R.IsKnown) == "function" then return R.IsKnown(id) end
     return ask(C_SpellBook and C_SpellBook.IsSpellKnown, id) == true or ask(IsSpellKnown, id) == true or ask(IsPlayerSpell, id) == true
         or ask(IsSpellKnownOrOverridesKnown, id) == true
 end
@@ -206,9 +207,13 @@ end
 -- As long as a fresh Agony you cast yourself. The description's total is at full stacks: scaled by the stacks there are, a
 -- copy that has just spread (one stack of eight) would be a few pixels.
 local function agonySize(spec)
-    local _, _, desc = pcall(R.SpellDescription, 980, function(id)
+    if not R.SpellDescription or not R.Parse or not R.FreshTotal then
+        return retailDotTotal(980, spec)
+    end
+    local ok, _, desc = pcall(R.SpellDescription, 980, function(id)
         return ask(C_Spell and C_Spell.GetSpellName, id), ask(C_Spell and C_Spell.GetSpellDescription, id)
     end)
+    if not ok or not desc then return retailDotTotal(980, spec) end
     local total, _, duration, interval = R.Parse(980, desc, nil, ns.Internals and ns.Internals.parseDot)
     if not total then return retailDotTotal(980, spec) end
     return R.FreshTotal(980, total, duration, interval)
@@ -857,6 +862,13 @@ local function slotFor(entry, mapField, countField, key)
     return slot
 end
 
+local function nativeContainerLevel(barLevel, entry, spec)
+    if type(barLevel) ~= "number" then return 200 end
+    local abovePlain = (spec and ((forever or spec.spread) and entry.onPlate))
+        or (forever and spec and spec.gated and gateReplace())
+    return barLevel + (abovePlain and 11 or 5)
+end
+
 local function createNativeDamage(entry, spec, config, signature)
     local property = Enum and Enum.DurationTextBindingProperty
     local direction = Enum and Enum.StatusBarTimerDirection
@@ -907,7 +919,7 @@ local function createNativeDamage(entry, spec, config, signature)
             -- still under CastPrediction's kill icon at +20 and DoTInfo's at +22).
             local barStrata, barLevel = ask(entry.bar.GetFrameStrata, entry.bar), ask(entry.bar.GetFrameLevel, entry.bar)
             if type(barStrata) == "string" then container:SetFrameStrata(barStrata) end
-            container:SetFrameLevel(type(barLevel) == "number" and barLevel + ((forever and (entry.onPlate or (spec.gated and gateReplace()))) and 11 or 5) or 200)
+            container:SetFrameLevel(nativeContainerLevel(barLevel, entry, spec))
         end
         formatter = C_StringUtil.CreateNumericRuleFormatter()
         formatter:SetBreakpoints({ { threshold = 0, format = "" } })
@@ -941,6 +953,8 @@ local function createNativeDamage(entry, spec, config, signature)
                     else timer:SetAllPoints(button) end
                     timer:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                     timer:SetStatusBarColor(0.2, 1, 0.2, 0.9)
+                    timer:SetMinMaxValues(0, 1)
+                    timer:SetValue(0)
                     fill = timer:GetStatusBarTexture()
                     if ns.stylePoisonSegment then ns.stylePoisonSegment(timer, entry.bar, config) end
                     local fontSize = config.labelSize or 11
@@ -1272,7 +1286,7 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
     if not usable(container) then return end
     -- Nameplate addons re-level health bars while active; keep native projections above them.
     local level, strata = barLevel, barStrata
-    level = type(level) == "number" and level + ((forever and state.spec and (entry.onPlate or (state.spec.gated and gateReplace()))) and 11 or 5) or 200
+    level = nativeContainerLevel(level, entry, state.spec)
     if forever and state.spec and state.spec.gated and gateReplace() and ns.db.nativeShowAll == true then
         level, strata = level + 40, "HIGH" -- probing: above whatever else the plate draws
     end
@@ -1329,8 +1343,11 @@ local function display(entry, unit, enabled, refresh)
     if not enabled and entry.heavyEnabled == false and entry.heavyUnit == unit and refresh ~= true then return end
     local allDots = wantGeneric()
     local now = GetTime()
-    local last = activeSpecs[#activeSpecs]
-    local throttle = forever or allDots or (last ~= nil and last.spread == true)
+    local hasSpread = false
+    for i = 1, #activeSpecs do
+        if activeSpecs[i].spread == true then hasSpread = true; break end
+    end
+    local throttle = forever or allDots or hasSpread
     local heavy = not throttle or refresh == true or not entry.heavyAt or now - entry.heavyAt >= HEAVY_INTERVAL
         or entry.heavyEnabled ~= enabled or entry.heavyUnit ~= unit
     local specs = currentSpecs(allDots)

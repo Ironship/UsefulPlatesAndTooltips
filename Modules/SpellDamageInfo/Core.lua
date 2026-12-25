@@ -388,6 +388,7 @@ local function coefficientClient()
 end
 
 local function isForever()
+  if type(BIT.IsForever) == "function" then return BIT.IsForever() end
   return coefficientClient() == "forever"
 end
 
@@ -398,6 +399,7 @@ end
 -- their SP share too. Adding SP or talents again counted them twice (1225 -> 2089), so on both
 -- clients the description's own numbers stand as written.
 local function descriptionHasStats()
+  if type(BIT.DescriptionHasStats) == "function" then return BIT.DescriptionHasStats() end
   return isRetail() or isForever()
 end
 ns.IsForever = isForever

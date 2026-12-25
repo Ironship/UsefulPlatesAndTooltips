@@ -302,6 +302,7 @@ end
 
 -- Retail's and Forever 1.60's spell descriptions already hold spell power and passive talents.
 local function descriptionHasStats()
+    if type(BIT.DescriptionHasStats) == "function" then return BIT.DescriptionHasStats() end
     if isRetail() then return true end
     local module = sdi()
     return (module and type(module.DescriptionHasStats) == "function" and module.DescriptionHasStats()) and true or false
@@ -2894,7 +2895,8 @@ function ns.ensureDB()
     -- against 2089 predictions) must not pull the corrected predictions down on load. Forever only:
     -- Classic Era and Retail descriptions did not change. Preserved across profile resets too.
     local sdiMod = sdi()
-    local onForever = (sdiMod and type(sdiMod.IsForever) == "function" and sdiMod.IsForever()) and true or false
+    local onForever = ((type(BIT.IsForever) == "function" and BIT.IsForever())
+        or (sdiMod and type(sdiMod.IsForever) == "function" and sdiMod.IsForever())) and true or false
     if onForever and settings.bakedDescVersion ~= 1 then
         settings.learned = {}
         settings.bakedDescVersion = 1
