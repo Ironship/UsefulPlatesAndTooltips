@@ -9,7 +9,7 @@ local PREVIEW_WIDTH = 290
 local SIDE = 12
 local ROW_HEIGHT = 26
 local LAYOUT = BIT.Looks.LAYOUT
-local PREVIEW_LAYOUT = { label = 92, control = 152 }
+local PREVIEW_LAYOUT = { label = 108, control = 148 }
 local Rows = BIT.Looks.Rows
 local DEFAULTS = M.DEFAULTS
 
@@ -74,13 +74,13 @@ local function buildPreview(pane)
     BIT.UI.Backdrop(pane, 0.09)
     BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
-    local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 134)
+    local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 136)
     scene:SetPoint("TOP", pane, "TOP", 0, -42)
 
-    local BAR_W, BAR_H = 24, 102
+    local BAR_W, BAR_H = 24, 88
     local activeBar = CreateFrame("Frame", nil, scene)
     activeBar:SetSize(BAR_W, BAR_H)
-    activeBar:SetPoint("CENTER", scene, "CENTER", 32, 4)
+    activeBar:SetPoint("CENTER", scene, "CENTER", 32, -4)
     activeBar:SetClipsChildren(true)
 
     local track = activeBar:CreateTexture(nil, "BACKGROUND")
@@ -111,15 +111,15 @@ local function buildPreview(pane)
 
     -- Muted companion bar on the opposite side so the scene clearly reads as IceHUD's paired bars.
     local twinBar = CreateFrame("Frame", nil, scene)
-    twinBar:SetSize(BAR_W - 6, BAR_H - 12)
-    twinBar:SetPoint("CENTER", scene, "CENTER", -34, 4)
+    twinBar:SetSize(BAR_W - 6, BAR_H - 10)
+    twinBar:SetPoint("CENTER", scene, "CENTER", -34, -4)
     local twinBg = twinBar:CreateTexture(nil, "BACKGROUND")
     twinBg:SetAllPoints(twinBar)
     twinBg:SetColorTexture(0.06, 0.06, 0.08, 0.55)
     local twinFill = twinBar:CreateTexture(nil, "ARTWORK")
     twinFill:SetPoint("BOTTOMLEFT", twinBar, "BOTTOMLEFT")
     twinFill:SetPoint("BOTTOMRIGHT", twinBar, "BOTTOMRIGHT")
-    twinFill:SetHeight((BAR_H - 12) * 0.72)
+    twinFill:SetHeight((BAR_H - 10) * 0.72)
     twinFill:SetColorTexture(0.18, 0.42, 0.85, 0.35)
 
     local barLabel = scene:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -151,9 +151,9 @@ local function buildPreview(pane)
     local function paint()
         local isPlayer = state.barKey == "player"
         activeBar:ClearAllPoints()
-        activeBar:SetPoint("CENTER", scene, "CENTER", isPlayer and -32 or 32, 4)
+        activeBar:SetPoint("CENTER", scene, "CENTER", isPlayer and -32 or 32, -4)
         twinBar:ClearAllPoints()
-        twinBar:SetPoint("CENTER", scene, "CENTER", isPlayer and 34 or -34, 4)
+        twinBar:SetPoint("CENTER", scene, "CENTER", isPlayer and 34 or -34, -4)
         hpLabel:ClearAllPoints()
         if isPlayer then
             hpLabel:SetPoint("LEFT", activeBar, "RIGHT", 6, 0)
@@ -341,6 +341,12 @@ if BIT.RegisterTab then
             area:SetPoint("TOPLEFT", previewPane, "TOPRIGHT", 10, 0)
             area:SetPoint("BOTTOMRIGHT", -10, 10)
             BIT.UI.Backdrop(area, 0.09)
+            local divider = area:CreateTexture(nil, "ARTWORK")
+            local dc = BIT.UI.COLOR.divider
+            divider:SetColorTexture(dc[1], dc[2], dc[3], dc[4])
+            divider:SetHeight(1)
+            divider:SetPoint("TOPLEFT", 8, -34)
+            divider:SetPoint("TOPRIGHT", -8, -34)
 
             local tabs, activeTab, resetBtn = {}, nil, nil
             local statusText, statusTab
@@ -409,7 +415,7 @@ if BIT.RegisterTab then
                         function(v) apply(key, v) end,
                         rowOpts({ tooltip = tooltip, enabledIf = enabledIf })), "row")
                 end
-                function tab:button(label, buttonText, onClick, tooltip)
+                function tab:action(label, buttonText, onClick, tooltip)
                     return self:place(Rows.Button(self.content, label, buttonText, function()
                         onClick()
                         refreshControls()
@@ -419,7 +425,7 @@ if BIT.RegisterTab then
                     local row = CreateFrame("Frame", nil, self.content)
                     row.text = row:CreateFontString(nil, "OVERLAY", muted and "GameFontDisableSmall" or "GameFontHighlightSmall")
                     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-                    row.text:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+                    row.text:SetWidth(476)
                     row.text:SetJustifyH("LEFT")
                     row.text:SetWordWrap(true)
                     row.text:SetText(BIT.L(text))
@@ -490,7 +496,7 @@ if BIT.RegisterTab then
                 lookTab:slider(spec.key .. "_skullX", spec.label .. " X offset", -200, 200, 1, "Horizontal offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
                 lookTab:slider(spec.key .. "_skullY", spec.label .. " Y offset", -200, 200, 1, "Vertical offset of the kill icon.", function() return value(spec.key .. "_enabled") end)
             end
-            lookTab:button("Test overlays", "Preview for 10 s", function()
+            lookTab:action("Test overlays", "Preview for 10 s", function()
                 if M.IsIceHUDLoaded() and M.IsRunning() then
                     M.StartPreview(10)
                 else

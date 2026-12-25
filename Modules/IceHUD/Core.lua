@@ -535,7 +535,9 @@ function M.PaintSample(mock, barKey, state, s)
             local sy = tonumber(barFlag(cfg, "skullY", s)) or 0
             -- Keep the mock skull inside the preview scene bounds even for extreme offsets.
             sx = math.max(-96, math.min(96, sx))
-            sy = math.max(-barH + 12, math.min(12, sy))
+            local half = size * 0.5
+            local maxSy = math.max(0, 26 - half)
+            sy = math.max(-barH + half, math.min(maxSy, sy))
             mock.skull:SetSize(size, size)
             mock.skull:ClearAllPoints()
             mock.skull:SetPoint("CENTER", mock.bar, "TOP", sx, sy)
