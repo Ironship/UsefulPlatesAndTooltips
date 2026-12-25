@@ -67,8 +67,23 @@ local SEGS = {
 local PREVIEW = { incoming = 0.08, hot = 0.12, dot = 0.15, cast = 0.20 }
 
 M.DEFAULTS = DEFAULTS
+M.BARS = BARS
 local states = {}
 for _, b in ipairs(BARS) do states[b.key] = { cfg = b, seg = {} } end
+
+local function barConfig(barKey)
+    for _, b in ipairs(BARS) do
+        if b.key == barKey then return b end
+    end
+    return BARS[2]
+end
+
+local function barHasFx(cfg, fxKey)
+    for _, k in ipairs(cfg.fx) do
+        if k == fxKey then return true end
+    end
+    return false
+end
 
 local running, gen, previewOn, previewGen = false, 1, false, 0
 local dotAPI, healAPI, castAPI = nil, nil, nil
@@ -145,6 +160,9 @@ local function colorOf(s, key, fallbackId)
     if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(s[key .. "Color"], s[key .. "Opacity"], fallbackId) end
     return 0.5, 0.8, 1, 0.65
 end
+M.ColorOf = colorOf
+M.ClampSize = clampSize
+M.BarFlag = barFlag
 
 -- ---------------------------------------------------------------- overlay widgets
 local function markOwn(frame)
@@ -240,7 +258,7 @@ end
 
 local function skullLayout(sk, bounds, bar, s)
     local size = clampSize(s.skullSize)
-    sk.win:SetParent(bounds)
+    if sk.win:GetParent() ~= bounds then sk.win:SetParent(bounds) end
     local st = strataOf(bar)
     if st then sk.win:SetFrameStrata(st) end
     sk.win:SetFrameLevel(levelOf(bar, 10))
@@ -320,6 +338,10 @@ local function refreshBar(st)
     local bounds, bar = mod.frame, mod.barFrame
     if not (s and drawingAllowed() and fxOn.enabled and bounds and bar and mod.moduleSettings
             and mod.moduleSettings.enabled and s.enabled ~= false) then
+        st.reason = nil
+        return hideAll(st)
+    end
+    if ask(bounds.IsShown, bounds) == false then
         st.reason = nil
         return hideAll(st)
     end
@@ -413,9 +435,10 @@ local function refreshBar(st)
             sk = newSkull(bounds)
             st.skull = sk
         end
-        sk.sx, sk.sy = barFlag(cfg, "skullX", s) or 0, barFlag(cfg, "skullY", s) or 0
+        local sx, sy = barFlag(cfg, "skullX", s) or 0, barFlag(cfg, "skullY", s) or 0
         local size = clampSize(s.skullSize)
-        if sk.gen ~= gen or sk.bounds ~= bounds or sk.size ~= size then
+        if sk.gen ~= gen or sk.bounds ~= bounds or sk.size ~= size or sk.sx ~= sx or sk.sy ~= sy then
+            sk.sx, sk.sy = sx, sy
             skullLayout(sk, bounds, bar, s)
             sk.size, sk.gen = size, gen
         end
@@ -435,8 +458,123 @@ refresh = function(st)
     end
 end
 
+-- Shared live-preview painter for the vertical IceHUD mock bar in Options.lua.
+-- mock: { bar, healthFill, segs = { hot, incoming, dot, cast }, skull, width, height }
+-- state: { health, hot, incoming, dot, cast } in percent (0..100).
+function M.PaintSample(mock, barKey, state, s)
+    s = s or M.settings or DEFAULTS
+    local cfg = barConfig(barKey)
+    local barH = mock.height or 112
+    local hpPct = math.max(0, math.min(100, tonumber(state.health) or 0))
+    local hpH = barH * hpPct / 100
+    if mock.healthFill then
+        if hpH > 0 then
+            mock.healthFill:ClearAllPoints()
+            mock.healthFill:SetPoint("BOTTOMLEFT", mock.bar, "BOTTOMLEFT", 0, 0)
+            mock.healthFill:SetPoint("BOTTOMRIGHT", mock.bar, "BOTTOMRIGHT", 0, 0)
+            mock.healthFill:SetHeight(hpH)
+            mock.healthFill:Show()
+        else
+            mock.healthFill:Hide()
+        end
+    end
+
+    local enabled = barFlag(cfg, "enabled", s) == true
+    local shown = {}
+    local upY, downY = hpH, hpH
+    local dotAmt, castAmt = 0, 0
+
+    for _, def in ipairs(SEGS) do
+        local key = def.key
+        local tex = mock.segs and mock.segs[key]
+        local amt = math.max(0, tonumber(state[key]) or 0)
+        local active = enabled and barHasFx(cfg, key) and barFlag(cfg, key, s) == true and amt > 0
+        if key == "dot" then dotAmt = active and amt or 0
+        elseif key == "cast" then castAmt = active and amt or 0 end
+        if tex then
+            if active then
+                local r, g, b, a = colorOf(s, key, FALLBACK_COLOR[key] or "green")
+                tex:SetColorTexture(r, g, b, a)
+                if def.dir == "up" then
+                    local avail = math.max(0, barH - upY)
+                    local segH = math.min(avail, barH * amt / 100)
+                    if segH > 0.25 then
+                        tex:ClearAllPoints()
+                        tex:SetPoint("BOTTOMLEFT", mock.bar, "BOTTOMLEFT", 0, upY)
+                        tex:SetPoint("BOTTOMRIGHT", mock.bar, "BOTTOMRIGHT", 0, upY)
+                        tex:SetHeight(segH)
+                        tex:Show()
+                        upY = math.min(barH, upY + segH)
+                        shown[#shown + 1] = key
+                    else
+                        tex:Hide()
+                    end
+                else
+                    local segH = math.min(downY, barH * amt / 100)
+                    if segH > 0.25 then
+                        tex:ClearAllPoints()
+                        tex:SetPoint("TOPLEFT", mock.bar, "TOPLEFT", 0, -(barH - downY))
+                        tex:SetPoint("TOPRIGHT", mock.bar, "TOPRIGHT", 0, -(barH - downY))
+                        tex:SetHeight(segH)
+                        tex:Show()
+                        downY = math.max(0, downY - segH)
+                        shown[#shown + 1] = key
+                    else
+                        tex:Hide()
+                    end
+                end
+            else
+                tex:Hide()
+            end
+        end
+    end
+
+    local skullDmg = (s.skullDot and dotAmt or 0) + (s.skullCast and castAmt or 0)
+    local lethal = enabled and barHasFx(cfg, "skull") and barFlag(cfg, "skull", s) == true
+        and hpPct > 0 and skullDmg >= hpPct
+    if mock.skull then
+        if lethal then
+            local size = clampSize(s.skullSize)
+            local sx = tonumber(barFlag(cfg, "skullX", s)) or 0
+            local sy = tonumber(barFlag(cfg, "skullY", s)) or 0
+            -- Keep the mock skull inside the preview scene bounds even for extreme offsets.
+            sx = math.max(-96, math.min(96, sx))
+            sy = math.max(-barH + 12, math.min(12, sy))
+            mock.skull:SetSize(size, size)
+            mock.skull:ClearAllPoints()
+            mock.skull:SetPoint("CENTER", mock.bar, "TOP", sx, sy)
+            mock.skull:Show()
+        else
+            mock.skull:Hide()
+        end
+    end
+    return { barEnabled = enabled, shown = shown, lethal = lethal, skullDmg = skullDmg }
+end
+
+local totTicker
+local function syncTargetTargetTicker()
+    local want = running and M.settings and drawingAllowed() and barFlag(BARS[4], "enabled", M.settings) == true
+    if want and not totTicker then
+        if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
+            totTicker = C_Timer.NewTicker(0.1, function()
+                local s = M.settings
+                if s and barFlag(BARS[4], "enabled", s) and drawingAllowed() then
+                    refresh(states.targettarget)
+                elseif totTicker then
+                    totTicker:Cancel()
+                    totTicker = nil
+                end
+            end)
+        end
+    elseif not want and totTicker then
+        totTicker:Cancel()
+        totTicker = nil
+    end
+end
+
 local function refreshAll()
     if not M.settings then return end
+    syncTargetTargetTicker()
     for _, b in ipairs(BARS) do refresh(states[b.key]) end
 end
 local function refreshUnit(unit)
@@ -463,9 +601,9 @@ local connectedEvents = {}
 local function connectAPI()
     local api = _G.UsefulPlatesAndTooltips_API
     if type(api) ~= "table" or type(api.Get) ~= "function" then return end
-    dotAPI = api.Get("DoT")
-    healAPI = api.Get("HealPrediction")
-    castAPI = api.Get("CastPrediction")
+    dotAPI = dotAPI or api.Get("DoT")
+    healAPI = healAPI or api.Get("HealPrediction")
+    castAPI = castAPI or api.Get("CastPrediction")
     if type(api.RegisterCallback) ~= "function" then return end
     local function sub(event, fn)
         if connectedEvents[event] then return end
@@ -513,6 +651,12 @@ local function start()
             refresh(states.targettarget)
         elseif event == "PLAYER_FOCUS_CHANGED" then
             refresh(states.focus)
+        elseif event == "PLAYER_LOGIN" then
+            connectAPI()
+            refreshAll()
+            if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+                C_Timer.After(1, function() connectAPI(); refreshAll() end)
+            end
         elseif event == "PLAYER_ENTERING_WORLD" then
             connectAPI()
             refreshAll()
@@ -520,7 +664,7 @@ local function start()
             refreshAll()
         end
     end)
-    for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
+    for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
         "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ADDON_LOADED" }) do
         pcall(driver.RegisterEvent, driver, ev)
     end
@@ -543,25 +687,28 @@ local function start()
         unitFrames[#unitFrames + 1] = uf
     end
 
-    if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(0.1, function()
-            local s = M.settings
-            if s and barFlag(BARS[4], "enabled", s) and drawingAllowed() then
-                refresh(states.targettarget)
-            end
-        end)
-    end
     refreshAll()
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        C_Timer.After(1, function() connectAPI(); refreshAll() end)
+    end
 end
 
--- One tiny frame listening to ADDON_LOADED (rare event) so IceHUD loading late still starts us
--- without /reload; users without IceHUD get no unit frames, no ticker and no SavedVariables table.
+-- Listen to ADDON_LOADED and PLAYER_LOGIN so Ace3's IceHUD:OnEnable() and late-loaded IceHUD both
+-- start cleanly without /reload; users without IceHUD get no unit frames, no ticker and no SV table.
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
-loader:SetScript("OnEvent", function(self, _, name)
-    if name ~= BIT.name and name ~= "IceHUD" then return end
-    if name == BIT.name and not BIT.ShouldRun("IceHUD") then return end
-    if BIT.IsRunning("IceHUD") then start() end
+loader:RegisterEvent("PLAYER_LOGIN")
+loader:SetScript("OnEvent", function(self, event, name)
+    if event == "ADDON_LOADED" then
+        if name ~= BIT.name and name ~= "IceHUD" then return end
+        if name == BIT.name and not BIT.ShouldRun("IceHUD") then
+            self:UnregisterAllEvents()
+            return
+        end
+    elseif event == "PLAYER_LOGIN" then
+        if not BIT.IsRunning("IceHUD") then return end
+    end
+    if BIT.IsRunning("IceHUD") and iceHUDPresent() then start() end
 end)
 
 if BIT.RegisterWaker then BIT.RegisterWaker("IceHUD", function() ensureSettings() end) end

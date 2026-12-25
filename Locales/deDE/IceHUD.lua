@@ -6,6 +6,8 @@ local _, BIT = ...
 BIT.RegisterLocale("deDE", {
   ["Shows DoesItDiePlus DoT damage, pending cast damage, kill icons and healing predictions on IceHUD's health bars."] =
     "Zeigt Schaden über Zeit, anstehenden Zauberschaden, Tötungszeichen und Heilungsvorhersagen von DoesItDiePlus auf IceHUDs Gesundheitsleisten.",
+  ["Overlays on IceHUD's vertical health bars (uses DoTInfo, HealPrediction and CastPrediction as sources)."] =
+    "Einblendungen auf IceHUDs senkrechten Gesundheitsleisten (nutzt DoTInfo, HealPrediction und CastPrediction als Quellen).",
   ["Draws predictions on IceHUD's vertical health bars, masked to each bar. Uses DoTInfo, HealPrediction and CastPrediction as data sources, so a source module that is switched off stops feeding its overlay here. Overlays on Blizzard's unit frames keep each module's own settings."] =
     "Zeichnet Vorhersagen auf IceHUDs senkrechte Gesundheitsleisten, passend auf jede Leiste zugeschnitten. Nutzt DoTInfo, HealPrediction und CastPrediction als Datenquellen: ein ausgeschaltetes Quellmodul liefert seine Werte hier auch nicht mehr. Einblendungen auf Blizzards Einheitenfenstern behalten die Einstellungen des jeweiligen Moduls.",
   ["IceHUD preview for 10 seconds (sample overlays)."] =
@@ -22,7 +24,30 @@ BIT.RegisterLocale("deDE", {
   ["FOCUS BAR"] = "FOKUSLEISTE",
   ["TARGET OF TARGET (EXPERIMENTAL)"] = "ZIEL DES ZIELS (EXPERIMENTELL)",
   ["SEGMENT COLORS"] = "SEGMENTFARBEN",
+  ["KILL ICON"] = "TOTENKOPF",
   ["SKULL POSITION"] = "TOTENKOPF-POSITION",
+  ["Bar"] = "Leiste",
+  ["Choose which IceHUD vertical bar this sample represents."] = "Wählt, welche senkrechte IceHUD-Leiste diese Vorschau zeigt.",
+  ["Player"] = "Spieler",
+  ["Target"] = "Ziel",
+  ["Focus"] = "Fokus",
+  ["Target of target"] = "Ziel des Ziels",
+  ["Health"] = "Gesundheit",
+  ["DoT"] = "DoT",
+  ["Cast"] = "Zauber",
+  ["Heal / HoT"] = "Heilung / HoT",
+  ["Heal"] = "Heilung",
+  ["HoT"] = "HoT",
+  ["Skull"] = "Totenkopf",
+  ["Hidden (disabled for this bar)"] = "Ausgeblendet (für diese Leiste aus)",
+  ["No active overlays"] = "Keine aktiven Einblendungen",
+  ["DoT + cast building"] = "DoT + Zauber bauen sich auf",
+  ["Lethal damage (skull)"] = "Tödlicher Schaden (Totenkopf)",
+  ["Incoming heal + HoT"] = "Eingehende Heilung + HoT",
+  ["Plays a short IceHUD bar sequence: DoT and cast damage grow down until the skull triggers, then heals rise above health."] =
+    "Spielt eine kurze IceHUD-Sequenz ab: DoT- und Zauberschaden wachsen nach unten bis zum Totenkopf, dann steigt Heilung über die Gesundheit.",
+  ["Sample vertical IceHUD bar using your current colors, skull size and offsets."] =
+    "Beispielhafte senkrechte IceHUD-Leiste mit Euren aktuellen Farben, Totenkopfgröße und Versätzen.",
 
   ["On the player bar, IceHUD can already draw direct incoming heals itself, so Incoming heals starts off there and HoT prediction starts on."] =
     "Auf der Spielerleiste kann IceHUD direkte eingehende Heilung selbst zeichnen; daher ist „Eingehende Heilung“ dort standardmäßig aus und die HoT-Vorhersage an.",

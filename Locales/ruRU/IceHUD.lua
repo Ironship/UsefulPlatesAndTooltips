@@ -6,6 +6,8 @@ local _, BIT = ...
 BIT.RegisterLocale("ruRU", {
   ["Shows DoesItDiePlus DoT damage, pending cast damage, kill icons and healing predictions on IceHUD's health bars."] =
     "Показывает урон от DoT, урон накладываемых заклинаний, значки добивания и прогноз исцеления от DoesItDiePlus на полосах здоровья IceHUD.",
+  ["Overlays on IceHUD's vertical health bars (uses DoTInfo, HealPrediction and CastPrediction as sources)."] =
+    "Наложения на вертикальных полосах здоровья IceHUD (источники: DoTInfo, HealPrediction и CastPrediction).",
   ["Draws predictions on IceHUD's vertical health bars, masked to each bar. Uses DoTInfo, HealPrediction and CastPrediction as data sources, so a source module that is switched off stops feeding its overlay here. Overlays on Blizzard's unit frames keep each module's own settings."] =
     "Рисует прогнозы на вертикальных полосах здоровья IceHUD с обрезкой по каждой полосе. Использует DoTInfo, HealPrediction и CastPrediction как источники данных: отключённый исходный модуль перестаёт давать свои значения и сюда. Наложения на фреймы Blizzard сохраняют настройки каждого модуля.",
   ["IceHUD preview for 10 seconds (sample overlays)."] =
@@ -22,7 +24,30 @@ BIT.RegisterLocale("ruRU", {
   ["FOCUS BAR"] = "ПОЛОСА ФОКУСА",
   ["TARGET OF TARGET (EXPERIMENTAL)"] = "ЦЕЛЬ ЦЕЛИ (ЭКСПЕРИМЕНТАЛЬНО)",
   ["SEGMENT COLORS"] = "ЦВЕТА СЕГМЕНТОВ",
+  ["KILL ICON"] = "ЗНАЧОК ДОБИВАНИЯ",
   ["SKULL POSITION"] = "ПОЗИЦИЯ ЧЕРЕПА",
+  ["Bar"] = "Полоса",
+  ["Choose which IceHUD vertical bar this sample represents."] = "Выберите вертикальную полосу IceHUD для предпросмотра.",
+  ["Player"] = "Игрок",
+  ["Target"] = "Цель",
+  ["Focus"] = "Фокус",
+  ["Target of target"] = "Цель цели",
+  ["Health"] = "Здоровье",
+  ["DoT"] = "DoT",
+  ["Cast"] = "Заклинание",
+  ["Heal / HoT"] = "Исцеление / HoT",
+  ["Heal"] = "Исцеление",
+  ["HoT"] = "HoT",
+  ["Skull"] = "Череп",
+  ["Hidden (disabled for this bar)"] = "Скрыто (отключено для полосы)",
+  ["No active overlays"] = "Нет активных наложений",
+  ["DoT + cast building"] = "DoT + заклинание растут",
+  ["Lethal damage (skull)"] = "Смертельный урон (череп)",
+  ["Incoming heal + HoT"] = "Входящее исцеление + HoT",
+  ["Plays a short IceHUD bar sequence: DoT and cast damage grow down until the skull triggers, then heals rise above health."] =
+    "Короткая сцена для полосы IceHUD: урон DoT и заклинания растёт вниз до появления черепа, затем исцеление поднимается выше здоровья.",
+  ["Sample vertical IceHUD bar using your current colors, skull size and offsets."] =
+    "Пример вертикальной полосы IceHUD с вашими текущими цветами, размером черепа и смещениями.",
 
   ["On the player bar, IceHUD can already draw direct incoming heals itself, so Incoming heals starts off there and HoT prediction starts on."] =
     "На полосе игрока IceHUD может сам рисовать прямое входящее исцеление, поэтому «Входящее исцеление» там выключено по умолчанию, а прогноз HoT включён.",
