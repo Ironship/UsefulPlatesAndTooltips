@@ -433,7 +433,8 @@ M.Update = update
 local euiButtonsDirty = true
 
 local function start()
-  icon = CreateFrame("Frame", nil, UIParent)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+  icon = createOverlayFrame("Frame", nil, UIParent)
   icon:Hide()
   icon.texture = icon:CreateTexture(nil, "OVERLAY")
   icon.texture:SetAllPoints()

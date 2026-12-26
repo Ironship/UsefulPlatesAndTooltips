@@ -75,7 +75,8 @@ function Orbs.Paint(dot, color, opacity, fullColor)
 end
 
 function Orbs.Create(parent)
-  local dot = CreateFrame("StatusBar", nil, parent)
+  local createOverlayFrame = (BIT and BIT.CreateOverlayFrame) or CreateFrame
+  local dot = createOverlayFrame("StatusBar", nil, parent)
   -- The halo for the newest point sits behind everything; the dark empty centre over it,
   -- then the outer black rim; the glossy fill is the bar's own texture, and the metal
   -- bezel lives on the overlay frame so it stays above the fill AND the full-state green.
@@ -92,7 +93,7 @@ function Orbs.Create(parent)
   -- the dot's own fill. Its range spans the whole row and its value is the raw count, so
   -- the native client -- never this code -- shows it only at maximum, even when the count
   -- itself is a secret no Lua comparison may touch.
-  local overlay = CreateFrame("StatusBar", nil, dot)
+  local overlay = createOverlayFrame("StatusBar", nil, dot)
   overlay:SetStatusBarTexture(ORB)
   overlay.ring = overlay:CreateTexture(nil, "OVERLAY", nil, 7)
   overlay.ring:SetTexture(RING)

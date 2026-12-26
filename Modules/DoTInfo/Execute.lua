@@ -538,13 +538,15 @@ end
 -- Target frame execute icon
 ---------------------------------------------------------------------------
 
-local window = CreateFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoExecute", UIParent)
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+
+local window = createOverlayFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoExecute", UIParent)
 window:SetClipsChildren(true)
 window:SetFrameStrata("HIGH")
 window:Hide()
 if BIT.OwnOverlays then BIT.OwnOverlays[window] = true end
 
-local bar = CreateFrame("StatusBar", nil, window)
+local bar = createOverlayFrame("StatusBar", nil, window)
 bar:SetPoint("RIGHT", window, "RIGHT")
 bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 bar:SetStatusBarColor(0, 0, 0, 0)
@@ -643,9 +645,9 @@ local EMPTY_PLATES = {}
 local function plateIconFor(host, plate, healthBar, pooled)
     local p = plateIcons[host]
     if not p then
-        p = { window = CreateFrame("Frame", nil, host) }
+        p = { window = createOverlayFrame("Frame", nil, host) }
         p.window:SetClipsChildren(true)
-        p.bar = CreateFrame("StatusBar", nil, p.window)
+        p.bar = createOverlayFrame("StatusBar", nil, p.window)
         p.bar:SetPoint("RIGHT", p.window, "RIGHT")
         p.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
         p.bar:SetStatusBarColor(0, 0, 0, 0)

@@ -96,8 +96,10 @@ local function coverSpan(texture, span)
     texture:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
 end
 
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+
 local function invisibleBar(parent)
-    local bar = CreateFrame("StatusBar", nil, parent)
+    local bar = createOverlayFrame("StatusBar", nil, parent)
     bar:SetStatusBarTexture(WHITE)
     bar:SetStatusBarColor(0, 0, 0, 0)
     return bar
@@ -159,7 +161,7 @@ local function createWidgets(plate, healthBar)
     w.marker = invisibleBar(host)
     fitMarker(w)
     w.span = w.marker:GetStatusBarTexture()
-    w.clip = CreateFrame("Frame", nil, w.marker)
+    w.clip = createOverlayFrame("Frame", nil, w.marker)
     w.clip:SetAllPoints(w.marker)
     w.fill = w.clip:CreateTexture(nil, "ARTWORK")
     coverSpan(w.fill, w.span)
@@ -210,7 +212,7 @@ local function createWidgets(plate, healthBar)
 
     -- Kill icon: a clipped window; the icon rides the end of a very long bar with max = current health and
     -- value = remaining damage, so it only slides into the window when damage >= health.
-    w.iconWindow = CreateFrame("Frame", nil, host)
+    w.iconWindow = createOverlayFrame("Frame", nil, host)
     w.iconWindow:SetClipsChildren(true)
     w.iconBar = invisibleBar(w.iconWindow)
     w.iconBar:SetPoint("RIGHT", w.iconWindow, "RIGHT")
@@ -662,7 +664,7 @@ if BIT.Perf then BIT.Perf.Watch(driver, "OnUpdate", "DoTInfo.plates") end
 
 local function testBar(i)
     if not testBars[i] then
-        local bar = CreateFrame("StatusBar", nil, UIParent)
+        local bar = createOverlayFrame("StatusBar", nil, UIParent)
         bar:SetSize(TEST_BAR_WIDTH, TEST_BAR_HEIGHT)
         bar:SetStatusBarTexture(WHITE)
         bar:SetStatusBarColor(1, 0, 1, 1)
@@ -772,6 +774,10 @@ local function probePlate(unit, index)
     local anchorOK, anchorErr = pcall(bar.SetPoint, bar, "BOTTOM", plate, "TOP", 0, 2)
     table.insert(parts, "anchorPlate=" .. (anchorOK and "ok" or ("error " .. tostring(anchorErr))))
     if healthBar then
+        if type(healthBar.GetInheritableForbiddenAspects) == "function" then
+            local layoutPath = (Enum and Enum.ScriptObjectPropagationPath and Enum.ScriptObjectPropagationPath.Layout) or 1
+            table.insert(parts, "barAspects=" .. call(healthBar.GetInheritableForbiddenAspects, healthBar, layoutPath))
+        end
         local probeAnchor = testBar(MAX_PLATES + 1)
         probeAnchor:ClearAllPoints()
         local ok2, err2 = pcall(probeAnchor.SetPoint, probeAnchor, "TOPLEFT", healthBar, "TOPLEFT")

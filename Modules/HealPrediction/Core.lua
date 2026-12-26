@@ -190,11 +190,12 @@ local function plainLevel(frame)
 end
 
 -- One band of the overlay: a clipping frame and the status bar inside it.
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
 local function newLayer(parent, healthBar, levelOffset, withLabel, noMask)
-    local clip = CreateFrame("Frame", nil, parent)
+    local clip = createOverlayFrame("Frame", nil, parent)
     clip:SetClipsChildren(true)
     clip:SetFrameLevel(plainLevel(healthBar) + levelOffset)
-    local bar = CreateFrame("StatusBar", nil, clip)
+    local bar = createOverlayFrame("StatusBar", nil, clip)
     bar:SetStatusBarTexture(WHITE)
     -- The frame's own HealthBarMask keeps the segment inside the visible bar; overheal bands
     -- sit past the bar's far end and must stay unmasked so the mask does not clip them to invisible.
@@ -305,7 +306,7 @@ local function overlayFor(healthBar, plate)
         local overDirect = newLayer(parent, healthBar, isPlate and 15 or 5, false, true)
         -- Unclipped host for own.label created after overDirect so parent.children[1..5] stay stable
         -- and own.bar.fontString / own.bar.children[2] stay intact in mock tests.
-        local labelHost = CreateFrame("Frame", nil, parent)
+        local labelHost = createOverlayFrame("Frame", nil, parent)
         labelHost:SetAllPoints(healthBar)
         labelHost:SetFrameLevel(math.min(plainLevel(healthBar) + (isPlate and 17 or 7), 9999))
         labelHost:Hide()
@@ -1178,9 +1179,9 @@ local function updateMana()
     if not fill then return hideMana() end
     if not manaOverlay then
         if plainAsk(InCombatLockdown) == true and plainAsk(host.IsProtected, host) == true then return hideMana() end
-        local clip = CreateFrame("Frame", nil, host)
+        local clip = createOverlayFrame("Frame", nil, host)
         clip:SetClipsChildren(true)
-        local bar = CreateFrame("StatusBar", nil, clip)
+        local bar = createOverlayFrame("StatusBar", nil, clip)
         bar:SetStatusBarTexture(WHITE)
         manaOverlay = { clip = clip, bar = bar }
     end

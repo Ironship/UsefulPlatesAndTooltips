@@ -2858,12 +2858,13 @@ local skullTestUntil -- /dotinfo skull forces the skull visible until this time
 -- long bar is visible (clipped), so the skull appears over the portrait only when lethal.
 -- It starts sliding in at skullSize / SKULL_BAR_LENGTH short of lethal (0.2% at 20px, 1.3% at 128px).
 
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
 local fx = {} -- target-frame animation and visual effect widgets
-local skullWindow = CreateFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoSkull", UIParent)
+local skullWindow = createOverlayFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoSkull", UIParent)
 skullWindow:SetClipsChildren(true)
 skullWindow:Hide()
 
-local skullBar = CreateFrame("StatusBar", nil, skullWindow)
+local skullBar = createOverlayFrame("StatusBar", nil, skullWindow)
 skullBar:SetPoint("RIGHT", skullWindow, "RIGHT")
 skullBar:SetStatusBarTexture(WHITE)
 skullBar:SetStatusBarColor(0, 0, 0, 0)
@@ -2881,7 +2882,7 @@ fx.skullPulseAlpha:SetSmoothing("IN_OUT")
 
 -- /dotinfo skull diagnostics: an unclipped skull just above the portrait, to tell a placement/strata
 -- problem apart from a problem with the clipped status-bar trick.
-local plainSkullFrame = CreateFrame("Frame", nil, UIParent)
+local plainSkullFrame = createOverlayFrame("Frame", nil, UIParent)
 plainSkullFrame:SetFrameStrata("HIGH")
 plainSkullFrame:Hide()
 
@@ -2892,7 +2893,7 @@ plainSkull:SetAllPoints()
 -- the health bar's scale. Its fill (invisible itself) spans the damage the DoTs still have to deal,
 -- measured from the bar's left edge; the visible fill, outline and flash are drawn on top of that span.
 -- If the green ends inside the marker, the current DoTs will kill the target.
-local remainingBar = CreateFrame("StatusBar", "UsefulPlatesAndTooltips_DoTInfoRemaining", UIParent)
+local remainingBar = createOverlayFrame("StatusBar", "UsefulPlatesAndTooltips_DoTInfoRemaining", UIParent)
 remainingBar:SetStatusBarTexture(WHITE)
 remainingBar:SetStatusBarColor(0, 0, 0, 0)
 remainingBar:Hide()
@@ -2907,7 +2908,7 @@ local function coverSpan(texture)
     texture:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
 end
 
-local fillLayer = CreateFrame("Frame", nil, remainingBar)
+local fillLayer = createOverlayFrame("Frame", nil, remainingBar)
 fillLayer:SetAllPoints()
 
 local fillTex = fillLayer:CreateTexture(nil, "ARTWORK")
@@ -2918,7 +2919,7 @@ coverSpan(fillTex)
 -- filled to DoT 1 + ... + DoT i), so it's exactly that DoT's share on the (secret) health scale.
 local segments = {}
 for i = 1, CFG.MAX_SEGMENTS do
-    local bar = CreateFrame("StatusBar", nil, remainingBar)
+    local bar = createOverlayFrame("StatusBar", nil, remainingBar)
     bar:SetAllPoints(remainingBar)
     bar:SetStatusBarTexture(WHITE)
     bar:SetStatusBarColor(0, 0, 0, 0)
@@ -2979,7 +2980,7 @@ fx.flashOut:SetSmoothing("OUT")
 fx.flashOut:SetOrder(2)
 
 -- The outline tiles its dash texture along each edge, so it works whatever the (secret) span length is.
-local outlineLayer = CreateFrame("Frame", nil, remainingBar)
+local outlineLayer = createOverlayFrame("Frame", nil, remainingBar)
 outlineLayer:SetAllPoints()
 
 local edges = {} -- { texture, horizontal }
@@ -3032,10 +3033,10 @@ makeGlow("right")
 -- Clipped to the span (and, when hideOverkill is on, additionally to current health by clipLayer):
 -- effects that move across the whole health bar but should only show inside the marker (scrolling stripes,
 -- the shine sweep). Clipping does the work Lua can't, since the span's width comes from secret health.
-local clipLayer = CreateFrame("Frame", nil, remainingBar)
+local clipLayer = createOverlayFrame("Frame", nil, remainingBar)
 clipLayer:SetAllPoints()
 
-fx.spanClip = CreateFrame("Frame", nil, clipLayer)
+fx.spanClip = createOverlayFrame("Frame", nil, clipLayer)
 fx.spanClip:SetPoint("TOPLEFT", span, "TOPLEFT")
 fx.spanClip:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
 fx.spanClip:SetClipsChildren(true)
@@ -3063,7 +3064,7 @@ fx.shineMove:SetSmoothing("IN_OUT")
 
 -- Spark: bright flare on the span's right end that only appears when a DoT lands (a constant glow there
 -- hides exactly the edge you need to read). Invisible at rest; the punch animation fades it in and out.
-fx.sparkLayer = CreateFrame("Frame", nil, remainingBar)
+fx.sparkLayer = createOverlayFrame("Frame", nil, remainingBar)
 fx.sparkLayer:SetAllPoints()
 
 fx.spark = fx.sparkLayer:CreateTexture(nil, "OVERLAY")

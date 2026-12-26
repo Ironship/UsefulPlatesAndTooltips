@@ -457,29 +457,16 @@ function Style.Resolve(moduleName, legacy)
   end
 
   -- A container owning count solid markers, each a bordered frame with a WHITE8X8 fill.
-  -- The border stroke is drawn by the client's Backdrop API, which only exists on frames
-  -- constructed with the BackdropTemplate mixin (Backdrop-template-primary.xml). When the
-  -- client exposes that mixin and accepts the template, holders are built with it so the
-  -- factory's own frames carry an editable stroke; a legacy/no-template client gets plain
-  -- holders and paint() keeps its guarded no-op. The caller lays the container out;
-  -- RenderMarkers draws into it.
+  -- Plain holders with lazy 4-edge textures (no BackdropTemplate): avoids combining
+  -- BackdropTemplate's OnSizeChanged handler with DisableUntrustedLayoutScriptsTemplate,
+  -- allocates no per-render backdrop tables, and draws identical borders on every client.
   function Style.CreateMarkers(parent, count)
-    local container = CreateFrame("Frame", nil, parent)
+    local createOverlayFrame = (BIT and BIT.CreateOverlayFrame) or CreateFrame
+    local container = createOverlayFrame("Frame", nil, parent)
     container.markers = {}
     count = tonumber(count) or 0
-    -- The template probe runs once per session, not once per panel: it used to create and
-    -- throw away a real frame on every call (each appearance panel and every cached scene).
-    if Style._holderTemplate == nil then
-      local found = false
-      if type(BackdropTemplateMixin) == "table" then
-        local ok = pcall(CreateFrame, "Frame", nil, nil, "BackdropTemplate")
-        if ok then found = "BackdropTemplate" end
-      end
-      Style._holderTemplate = found
-    end
-    local holderTemplate = Style._holderTemplate or nil
     for i = 1, count do
-      local holder = CreateFrame("Frame", nil, container, holderTemplate)
+      local holder = createOverlayFrame("Frame", nil, container)
       local fill = holder:CreateTexture(nil, "ARTWORK")
       fill:SetTexture(WHITE)
       fill:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
@@ -506,23 +493,43 @@ function Style.Resolve(moduleName, legacy)
     return fallback
   end
 
-  -- The border stroke needs the client's Backdrop API: only frames with the
-  -- BackdropTemplate mixin (or a client that always provides it) carry SetBackdrop.
-  -- Absent API must not crash the markers, and a zero border must clear the stroke
-  -- that an earlier render drew (native SetBackdrop(nil) clears, per Backdrop.lua).
-  local function paint(holder, style, c, alpha)
-    local border = style.border
-    local hasBackdrop = type(holder.SetBackdrop) == "function"
-    if border > 0 then
-      if hasBackdrop then
-        holder:SetBackdrop({ edgeFile = WHITE, edgeSize = border })
-        if type(holder.SetBackdropBorderColor) == "function" then
-          holder:SetBackdropBorderColor(c[1], c[2], c[3], alpha)
-        end
-      end
-    elseif hasBackdrop then
-      holder:SetBackdrop(nil)
+  local function clearBorder(holder)
+    local edges = holder._edges
+    if not edges then return end
+    for i = 1, 4 do edges[i]:Hide() end
+  end
+
+  local function paintBorder(holder, border, c, alpha)
+    if not border or border <= 0 then return clearBorder(holder) end
+    local edges = holder._edges
+    if not edges then
+      local top = holder:CreateTexture(nil, "OVERLAY")
+      top:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+      top:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
+      local bottom = holder:CreateTexture(nil, "OVERLAY")
+      bottom:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
+      bottom:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+      local left = holder:CreateTexture(nil, "OVERLAY")
+      left:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+      left:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
+      local right = holder:CreateTexture(nil, "OVERLAY")
+      right:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
+      right:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+      edges = { top, bottom, left, right }
+      holder._edges = edges
     end
+    edges[1]:SetHeight(border)
+    edges[2]:SetHeight(border)
+    edges[3]:SetWidth(border)
+    edges[4]:SetWidth(border)
+    for i = 1, 4 do
+      edges[i]:SetColorTexture(c[1], c[2], c[3], alpha)
+      edges[i]:Show()
+    end
+  end
+
+  local function paint(holder, style, c, alpha)
+    paintBorder(holder, style.border, c, alpha)
     local segTex = artTexture("segment", MARKER_SEGMENT)
     if segTex and segTex ~= WHITE then
       holder.fill:SetTexture(segTex)
@@ -573,7 +580,7 @@ function Style.Resolve(moduleName, legacy)
           holder:SetSize(outer, outer)
           holder:ClearAllPoints()
           holder:SetPoint("TOPLEFT", container, "TOPLEFT", (i - 1) * step, 0)
-          if holder.SetBackdrop then holder:SetBackdrop(nil) end
+          clearBorder(holder)
           holder.fill:Hide()
           local orb = holder.orb
           if not orb then orb = BIT.Orbs.Create(holder); holder.orb = orb end
@@ -620,7 +627,7 @@ function Style.Resolve(moduleName, legacy)
             paint(holder, style, c, alpha)
             pcall(function() holder.fill:SetRotation(math.pi / 4) end)
           else
-            if holder.SetBackdrop then holder:SetBackdrop(nil) end
+            clearBorder(holder)
             pcall(function() holder.fill:SetRotation(0) end)
             holder.fill:SetTexture(gemTex)
             holder.fill:SetVertexColor(c[1], c[2], c[3], alpha)

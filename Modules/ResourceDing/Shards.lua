@@ -76,7 +76,8 @@ end
 -- Shared Soul Shard crystal widget (live nameplate HUD + Settings live preview):
 -- follows BIT.Art (Stylized 2D faceted amethyst crystal, crisp 16-bit Pixel Art crystal, or Classic diamond).
 function Addon.CreateShard(parent)
-  local shard = CreateFrame("Frame", nil, parent)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+  local shard = createOverlayFrame("Frame", nil, parent)
   shard.glow = shard:CreateTexture(nil, "BACKGROUND", nil, -1)
   shard.glow:SetPoint("CENTER", shard, "CENTER")
   shard.glow:Hide()
@@ -191,7 +192,8 @@ function Addon.RefreshShards()
   local plate = targetPlate()
   if not plate then return hide() end
   if not row then
-    row = CreateFrame("Frame", nil, UIParent)
+    local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+    row = createOverlayFrame("Frame", nil, UIParent)
     more = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     local font = (type(GameFontHighlightSmall) == "table" and type(GameFontHighlightSmall.GetFont) == "function"
       and GameFontHighlightSmall:GetFont()) or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"

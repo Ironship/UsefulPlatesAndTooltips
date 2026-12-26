@@ -302,7 +302,8 @@ function Addon.StartDots()
   local entry = playerClass and Addon.RESOURCES and Addon.RESOURCES[playerClass] or nil
   if playerClass and Addon.RESOURCES and not entry then return end
   local wantToken = entry and entry.token or nil
-  row = CreateFrame("Frame", nil, UIParent)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+  row = createOverlayFrame("Frame", nil, UIParent)
   row:Hide()
   local events = CreateFrame("Frame")
   for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "COMBO_TARGET_CHANGED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",

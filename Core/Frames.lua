@@ -322,7 +322,8 @@ local function createPickFrame()
   pickFrame:SetFrameStrata("TOOLTIP")
   pickFrame:Hide()
 
-  highlight = CreateFrame("Frame", nil, pickFrame)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+  highlight = createOverlayFrame("Frame", nil, pickFrame)
   highlight:SetFrameStrata("TOOLTIP")
   for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
     local edge = highlight:CreateTexture(nil, "OVERLAY")

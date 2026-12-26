@@ -161,6 +161,38 @@ local function clearArray(t)
   for i = #t, 1, -1 do t[i] = nil end
 end
 
+-- Opts overlay frames into UntrustedLayoutScriptExecution when the client ships Blizzard's
+-- template (Retail 12.x), so SetPoint/SetAllPoints/SetParent onto frames that carry that
+-- aspect (e.g. Platynator/CustomAuraContainer health bars) is permitted without taint errors.
+local LAYOUT_SAFE_TEMPLATE = "DisableUntrustedLayoutScriptsTemplate"
+local cachedLayoutTemplateFn, cachedLayoutTemplate = false, nil
+local function layoutSafeTemplate()
+  local getInfo = type(C_XMLUtil) == "table" and C_XMLUtil.GetTemplateInfo or nil
+  if cachedLayoutTemplateFn == getInfo then return cachedLayoutTemplate end
+  cachedLayoutTemplateFn = getInfo
+  if type(getInfo) == "function" then
+    local ok, info = pcall(getInfo, LAYOUT_SAFE_TEMPLATE)
+    cachedLayoutTemplate = (ok and not isSecret(info) and type(info) == "table") and LAYOUT_SAFE_TEMPLATE or nil
+  else
+    cachedLayoutTemplate = nil
+  end
+  return cachedLayoutTemplate
+end
+
+local function createOverlayFrame(frameType, name, parent, inherits)
+  local tmpl = layoutSafeTemplate()
+  if tmpl then
+    if type(inherits) == "string" and inherits ~= "" then
+      if not inherits:find(tmpl, 1, true) then
+        inherits = inherits .. ", " .. tmpl
+      end
+    else
+      inherits = tmpl
+    end
+  end
+  return CreateFrame(frameType, name, parent, inherits)
+end
+
 local cachedPlayerClass, cachedUnitClassFn
 local function playerClass()
   local fn = UnitClass
@@ -362,6 +394,7 @@ BIT.IsRetail = function()
 end
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod
+BIT.CreateOverlayFrame = createOverlayFrame
 BIT.InCombat = inCombat
 BIT.Clamp = clamp
 BIT.Trim = trim

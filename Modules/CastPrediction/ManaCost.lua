@@ -62,9 +62,10 @@ local function playerManaBar()
 end
 
 local function createOverlay(parent)
-  local clip = CreateFrame("Frame", nil, parent or UIParent)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+  local clip = createOverlayFrame("Frame", nil, parent or UIParent)
   clip:SetClipsChildren(true)
-  local bar = CreateFrame("StatusBar", nil, clip)
+  local bar = createOverlayFrame("StatusBar", nil, clip)
   bar:SetStatusBarTexture(WHITE)
   bar:SetStatusBarColor(COLOR[1], COLOR[2], COLOR[3], COLOR[4])
   bar:SetReverseFill(isRetail())

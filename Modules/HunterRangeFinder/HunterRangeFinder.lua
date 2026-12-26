@@ -476,8 +476,9 @@ local function hideUnseatedHud()
 end
 
 local function buildScene(parent)
-    local frame = CreateFrame("Frame", nil, parent)
-    local rail = CreateFrame("Frame", nil, frame)
+    local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+    local frame = createOverlayFrame("Frame", nil, parent)
+    local rail = createOverlayFrame("Frame", nil, frame)
     rail:SetPoint("TOP", frame, "TOP", 0, 0)
     frame.rail = rail
     local slots = {}

@@ -1449,19 +1449,21 @@ local function findById(list, id)
     return list[1]
 end
 
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+
 -- Damage retreats from the current HP edge; clipping contains overkill within the health bar.
-local markerClip = CreateFrame("Frame", nil, UIParent)
+local markerClip = createOverlayFrame("Frame", nil, UIParent)
 markerClip:SetClipsChildren(true)
 -- DoTInfo's layer scan of the target frame leaves out marks of ours that sit on the bar (see DoTInfo/Core.lua).
 BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
 BIT.OwnOverlays[markerClip] = true
-local marker = CreateFrame("StatusBar", "UsefulPlatesAndTooltips_CastPredictionMarker", markerClip)
+local marker = createOverlayFrame("StatusBar", "UsefulPlatesAndTooltips_CastPredictionMarker", markerClip)
 marker:SetStatusBarTexture(WHITE)
 marker:SetStatusBarColor(0, 0, 0, 0)
 marker:Hide()
 local span = marker:GetStatusBarTexture()
 
-local fillLayer = CreateFrame("Frame", nil, marker)
+local fillLayer = createOverlayFrame("Frame", nil, marker)
 fillLayer:SetAllPoints()
 
 local fillTex = fillLayer:CreateTexture(nil, "ARTWORK")
@@ -1490,7 +1492,7 @@ flashOut:SetOrder(2)
 
 -- The outline: four hairline edges on the span (solid only; no dash textures ship with this
 -- module). The span's length is secret-driven, so the edges are anchored to it, never sized.
-local outlineLayer = CreateFrame("Frame", nil, marker)
+local outlineLayer = createOverlayFrame("Frame", nil, marker)
 outlineLayer:SetAllPoints()
 local edges = {}
 do
@@ -1561,7 +1563,7 @@ local function applyDotKillSuppression(window, bar, icon, health, dotLethal)
     end
     local gate = window._dotGate
     if not gate then
-        gate = CreateFrame("StatusBar", nil, window)
+        gate = createOverlayFrame("StatusBar", nil, window)
         gate:SetPoint("TOPRIGHT", window, "TOPRIGHT")
         gate:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT")
         gate:SetWidth(CFG.DOT_GATE_LENGTH)
@@ -1600,10 +1602,10 @@ local function setKillValue(bar, health, minimum, window, icon, dotLethal)
         applyDotKillSuppression(window, bar, icon, health, dotLethal)
     end
 end
-local killWindow = CreateFrame("Frame", "UsefulPlatesAndTooltips_CastPredictionKill", UIParent)
+local killWindow = createOverlayFrame("Frame", "UsefulPlatesAndTooltips_CastPredictionKill", UIParent)
 killWindow:SetClipsChildren(true)
 killWindow:Hide()
-local killBar = CreateFrame("StatusBar", nil, killWindow)
+local killBar = createOverlayFrame("StatusBar", nil, killWindow)
 killBar:SetPoint("RIGHT", killWindow, "RIGHT")
 killBar:SetStatusBarTexture(WHITE)
 killBar:SetStatusBarColor(0, 0, 0, 0)
@@ -1620,7 +1622,7 @@ do
     alpha:SetSmoothing("IN_OUT")
 end
 
-local labelLayer = CreateFrame("Frame", nil, UIParent)
+local labelLayer = createOverlayFrame("Frame", nil, UIParent)
 local label = labelLayer:CreateFontString(nil, "OVERLAY")
 labelLayer:Hide()
 
@@ -2123,11 +2125,11 @@ end
 
 local function createFrameWidgets(bar)
     local w = { layerAt = -math.huge }
-    w.clip = CreateFrame("Frame", nil, UIParent)
+    w.clip = createOverlayFrame("Frame", nil, UIParent)
     w.clip:SetClipsChildren(true)
     BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
     BIT.OwnOverlays[w.clip] = true -- the layer scans of the unit frames leave our own mark out (see DoTInfo/Core.lua)
-    w.marker = CreateFrame("StatusBar", nil, w.clip)
+    w.marker = createOverlayFrame("StatusBar", nil, w.clip)
     w.marker:SetStatusBarTexture(WHITE)
     w.marker:SetStatusBarColor(0, 0, 0, 0)
     w.fill = w.marker:CreateTexture(nil, "ARTWORK")
@@ -2154,12 +2156,12 @@ local function createFrameWidgets(bar)
     edge("TOPRIGHT", "TOPRIGHT", 1)
     w.edges[4]:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
 
-    w.labelLayer = CreateFrame("Frame", nil, UIParent)
+    w.labelLayer = createOverlayFrame("Frame", nil, UIParent)
     w.label = w.labelLayer:CreateFontString(nil, "OVERLAY")
     w.labelLayer:Hide()
-    w.killWindow = CreateFrame("Frame", nil, UIParent)
+    w.killWindow = createOverlayFrame("Frame", nil, UIParent)
     w.killWindow:SetClipsChildren(true)
-    w.killBar = CreateFrame("StatusBar", nil, w.killWindow)
+    w.killBar = createOverlayFrame("StatusBar", nil, w.killWindow)
     w.killBar:SetPoint("RIGHT", w.killWindow, "RIGHT")
     w.killBar:SetStatusBarTexture(WHITE)
     w.killBar:SetStatusBarColor(0, 0, 0, 0)
@@ -2359,9 +2361,9 @@ local widgetsByPlate = {}
 local function createPlateWidgets(plate, healthBar)
     local host = BIT.Plate.WidgetHost(plate)
     local w = { plate = plate, healthBar = healthBar, host = host, signature = nil, displayDamage = 0 }
-    w.clip = CreateFrame("Frame", nil, host)
+    w.clip = createOverlayFrame("Frame", nil, host)
     w.clip:SetClipsChildren(true)
-    w.marker = CreateFrame("StatusBar", nil, w.clip)
+    w.marker = createOverlayFrame("StatusBar", nil, w.clip)
     w.marker:SetStatusBarTexture(WHITE)
     w.marker:SetStatusBarColor(0, 0, 0, 0)
     w.span = w.marker:GetStatusBarTexture()
@@ -2390,9 +2392,9 @@ local function createPlateWidgets(plate, healthBar)
     right:SetPoint("TOPRIGHT", w.span, "TOPRIGHT")
     right:SetPoint("BOTTOMRIGHT", w.span, "BOTTOMRIGHT")
     right:SetWidth(1)
-    local iconWindow = CreateFrame("Frame", nil, host)
+    local iconWindow = createOverlayFrame("Frame", nil, host)
     iconWindow:SetClipsChildren(true)
-    w.iconBar = CreateFrame("StatusBar", nil, iconWindow)
+    w.iconBar = createOverlayFrame("StatusBar", nil, iconWindow)
     w.iconBar:SetPoint("RIGHT", iconWindow, "RIGHT")
     w.iconBar:SetStatusBarTexture(WHITE)
     w.iconBar:SetStatusBarColor(0, 0, 0, 0)

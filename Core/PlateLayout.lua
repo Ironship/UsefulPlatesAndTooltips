@@ -888,7 +888,8 @@ local displayHost
 -- may reassign it, so marks hang off a frame of our own, like DoesItDie's platyTargetHost).
 function Plate.TargetDisplayHost()
   if not displayHost then
-    displayHost = CreateFrame("Frame", nil, UIParent)
+    local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+    displayHost = createOverlayFrame("Frame", nil, UIParent)
     displayHost:SetAllPoints(UIParent)
   end
   return displayHost

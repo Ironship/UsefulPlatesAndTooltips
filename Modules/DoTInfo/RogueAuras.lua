@@ -904,7 +904,7 @@ local function createNativeDamage(entry, spec, config, signature)
         container = CreateFrame("AuraContainer", nil, entry.parent, "CustomAuraContainerTemplate")
         markOwnOverlay(container)
         container:SetSize(1, 1)
-        container:SetPoint("BOTTOMLEFT", entry.bar, "TOPLEFT", 0, 4)
+        container:SetPoint("TOPLEFT", entry.parent, "TOPLEFT")
         if forever or spec.spread then
             -- The segment's frames are made right below, as children of this one: it gets the strata and the level it will
             -- keep first, or they stay at the plate's own level, under its health bar, and a segment drawn over the bar
@@ -1259,12 +1259,13 @@ local function create(parent, bar, onPlate)
         assert(type(container.AddAuraGroup) == "function" and type(container.SetUnit) == "function"
             and type(container.SetEnabled) == "function" and type(container.UpdateAllAuras) == "function")
         container:SetSize(1, 1)
-        container:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 4)
         local strata = ask(bar.GetFrameStrata, bar)
         if type(strata) == "string" then container:SetFrameStrata(strata) end
         local level = ask(bar.GetFrameLevel, bar)
         container:SetFrameLevel(type(level) == "number" and level + 5 or 200)
         -- Forever draws only the damage segments; on Retail only Rogues get the poison icon group.
+        -- AddAuraGroup applies UntrustedLayoutScriptExecution to `container`, so anchor to `bar`
+        -- afterwards (otherwise anchoring to a Platynator bar with that aspect is rejected).
         local okC, _, playerClass = pcall(UnitClass, "player")
         if not forever and okC and not secret(playerClass) and playerClass == "ROGUE" then
             container:AddAuraGroup("rogue", "HARMFUL|PLAYER", {
@@ -1273,6 +1274,9 @@ local function create(parent, bar, onPlate)
                 maxFrameCount = 8,
                 layout = { elementWidth = SIZE, elementHeight = SIZE, elementSpacing = GAP },
             })
+            container:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 4)
+        else
+            container:SetPoint("TOPLEFT", parent, "TOPLEFT")
         end
     end)
     if not ok then

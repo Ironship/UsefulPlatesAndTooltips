@@ -327,7 +327,8 @@ local function overlayFor(healthBar)
   if o then return o end
   if ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
   local ok, bar = pcall(function()
-    local b = CreateFrame("StatusBar", nil, healthBar)
+    local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+    local b = createOverlayFrame("StatusBar", nil, healthBar)
     b:SetAllPoints(healthBar)
     local level = ask(healthBar.GetFrameLevel, healthBar)
     -- type() cannot reveal a combat-secret number, so ask isSecret explicitly before + 1.

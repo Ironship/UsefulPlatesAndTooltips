@@ -19,8 +19,9 @@ local LAYER_CHECK_INTERVAL = 1
 local MAX_LEVEL = 10000
 
 local isSecret = BIT.IsSecret
+local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
 
-local host = CreateFrame("Frame", nil, UIParent)
+local host = createOverlayFrame("Frame", nil, UIParent)
 host:SetAllPoints(UIParent)
 local widgets, lastBar
 

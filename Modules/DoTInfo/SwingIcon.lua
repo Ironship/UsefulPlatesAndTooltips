@@ -54,15 +54,16 @@ end
 -- window: the skull's clipping window; bar: its invisible StatusBar (a very long bar whose fill ends at the window's right
 -- edge once the value reaches the health). Returns the object the other functions take.
 function SwingIcon.New(window, bar)
+  local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
   local o = { ranged = false }
-  o.frame = CreateFrame("Frame", nil, window)
+  o.frame = createOverlayFrame("Frame", nil, window)
   o.frame:SetAllPoints(window)
-  o.bar = CreateFrame("StatusBar", nil, o.frame)
+  o.bar = createOverlayFrame("StatusBar", nil, o.frame)
   o.bar:SetPoint("TOPLEFT", bar, "TOPLEFT")
   o.bar:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT")
   o.bar:SetStatusBarTexture(WHITE)
   o.bar:SetStatusBarColor(0, 0, 0, 0)
-  o.clip = CreateFrame("Frame", nil, o.frame)
+  o.clip = createOverlayFrame("Frame", nil, o.frame)
   o.clip:SetClipsChildren(true)
   o.clip:SetPoint("TOPLEFT", bar:GetStatusBarTexture(), "TOPRIGHT")
   o.clip:SetPoint("BOTTOMRIGHT", o.bar:GetStatusBarTexture(), "BOTTOMRIGHT")
