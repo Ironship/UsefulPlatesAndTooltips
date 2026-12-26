@@ -1076,7 +1076,7 @@ end
 ---------------------------------------------------------------------------------------------
 
 local DETECT_WIDTH = 10000 -- the bar is this wide, so a fill short of full by 0.3% is already out of the window
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local detectors = setmetatable({}, { __mode = "k" }) -- [button] = { clip, bar, glows = { blizzard, border }, on }
 
 local function detectorFor(button)

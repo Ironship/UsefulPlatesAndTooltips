@@ -24,7 +24,7 @@ local ADDON, BIT = ...
 local Looks = {}
 BIT.Looks = Looks
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local CORE_DIR = "Interface\\AddOns\\" .. (ADDON or "UsefulPlatesAndTooltips") .. "\\Core\\Textures\\"
 local FILL_DIR = CORE_DIR .. "Fill\\"
 local DOT_DIR = "Interface\\AddOns\\" .. (ADDON or "UsefulPlatesAndTooltips") .. "\\Modules\\DoTInfo\\Textures\\"

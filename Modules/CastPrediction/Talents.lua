@@ -23,10 +23,7 @@ local isSecret = BIT.IsSecret
 
 -- Same rule as SpellDamageInfo: the client test is BIT.IsRetail in Core/Init.lua (loaded
 -- first, cached there); this only forwards, so the copies cannot drift apart mid-session.
-local function isRetail()
-    return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
-end
-
+local isRetail = BIT.IsRetail or function() return false end
 Talents.IsRetail = isRetail
 
 local function spellName(spellID)

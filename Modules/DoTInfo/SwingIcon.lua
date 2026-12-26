@@ -20,7 +20,7 @@ local ns = BIT.Module("DoTInfo")
 local SwingIcon = {}
 ns.SwingIcon = SwingIcon
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local FALLBACK = "Interface\\Icons\\Ability_SteelMelee"
 
 local secret = BIT.IsSecret

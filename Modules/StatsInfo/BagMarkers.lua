@@ -62,7 +62,7 @@ local THRESHOLD = 0.05 -- the tooltip's display threshold (changesNothing in Sta
 -- "not secret" here, never as an error out of a bag handler.
 local isSecret = BIT.IsSecret
 
-local function ask(fn, ...)
+local ask = BIT.TryCall or function(fn, ...)
   if type(fn) ~= "function" then return nil end
   local ok, a, b, c, d, e, f, g = pcall(fn, ...)
   if not ok then return nil end
@@ -658,7 +658,7 @@ local function arrowTextures()
   end
   return UP_TEXTURE, DOWN_TEXTURE, false
 end
-local WHITE = "Interface\\Buttons\\WHITE8X8" -- the fallback pieces' primitive
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8" -- the fallback pieces' primitive
 local UP_R, UP_G, UP_B = 0.302, 1, 0.302
 local DOWN_R, DOWN_G, DOWN_B = 1, 0.349, 0.349
 local MARKER_W, MARKER_H = 24, 24          -- accurate size for the anchor and Baganator's layout

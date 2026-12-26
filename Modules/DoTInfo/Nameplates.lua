@@ -15,7 +15,7 @@ local ADDON_NAME, BIT = ...
 -- UsefulPlatesAndTooltips's own namespace for the module, shared by its four files.
 local ns = BIT.Module("DoTInfo")
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local MAX_PLATES = 40
 -- The 40 slots are polled on this beat so the marker follows DoT ticks and health.
 -- A tick lands once a second or slower, and the death check hides within one beat

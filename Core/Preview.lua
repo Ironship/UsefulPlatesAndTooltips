@@ -10,7 +10,7 @@ BIT.UI = BIT.UI or {}
 local P = {}
 BIT.UI.Preview = P
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 P.WHITE = WHITE
 
 function P.fontOr(name, fallback)

@@ -19,7 +19,7 @@ local _, BIT = ...
 local ns = BIT.Module and BIT.Module("SpellDamageInfo") or BIT
 local L, Estimate = ns.L, ns.Estimate
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
 local HEADER_HEIGHT = 46
 local PREVIEW_WIDTH = 290

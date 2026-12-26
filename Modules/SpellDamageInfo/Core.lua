@@ -246,9 +246,7 @@ ns.SpellCost = spellCost
 -- Retail's descriptions already hold the player's spell power and attack power in their
 -- numbers, so there the estimate and the weapon arithmetic would count them twice. The
 -- client test itself is BIT.IsRetail in Core/Init.lua (loaded first); this only forwards.
-local function isRetail()
-  return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
-end
+local isRetail = BIT.IsRetail or function() return false end
 ns.IsRetail = isRetail
 
 -- The player's combo points, as the client says: a count within its resource cap and true,

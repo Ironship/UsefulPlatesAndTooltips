@@ -12,7 +12,7 @@ local place, rangeIcon, renderRangePreview, update = core.place, core.rangeIcon,
 -- The settings tab: a live preview on the left, the settings in tabs on the right
 ---------------------------------------------------------------------------------------------
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
 local PREVIEW_TOP = 44 -- the top summary/presets strip above the two columns
 local PREVIEW_WIDTH = 290

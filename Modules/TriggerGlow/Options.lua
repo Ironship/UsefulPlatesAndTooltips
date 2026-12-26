@@ -38,9 +38,7 @@ local function note(key)
   end
 end
 
-local function isRetail()
-  return BIT.IsRetail and BIT.IsRetail()
-end
+local isRetail = BIT.IsRetail or function() return false end
 
 local function groupOn(key)
   return function(s) return s[key] ~= false end

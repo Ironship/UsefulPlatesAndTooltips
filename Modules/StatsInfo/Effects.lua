@@ -19,7 +19,7 @@ local EMPTY = {}
 
 local isSecret = BIT.IsSecret
 
-local function ask(fn, ...)
+local ask = BIT.TryCall or function(fn, ...)
   if type(fn) ~= "function" then return nil end
   local ok, a = pcall(fn, ...)
   if not ok then return nil end

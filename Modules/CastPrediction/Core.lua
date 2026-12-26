@@ -1731,7 +1731,7 @@ local function attach()
 end
 
 -- Keeps our frames above everything on the target frame; Blizzard can re-layer it at any time.
-local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
+local STRATA_RANK = BIT.STRATA_RANK or (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
 local layerCheckedAt, lastStrata, lastLevel = 0, nil, nil

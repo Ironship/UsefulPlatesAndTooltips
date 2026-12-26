@@ -13,7 +13,7 @@ local ADDON_NAME, BIT = ...
 -- UsefulPlatesAndTooltips's own namespace for the module, shared by its four files.
 local ns = BIT.Module("DoTInfo")
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local TAB_ROWS = ns.Retail and 2 or 3 -- three tabs per row; Forever has the Native auras tab as a seventh
 local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
 local HEADER_HEIGHT = 52 -- title bar: title, presets, close button

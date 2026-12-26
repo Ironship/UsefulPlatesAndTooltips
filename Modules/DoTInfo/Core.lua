@@ -3515,9 +3515,7 @@ local function attach()
     return portrait ~= nil
 end
 
-local STRATA_RANK = (BIT.Frames and BIT.Frames.STRATA_RANK) or {
-    BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
-}
+local STRATA_RANK = BIT.STRATA_RANK
 
 -- Highest strata/level of the target frame and of what is shown under it. Blizzard (Edit Mode) re-layers the target
 -- frame after addons load, so a level picked once at load ends up underneath the health bar and portrait.

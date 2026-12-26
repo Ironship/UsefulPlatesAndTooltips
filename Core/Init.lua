@@ -104,11 +104,14 @@ local function isSecret(v)
   return ok and r or false
 end
 
+local function unpackOk(ok, ...)
+  if ok then return ... end
+  return nil
+end
+
 local function tryCall(fn, ...)
   if type(fn) ~= "function" then return nil end
-  local ok, a, b = pcall(fn, ...)
-  if not ok then return nil end
-  return a, b
+  return unpackOk(pcall(fn, ...))
 end
 
 local function safeCall(fn, ...)

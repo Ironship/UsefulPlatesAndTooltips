@@ -42,7 +42,7 @@ local M = BIT.Module("StatsInfo")
 -- raising binding can never take the quest frame down with it (the rule BagMarkers.lua uses).
 local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
-local function ask(fn, ...)
+local ask = BIT.TryCall or function(fn, ...)
   if type(fn) ~= "function" then return nil end
   local ok, a, b, c, d, e, f, g = pcall(fn, ...)
   if not ok then return nil end
@@ -68,7 +68,7 @@ local function questUpTexture()
   end
   return UP_TEXTURE, false
 end
-local WHITE = "Interface\\Buttons\\WHITE8X8" -- the fallback pieces' primitive
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8" -- the fallback pieces' primitive
 local UP_R, UP_G, UP_B = 0.302, 1, 0.302
 local COIN = "Interface\\Icons\\INV_Misc_Coin_01"
 local ARROW_SIZE = 24                      -- the bag badges' corner box, drawn the same way
