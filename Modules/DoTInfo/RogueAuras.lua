@@ -12,7 +12,7 @@ local R = ns.Retail or {}
 if forever then ns.RogueNative = R end
 
 local SIZE, GAP, MAX_PLATES = 18, 2, 40
-local AURA_REFRESH_INTERVAL = 1.0
+local AURA_REFRESH_INTERVAL = 2.0
 local spellIDs = forever and {
     [2818] = true, [2819] = true, [11353] = true, [11354] = true, [25349] = true, -- Deadly Poison I-V
 } or {
@@ -808,18 +808,23 @@ end
 
 -- Shared vertical fit helper: computes top/bottom insets (visible bar inset + markerHeight/markerAnchor)
 -- and effective-scale ratio between entry.bar and geometry.
-local function barFit(entry, geometry)
-    local top, bottom = 0, 0
-    local db = ns.db
-    local heightPct = db and (entry.onPlate and db.plateMarkerHeight or db.markerHeight) or 100
-    local anchor = db and (entry.onPlate and db.plateMarkerAnchor or db.markerAnchor) or "bottom"
-    if BIT.Plate and BIT.Plate.MarkerInsets then
-        top, bottom = BIT.Plate.MarkerInsets(entry.bar, heightPct, anchor)
-    elseif forever and BIT.Plate and BIT.Plate.BarInset then
-        top, bottom = BIT.Plate.BarInset(entry.bar)
+local function barFit(entry, geometry, geom)
+    local top, bottom
+    if geom and geom.top ~= nil then
+        top, bottom = geom.top, geom.bottom
+    else
+        top, bottom = 0, 0
+        local db = ns.db
+        local heightPct = db and (entry.onPlate and db.plateMarkerHeight or db.markerHeight) or 100
+        local anchor = db and (entry.onPlate and db.plateMarkerAnchor or db.markerAnchor) or "bottom"
+        if BIT.Plate and BIT.Plate.MarkerInsets then
+            top, bottom = BIT.Plate.MarkerInsets(entry.bar, heightPct, anchor)
+        elseif forever and BIT.Plate and BIT.Plate.BarInset then
+            top, bottom = BIT.Plate.BarInset(entry.bar)
+        end
     end
-    local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
-    local ownScale = ask(geometry.GetEffectiveScale, geometry)
+    local barScale = (geom and geom.barScale) or ask(entry.bar.GetEffectiveScale, entry.bar)
+    local ownScale = (geom and geom.ownScale) or ask(geometry.GetEffectiveScale, geometry)
     local ratio = (type(barScale) == "number" and barScale > 0 and barScale < math.huge
         and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
         and (barScale / ownScale) or 1
@@ -829,8 +834,8 @@ end
 -- Lays a native segment's geometry bar over the bar the player sees: the HealthBar frame, or, where that is taller
 -- (Blizzard's Camelot frames: 3 above and 2 below its container), the container's top and bottom, plus any reduced
 -- marker height/vertical position setting. Returns the inset used, to be looked at again later.
-local function fitToBar(entry, geometry)
-    local top, bottom, ratio = barFit(entry, geometry)
+local function fitToBar(entry, geometry, geom)
+    local top, bottom, ratio = barFit(entry, geometry, geom)
     geometry:ClearAllPoints()
     if top == 0 and bottom == 0 then
         geometry:SetAllPoints(entry.bar)
@@ -1089,9 +1094,12 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
         -- Description and stats change slowly; the segment asks every refresh for every plate.
         local now = GetTime()
         local cached = spec.cached
-        if not cached or now - cached.at >= 1 then
+        if not cached then
             cached = { at = now, value = spec.size and spec.size(spec) }
             spec.cached = cached
+        elseif now - cached.at >= 1 then
+            cached.at = now
+            cached.value = spec.size and spec.size(spec)
         end
         total = cached.value
     else total = spec.size and spec.size(spec) end
@@ -1113,7 +1121,7 @@ local function nativeTotal(unit, spec, enabled, entries, entry)
     return total
 end
 
-local function updateNativeDamage(entry, unit, enabled, spec, entries)
+local function updateNativeDamage(entry, unit, enabled, spec, entries, geom)
     if not entry.natives[spec.key] and not specAvailable(spec) then return end
     if enabled then
         local signature = poisonSignature(entry, spec)
@@ -1148,6 +1156,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
     end
     local damage = entry.natives[spec.key]
     if not damage or damage.failed then return end
+    local prevTotal = damage.total
     local total = nativeTotal(unit, spec, enabled, entries, entry)
     -- On nameplates the number of a spread segment would cover the debuff icons above the bar.
     local label = not spec.stacked and not spec.gated and not (spec.spread and entry.onPlate)
@@ -1162,21 +1171,33 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries)
         end
         damage.total, damage.label = total, label
     end
+    if spec.gated then
+        if total == nil then
+            if damage.offset ~= 0 or damage.offsetTotal ~= 0 then
+                damage.base:SetValue(0)
+                damage.scale:SetValue(0)
+                damage.offset, damage.offsetTotal = 0, 0
+            end
+            return
+        elseif prevTotal == nil then
+            damage.needsRefresh = true
+        end
+    end
     if enabled then
-        local maximum = UnitHealthMax(unit)
+        local maximum = (geom and geom.maxHealth ~= nil) and geom.maxHealth or UnitHealthMax(unit)
         damage.scale:SetMinMaxValues(0, maximum)
         damage.base:SetMinMaxValues(0, maximum)
         if not damage.lane then
             -- The frame may not have been laid out when the segment was made, or markerHeight/markerAnchor changed.
-            local top, bottom, ratio = barFit(entry, damage.base)
+            local top, bottom, ratio = barFit(entry, damage.base, geom)
             if top ~= damage.insetTop or bottom ~= damage.insetBottom or ratio ~= damage.insetRatio then
-                damage.insetTop, damage.insetBottom, damage.insetRatio = fitToBar(entry, damage.base)
+                damage.insetTop, damage.insetBottom, damage.insetRatio = fitToBar(entry, damage.base, geom)
                 if spec.spread then damage.placed = nil elseif not damage.width then damage.scale:SetAllPoints(damage.base) end
             end
         end
-        local width = ask(entry.bar.GetWidth, entry.bar)
-        local barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
-        local ownScale = ask(damage.scale.GetEffectiveScale, damage.scale)
+        local width = (geom and geom.width ~= nil) and geom.width or ask(entry.bar.GetWidth, entry.bar)
+        local barScale = (geom and geom.barScale) or ask(entry.bar.GetEffectiveScale, entry.bar)
+        local ownScale = (geom and geom.ownScale) or ask(damage.scale.GetEffectiveScale, damage.scale)
         if type(width) == "number" and width > 0 and width < math.huge
             and type(barScale) == "number" and barScale > 0 and barScale < math.huge
             and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then width = width * barScale / ownScale
@@ -1279,20 +1300,29 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
     if level ~= state.level and pcall(container.SetFrameLevel, container, level) then state.level = level end
     if type(strata) == "string" and strata ~= state.strata
         and pcall(container.SetFrameStrata, container, strata) then state.strata = strata end
+    local unitChanged = false
     if enabled and state.unit ~= unit then
         if not pcall(container.SetUnit, container, unit) then return end
         state.unit = unit
+        unitChanged = true
     end
+    local enabledNow = false
     if state.enabled ~= enabled then
         if not pcall(container.SetEnabled, container, enabled) then return end
         state.enabled = enabled
+        enabledNow = enabled
     end
     local now = GetTime()
-    -- Recheck native aura state for late procs and missed incremental updates; keep its real expiry.
-    if enabled and (refresh == true or refresh == unit or (refresh == false
-        and (not state.refreshedAt or now - state.refreshedAt >= AURA_REFRESH_INTERVAL))) then
+    -- CustomAuraContainerTemplate already listens to UNIT_AURA for its bound unit; only force
+    -- UpdateAllAuras on unit/enable transitions, explicit full refreshes, newly active gated twins,
+    -- or the periodic safety sweep (skipping idle gated twins that have no active plain DoT).
+    local idleGated = state.spec and state.spec.gated and state.total == nil
+        and not unitChanged and not enabledNow and refresh ~= true
+    if enabled and not idleGated and (refresh == true or unitChanged or enabledNow or state.needsRefresh
+        or (refresh == false and (not state.refreshedAt or now - state.refreshedAt >= AURA_REFRESH_INTERVAL))) then
         pcall(container.UpdateAllAuras, container)
         state.refreshedAt = now
+        state.needsRefresh = nil
     end
     -- A protected parent can defer visibility changes until combat ends; disabling still clears auras.
     if state.shown ~= enabled then
@@ -1304,9 +1334,10 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
 end
 
 -- Forever: every UNIT_AURA of the target or a plate runs the whole update for every entry. Looks, sizes and the list of
--- plain DoTs are looked at about ten times a second per entry however many events arrive (right away when the unit,
--- the switch or a forced refresh changes); only the native refresh below follows each event.
-local HEAVY_INTERVAL = 0.09
+-- plain DoTs are looked at about four times a second per entry however many events arrive (right away when the unit,
+-- the switch or a forced refresh changes); CustomAuraContainerTemplate already listens to UNIT_AURA natively.
+local HEAVY_INTERVAL = 0.25
+local entryGeomScratch = {}
 
 -- The experiment's second row for a spec whose plain DoT the addon draws (it needs the DoT's name to find it).
 local function gatedTwin(spec)
@@ -1333,14 +1364,32 @@ local function display(entry, unit, enabled, refresh)
     local throttle = forever or allDots or (last ~= nil and last.spread == true)
     local heavy = not throttle or refresh == true or not entry.heavyAt or now - entry.heavyAt >= HEAVY_INTERVAL
         or entry.heavyEnabled ~= enabled or entry.heavyUnit ~= unit
+    if not heavy and entry.enabled == enabled and entry.unit == unit then return end
     local specs = currentSpecs(allDots)
-    local entries
+    local entries, geom
     if heavy then
         entry.heavyAt, entry.heavyEnabled, entry.heavyUnit = now, enabled, unit
-        if throttle and enabled and ns.dotBreakdownForUnit then entries = ns.dotBreakdownForUnit(unit) end
+        if enabled then
+            if throttle and ns.dotBreakdownForUnit then entries = ns.dotBreakdownForUnit(unit) end
+            geom = entryGeomScratch
+            geom.maxHealth = UnitHealthMax(unit)
+            geom.width = ask(entry.bar.GetWidth, entry.bar)
+            geom.barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
+            geom.ownScale = ask(entry.container.GetEffectiveScale, entry.container)
+            local db = ns.db
+            local heightPct = db and (entry.onPlate and db.plateMarkerHeight or db.markerHeight) or 100
+            local anchor = db and (entry.onPlate and db.plateMarkerAnchor or db.markerAnchor) or "bottom"
+            if BIT.Plate and BIT.Plate.MarkerInsets then
+                geom.top, geom.bottom = BIT.Plate.MarkerInsets(entry.bar, heightPct, anchor)
+            elseif forever and BIT.Plate and BIT.Plate.BarInset then
+                geom.top, geom.bottom = BIT.Plate.BarInset(entry.bar)
+            else
+                geom.top, geom.bottom = 0, 0
+            end
+        end
     end
     for _, spec in ipairs(heavy and specs or NO_SPECS) do
-        local ok, err = pcall(updateNativeDamage, entry, unit, enabled, spec, entries)
+        local ok, err = pcall(updateNativeDamage, entry, unit, enabled, spec, entries, geom)
         if not ok then
             local broken = entry.natives[spec.key]
             if broken then
@@ -1363,7 +1412,7 @@ local function display(entry, unit, enabled, refresh)
     if heavy and gate then
         for _, spec in ipairs(specs) do
             local twin = gatedTwin(spec)
-            if twin and not pcall(updateNativeDamage, entry, unit, enabled, twin, entries) then
+            if twin and not pcall(updateNativeDamage, entry, unit, enabled, twin, entries, geom) then
                 local broken = entry.natives[twin.key]
                 if broken then
                     broken.failed = true
@@ -1450,7 +1499,7 @@ local function update(refresh)
     end
 end
 
-local lateTry
+local lateTry, lastPeriodicUpdate
 function R.UpdateRogueAuras()
     if not started and wantGeneric() then
         local now = GetTime()
@@ -1459,6 +1508,16 @@ function R.UpdateRogueAuras()
             R.StartRogueAuras()
         end
     end
+    if not started then return end
+    if wantGeneric() then advanceGeneric() end
+    local now = GetTime()
+    local last = activeSpecs[#activeSpecs]
+    local throttle = forever or wantGeneric() or (last ~= nil and last.spread == true)
+    if throttle and not building and not rebuildGeneric and lastPeriodicUpdate
+        and now - lastPeriodicUpdate < HEAVY_INTERVAL then
+        return
+    end
+    lastPeriodicUpdate = now
     update(false)
 end
 
@@ -1587,19 +1646,64 @@ function R.StartRogueAuras()
             end
             if event == "UNIT_AURA" then
                 if secret(unit) or type(unit) ~= "string" then return end
+                local now = GetTime()
                 if unit == "target" then
-                    if targetEntry then display(targetEntry, "target", targetEntry.enabled == true, unit) end
+                    if targetEntry and targetEntry.lastAuraAt ~= now then
+                        targetEntry.lastAuraAt = now
+                        display(targetEntry, "target", targetEntry.enabled == true, false)
+                    end
                     local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
                     local entry = plate and byPlate[plate]
-                    if entry and entry.unit then display(entry, entry.unit, entry.enabled == true, entry.unit) end
+                    if entry and entry.unit and entry.lastAuraAt ~= now then
+                        entry.lastAuraAt = now
+                        display(entry, entry.unit, entry.enabled == true, false)
+                    end
                 elseif activeUnits[unit] then
                     local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
                     local entry = plate and byPlate[plate]
-                    if entry then display(entry, unit, entry.enabled == true, unit) end
-                    if targetEntry and ask(UnitIsUnit, unit, "target") == true then
-                        display(targetEntry, "target", targetEntry.enabled == true, "target")
+                    if entry and entry.lastAuraAt ~= now then
+                        entry.lastAuraAt = now
+                        display(entry, unit, entry.enabled == true, false)
+                    end
+                    if targetEntry and targetEntry.lastAuraAt ~= now and ask(UnitIsUnit, unit, "target") == true then
+                        targetEntry.lastAuraAt = now
+                        display(targetEntry, "target", targetEntry.enabled == true, false)
                     end
                 end
+                return
+            end
+            if event == "UNIT_FACTION" then
+                if secret(unit) or type(unit) ~= "string" then return end
+                if unit == "target" then
+                    update(false)
+                elseif activeUnits[unit] then
+                    local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
+                    local bar = healthBar(plate, true)
+                    if bar then
+                        local nativeOn = not forever or ns.db.nativeDots ~= false
+                        local markers = ns.db.showMarkers ~= false and nativeOn and (wantGeneric() or anySpecAvailable())
+                        local entry = byPlate[plate]
+                        if entry and entry.bar ~= bar then display(entry, nil, false); entry = nil end
+                        local plateDaylightTint = false
+                        if BIT.Plate and BIT.Plate.DaylightDotDisplay then
+                            plateDaylightTint = select(1, BIT.Plate.DaylightDotDisplay("nameplate", unit, bar)) == true
+                        end
+                        local enabled = markers and ns.db.nameplateMode ~= "off" and not plateDaylightTint and hostile(unit)
+                        if enabled and not entry then entry = create(plate, bar, true); byPlate[plate] = entry end
+                        if entry then display(entry, unit, enabled, false) end
+                    end
+                end
+                return
+            end
+            if event == "PLAYER_TARGET_CHANGED" then
+                -- CustomAuraContainerTemplate does not listen to PLAYER_TARGET_CHANGED, so refresh
+                -- only the target entry's containers instead of forcing UpdateAllAuras on every plate.
+                if targetEntry then
+                    targetEntry.heavyAt = nil
+                    targetEntry.refreshedAt = nil
+                    for _, damage in pairs(targetEntry.natives) do damage.refreshedAt = nil end
+                end
+                update(false)
                 return
             end
             if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then clearTable(failedHosts) end
@@ -1607,11 +1711,19 @@ function R.StartRogueAuras()
                 display(targetEntry, nil, false)
                 for _, entry in pairs(byPlate) do display(entry, nil, false) end
                 seedPlates()
+                update(true)
             elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
                 if secret(unit) or type(unit) ~= "string" or not unit:match("^nameplate%d+$") then return end
                 activeUnits[unit] = event == "NAME_PLATE_UNIT_ADDED" and true or nil
+                if event == "NAME_PLATE_UNIT_REMOVED" then
+                    local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
+                    local entry = plate and byPlate[plate]
+                    if entry then display(entry, nil, false) end
+                end
+                update(false)
+            else
+                update(false)
             end
-            update(true)
         end)
         if BIT.Perf then BIT.Perf.Watch(events, "OnEvent", "DoTInfo.rogue") end
     end

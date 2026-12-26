@@ -504,10 +504,16 @@ local function unitKey(unit)
     if ok and not isSecret(guid) then
         key = guid
     else
-        -- A secret action-target GUID can still identify the same mob as a readable nameplate.
-        -- Only trust the game's plain identity answer, then keep that plate's real GUID across switches.
-        -- (A nameplate token is its own plate: the loop could only find itself.)
-        if ok and isSecret(guid) and type(UnitIsUnit) == "function" and not unit:match("^nameplate%d+$") then
+        -- Resolve direct nameplate mapping in O(1) first before scanning VisibleUnits via UnitIsUnit.
+        local token = ns._plateTokenFor(unit)
+        if token then
+            local guidOK, plateGUID = pcall(UnitGUID, token)
+            if guidOK and not isSecret(plateGUID) and plateGUID then
+                key = plateGUID
+            end
+        elseif ok and isSecret(guid) and type(UnitIsUnit) == "function" and not unit:match("^nameplate%d+$") then
+            -- A secret action-target GUID can still identify the same mob as a readable nameplate.
+            -- Only trust the game's plain identity answer, then keep that plate's real GUID across switches.
             local visible = BIT.Plate and BIT.Plate.VisibleUnits
             if visible then
                 for plateUnit in pairs(visible) do
@@ -529,7 +535,6 @@ local function unitKey(unit)
             end
         end
         if not key then
-            local token = ns._plateTokenFor(unit)
             if token then
                 if warnedSecretGuid ~= "plate" then
                     warnedSecretGuid = "plate"
@@ -1282,6 +1287,7 @@ function ns.ObserveRogueAura(unit, aura, signal)
     dot.stacks = aura.stacks
     dot.auraInstanceID, dot.expiresAt = aura.auraInstanceID, expiresAt
     dotsByTarget[key][aura.name] = dot
+    if ns._invalidateBreakdown then ns._invalidateBreakdown() end
     trace(string.format("%s %s %s on %s: %.1f dmg, %.1fs remaining (%s)", aura.poison and "POISON" or "BLEED",
         previous and "REFRESH" or "APPLY", aura.name, unit, aura.total,
         expiresAt - now, aura.expirationTime and "readable expiration" or "own clock"))
@@ -1299,6 +1305,7 @@ function ns.RemoveRogueAuras(unit, seen, removed, resetReason)
             and (not resetReason or now - dot.appliedAt > CFG.TICK_MATCH_WINDOW)
         if absent or (removed and dot.auraInstanceID and removed[dot.auraInstanceID]) then
             dots[name] = nil
+            if ns._invalidateBreakdown then ns._invalidateBreakdown() end
             trace((dot.poison and "POISON" or "BLEED") .. " REMOVE " .. name .. " on " .. unit
                 .. (resetReason and (" (idle NPC; " .. resetReason .. ")") or ""))
         end
@@ -1656,6 +1663,7 @@ local function dropCastInProgress(reason)
     if not castInProgress then return end
     trace("CASTING " .. castInProgress.name .. " " .. reason .. "; estimate removed")
     castInProgress = nil
+    if ns._invalidateBreakdown then ns._invalidateBreakdown() end
 end
 
 -- UNIT_SPELLCAST_START (player). Returns the target key when a DoT now shows for the cast.
@@ -2070,15 +2078,25 @@ end
 
 local function onUnitCombat(unit, action, flag, amount, school)
     if ns.Retail then return end -- No spell/source identity: other players' damage must not teach our estimate.
-    if isSecret(action) then return end
+    if isSecret(action) or isSecret(unit) or type(unit) ~= "string" then return end
     if unit == "player" then
         return ns.ProcDots and ns.ProcDots.OnPlayerHit and ns.ProcDots.OnPlayerHit(action, school) or nil
     end
     local absorbed = action == "ABSORB"
     local avoided = AVOIDED_ACTIONS[action]
     if not avoided and action ~= "WOUND" and not absorbed then return end
+    -- Filter out friendly/raid/party/pet unit tokens BEFORE unitKey(unit) to avoid O(plates)
+    -- secret-GUID UnitIsUnit scans on every raid1..raid40 hit in boss fights.
+    if unit ~= "target" and unit ~= "focus" and unit ~= "softenemy" and unit ~= "mouseover" then
+        local visible = BIT.Plate and BIT.Plate.VisibleUnits
+        if not (visible and visible[unit]) and unit:sub(1, 9) ~= "nameplate" then return end
+    elseif unit == "focus" or unit == "mouseover" then
+        local okAtk, canAtk = pcall(UnitCanAttack, "player", unit)
+        if okAtk and not isSecret(canAtk) and canAtk == false then return end
+    end
     local key = unitKey(unit)
     if not key then return end
+    if ns._invalidateBreakdown then ns._invalidateBreakdown() end
     -- DOT-6: an absorbed tick still landed on the mob (the shield ate it),
     -- so it proves the DoT is alive and keeps its rhythm. Treat ABSORB like
     -- WOUND for matching, but never let a 0 feed tickSum/learned sizes.
@@ -2531,6 +2549,12 @@ end
 -- through damage/clock refinements and refreshes; a corrected amount must not reshuffle its neighbours.
 -- DoTs still waiting for their first tick are left out. A cast replaces the DoT it would refresh.
 ns._emptyList = {}
+ns._bdCache = {}
+ns._bdCacheCount = 0
+ns._bdGen = 0
+function ns._invalidateBreakdown()
+    ns._bdGen = ns._bdGen + 1
+end
 function ns._dotSort(a, b)
     local first, second = a.segmentOrder, b.segmentOrder
     if first.rank ~= second.rank then return first.rank < second.rank end
@@ -2562,7 +2586,22 @@ local function dotBreakdown(key)
     if (not dots or next(dots) == nil) and not castVisible and not trapPrev and not burst and not hasRemote then
         return ns._emptyList
     end
-    local list = {}
+    local cache = ns._bdCache
+    local cached = cache[key]
+    if cached and not hasRemote and cached.at == now and cached.gen == ns._bdGen then
+        return cached.list
+    end
+    if not cached then
+        if ns._bdCacheCount >= 64 then
+            wipe(cache)
+            ns._bdCacheCount = 0
+        end
+        cached = { list = {}, pool = {}, at = -1, gen = -1 }
+        cache[key] = cached
+        ns._bdCacheCount = ns._bdCacheCount + 1
+    end
+    local list, pool = cached.list, cached.pool
+    local n, p = 0, 0
     if dots then
         for name, dot in pairs(dots) do
             if dot.confirmationPending and isWaiting(dot) then
@@ -2575,9 +2614,17 @@ local function dotBreakdown(key)
                         or ((dot.predictionOnly or (dot.unsure and dot.normalTicks == 0)) and 1 or 0),
                         appliedAt = dot.appliedAt }
                 end
-                list[#list + 1] = { name = name, spellID = dot.spellID, school = dot.school, appliedAt = dot.appliedAt,
-                    expiresAt = dot.expiresAt, damage = remainingDamage(dot), familyID = dot.familyID, segmentOrder = dot.segmentOrder,
-                    refreshDue = ns._refreshDueFor(name, dot, now), stacks = dot.stacks }
+                p = p + 1
+                local e = pool[p]
+                if not e then e = {}; pool[p] = e end
+                e.name = name; e.spellID = dot.spellID; e.school = dot.school
+                e.appliedAt = dot.appliedAt; e.expiresAt = dot.expiresAt
+                e.damage = remainingDamage(dot); e.familyID = dot.familyID
+                e.segmentOrder = dot.segmentOrder
+                e.refreshDue = ns._refreshDueFor(name, dot, now); e.stacks = dot.stacks
+                e.running = nil; e.provisional = nil; e.remote = nil; e.sender = nil
+                n = n + 1
+                list[n] = e
             end
         end
     end
@@ -2585,24 +2632,46 @@ local function dotBreakdown(key)
         -- `running`: what the DoT this cast would refresh still has to deal. The cast's entry stands in for it
         -- above, so the kill check (KillCheck.lua), which leaves the cast out, counts this instead.
         local refreshed = dots and dots[cast.name]
-        list[#list + 1] = { name = cast.name, spellID = cast.spellID, school = cast.dot.school, appliedAt = cast.dot.appliedAt,
-            expiresAt = cast.dot.expiresAt,
-            running = refreshed and not isWaiting(refreshed) and remainingDamage(refreshed) or nil,
-            segmentOrder = { rank = 3, appliedAt = cast.dot.appliedAt },
-            damage = remainingDamage(cast.dot), familyID = cast.dot.familyID, provisional = true,
-            refreshDue = ns._refreshDueFor(cast.name, cast.dot, now) }
+        p = p + 1
+        local e = pool[p]
+        if not e then e = {}; pool[p] = e end
+        e.name = cast.name; e.spellID = cast.spellID; e.school = cast.dot.school
+        e.appliedAt = cast.dot.appliedAt; e.expiresAt = cast.dot.expiresAt
+        e.running = refreshed and not isWaiting(refreshed) and remainingDamage(refreshed) or nil
+        if not e._castOrder then e._castOrder = { rank = 3 } end
+        e._castOrder.appliedAt = cast.dot.appliedAt
+        e.segmentOrder = e._castOrder
+        e.damage = remainingDamage(cast.dot); e.familyID = cast.dot.familyID
+        e.provisional = true; e.refreshDue = ns._refreshDueFor(cast.name, cast.dot, now)
+        e.stacks = nil; e.remote = nil; e.sender = nil
+        n = n + 1
+        list[n] = e
     end
     if trapPrev and not isWaiting(trapPrev) and not (dots and dots[trapPrev.name]) then
-        list[#list + 1] = { name = trapPrev.name or tostring(trapPrev.spellID), spellID = trapPrev.spellID,
-            school = trapPrev.school, appliedAt = trapPrev.appliedAt, expiresAt = trapPrev.expiresAt,
-            segmentOrder = { rank = 3, appliedAt = trapPrev.appliedAt },
-            damage = remainingDamage(trapPrev), provisional = true }
+        p = p + 1
+        local e = pool[p]
+        if not e then e = {}; pool[p] = e end
+        e.name = trapPrev.name or tostring(trapPrev.spellID); e.spellID = trapPrev.spellID
+        e.school = trapPrev.school; e.appliedAt = trapPrev.appliedAt; e.expiresAt = trapPrev.expiresAt
+        if not e._castOrder then e._castOrder = { rank = 3 } end
+        e._castOrder.appliedAt = trapPrev.appliedAt
+        e.segmentOrder = e._castOrder
+        e.damage = remainingDamage(trapPrev); e.provisional = true
+        e.familyID = nil; e.running = nil; e.refreshDue = nil; e.stacks = nil; e.remote = nil; e.sender = nil
+        n = n + 1
+        list[n] = e
     end
     -- Death Mark's predicted burst (DeathMark.lua, DoesItDie PR #91).
-    if burst then list[#list + 1] = burst end
+    if burst then
+        n = n + 1
+        list[n] = burst
+    end
+    for i = #list, n + 1, -1 do list[i] = nil end
     -- Party members' DoTs on the same mob (Party.lua, DoesItDie PR #37 + #51), when enabled.
     if hasRemote then ns.party.addRemote(key, list) end
     if #list > 1 then table.sort(list, ns._dotSort) end
+    cached.at = now
+    cached.gen = ns._bdGen
     return list
 end
 ns.dotBreakdownForKey = dotBreakdown
@@ -3329,6 +3398,7 @@ local function setMarkerValue(value, scale, cumulative)
         markerShownValue = 0
     end
     remainingBar:SetValue(markerShownValue)
+    local moving = markerShownValue ~= markerValue
     for i, segment in ipairs(segments) do
         segment.target = cumulative and (cumulative[i] or value) or value
         if not db.smoothMotion then
@@ -3336,8 +3406,10 @@ local function setMarkerValue(value, scale, cumulative)
         elseif fresh then
             segment.shown = 0
         end
+        if segment.shown ~= segment.target then moving = true end
         segment.bar:SetValue(segment.shown)
     end
+    ns._animating = moving
 end
 
 local function approach(shown, target, elapsed)
@@ -4150,9 +4222,10 @@ end
 -- True when this unit is actually drawing a DoT fill. Shields ask before covering it.
 -- A tracked DoT with nothing left, a hidden marker, or a player/party frame is not a fill.
 -- The focus frame has one too (Focus.lua) unless its mode is off.
+-- Zero-allocation fast path: avoids dotBreakdown() table building and sorting at 10 Hz per plate.
 function ns.HasMarker(unit)
     if not db or type(unit) ~= "string" or db.showMarkers == false then return false end
-    local onPlate = unit:match("^nameplate%d+$") ~= nil
+    local onPlate = unit:sub(1, 9) == "nameplate" and unit:match("^nameplate%d+$") ~= nil
     if unit ~= "target" and unit ~= "focus" and not onPlate then return false end
     if unit == "target" and db.targetMarkers == false then return false end
     if unit == "focus" and db.focusMode == "off" then return false end
@@ -4161,11 +4234,34 @@ function ns.HasMarker(unit)
         local ok, dead = pcall(UnitIsDeadOrGhost, unit)
         if ok and not isSecret(dead) and dead == true then return false end
     end
-    local list = dotBreakdown(unitKey(unit))
-    if type(list) ~= "table" then return false end
-    local total = 0
-    for _, entry in ipairs(list) do total = total + (tonumber(entry.damage) or 0) end
-    return total > 0
+    local key = unitKey(unit)
+    if not key then return false end
+    local now = GetTime()
+    local dots = dotsByTarget[key]
+    if dots then
+        for _, dot in pairs(dots) do
+            if dot.confirmationPending and isWaiting(dot) then
+                dot = dot.replaced
+                if dot and now >= dot.expiresAt then dot = nil end
+            end
+            if dot and not isWaiting(dot) and remainingDamage(dot) > 0 then return true end
+        end
+    end
+    local cast = castInProgress and castInProgress.key == key and castInProgress or nil
+    if cast and not isWaiting(cast.dot) and remainingDamage(cast.dot) > 0 then return true end
+    local trapPrev = not ns.Retail and ns.ProcDots and ns.ProcDots.TrapPreviewFor and ns.ProcDots.TrapPreviewFor(key) or nil
+    if trapPrev and not isWaiting(trapPrev) and remainingDamage(trapPrev) > 0 then return true end
+    local burst = (not ns.Retail and ns.DeathMark and ns.DeathMark.Entry) and ns.DeathMark.Entry(key, now) or nil
+    if burst and (tonumber(burst.damage) or 0) > 0 then return true end
+    if ns.party and ns.party.remote and next(ns.party.remote) ~= nil then
+        local list = dotBreakdown(key)
+        if type(list) == "table" then
+            for i = 1, #list do
+                if (tonumber(list[i].damage) or 0) > 0 then return true end
+            end
+        end
+    end
+    return false
 end
 
 -- Remaining lethal DoT damage on `unit` when DoTInfo's kill icon is active for that surface
@@ -4199,6 +4295,7 @@ function ns.killIconAnchor() return skullAnchor, targetHost or healthBar, previe
 -- reset, forgotten or healed, that snapshot is as wrong as the store was: drop it so the DoT follows the store
 -- again. key nil = every DoT.
 function ns.dropSnapshots(key)
+    ns._invalidateBreakdown()
     for _, dots in pairs(dotsByTarget) do
         for _, dot in pairs(dots) do
             if dot.normalTicks == 0 and (key == nil or dot.tickKey == key) then dot.learnedAtApply = nil end
@@ -4323,6 +4420,7 @@ if not ns.Retail then
             if not db then return end
             local appliedTo = ns._onPetCast(spellID)
             if appliedTo then
+                ns._invalidateBreakdown()
                 safeRefresh()
                 if appliedTo == unitKey("target") then playFlash() end
             end
@@ -4376,6 +4474,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         ns._unitKeyMemoAt = nil
+        wipe(ns._bdCache)
+        ns._bdCacheCount = 0
+        ns._invalidateBreakdown()
         if ns._clearShieldCache then ns._clearShieldCache() end
         ns.bindTicks() -- the player's GUID may not have been readable when the addon loaded
         wipe(dotsByTarget)
@@ -4406,6 +4507,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
         if old then
             dotsByTarget[old] = nil
+            ns._invalidateBreakdown()
             ns._forgetRecipient(old)
             if castInProgress and castInProgress.key == old then dropCastInProgress("nameplate removed") end
         end
@@ -4428,6 +4530,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
             trace("PLATE " .. token .. (event == "NAME_PLATE_UNIT_REMOVED" and " removed" or " reused")
                 .. ": its DoTs were for the mob it showed before")
             dotsByTarget[old] = nil
+            ns._invalidateBreakdown()
             ns._forgetRecipient(old)
             if castInProgress and castInProgress.key == old then dropCastInProgress("nameplate removed") end
             safeRefresh()
@@ -4445,6 +4548,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
             end
         end
         dotsByTarget.target = nil -- only used when the target's GUID is secret
+        ns._invalidateBreakdown()
         if ns._absorbedAt then ns._absorbedAt.target = nil end
         if ns.Amps then ns.Amps.ClearKey("target") end
         if ns.DeathMark then ns.DeathMark.ClearKey("target") end
@@ -4470,19 +4574,24 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "UNIT_SPELLCAST_START" then
         local _, castGUID, spellID = ...
         if ns.Retail then spellID = eventSpellID(spellID, castGUID, "start") end
+        ns._invalidateBreakdown()
         if onCastStart(castGUID, spellID) then safeRefresh() end
 
     elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED"
         or event == "UNIT_SPELLCAST_INTERRUPTED" then
         local _, castGUID, spellID = ...
         if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
-        if onCastEnded(event, castGUID, spellID) then safeRefresh() end
+        if onCastEnded(event, castGUID, spellID) then
+            ns._invalidateBreakdown()
+            safeRefresh()
+        end
 
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, castGUID, spellID = ...
         if ns.Retail then spellID = eventSpellID(spellID, castGUID) end
         onCastSucceeded(castGUID, spellID)
         local appliedTo, waiting, dirty = onPlayerCast(spellID, castGUID)
+        if appliedTo or dirty then ns._invalidateBreakdown() end
         if appliedTo and ns.RogueEffects then ns.RogueEffects.AfterCast(appliedTo, spellID, unitKey) end
         if appliedTo or dirty then safeRefresh() end
         -- A DoT waiting for its first tick isn't drawn yet; it flashes when that tick lands instead.
@@ -4490,6 +4599,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_AURA" then
         if not ns.Retail and ns.ProcDots and ns.ProcDots.StartTrapPreview and ns.ProcDots.StartTrapPreview() then
+            ns._invalidateBreakdown()
             safeRefresh()
         end
 
@@ -4504,7 +4614,7 @@ end)
 
 local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
-    if db then
+    if db and ns._animating then
         if animateMarker(elapsed) then
             local rn = ns.Retail or ns.RogueNative
             if rn and rn.UpdatePoisonOffset then
@@ -4514,6 +4624,8 @@ frame:SetScript("OnUpdate", function(self, elapsed)
                     rn.UpdatePoisonOffset(TargetFrame)
                 end
             end
+        else
+            ns._animating = false
         end
     end
     sinceUpdate = sinceUpdate + elapsed

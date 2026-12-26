@@ -4,7 +4,7 @@ local ns = BIT.Module("DoTInfo")
 local E = { spells = {} }
 ns.RogueEffects = E
 local retail = ns.Retail ~= nil
-local events, status, lastScan = nil, {}, nil
+local events, status, lastScan, inCombat = nil, {}, nil, false
 local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
@@ -322,6 +322,8 @@ local function updateInner(unit, updateInfo)
 end
 
 local function update(unit, updateInfo)
+    -- WoW: Forever refuses all enemy aura reads in combat (see scan()); skip failing pcall storms.
+    if not retail and inCombat then return end
     if not plain(unit, "string") then return end
     if unit ~= "target" and unit ~= "softenemy" then
         local visible = BIT.Plate and BIT.Plate.VisibleUnits
@@ -344,11 +346,17 @@ function E.Start(unitKey)
     if events or ns.off or not ns.db then return end
     local ok, _, class = pcall(UnitClass, "player")
     if not ok or secret(class) or class ~= "ROGUE" then return end
+    inCombat = boolean(UnitAffectingCombat, "player") == true
     events = CreateFrame("Frame")
     for _, event in ipairs({ "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_ENTERING_WORLD",
-        "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_REGEN_ENABLED" }) do events:RegisterEvent(event) end
+        "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
+        events:RegisterEvent(event)
+    end
     events:SetScript("OnEvent", function(_, event, unit, updateInfo)
-        if event == "PLAYER_REGEN_ENABLED" then
+        if event == "PLAYER_REGEN_DISABLED" then
+            inCombat = true
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            inCombat = false
             lastScan = nil
             E.Refresh(unitKey) -- Nameplates can outlive the target lost on Vanish.
         elseif event == "UNIT_AURA" then update(unit, updateInfo)
@@ -357,6 +365,9 @@ function E.Start(unitKey)
         elseif event == "NAME_PLATE_UNIT_ADDED" then
             if hostile(unit) then scan(unit) end
         else
+            if event == "PLAYER_ENTERING_WORLD" then
+                inCombat = boolean(UnitAffectingCombat, "player") == true
+            end
             clearTable(status)
             if hostile("target") then scan("target") end
             if hostile("softenemy") then scan("softenemy") end

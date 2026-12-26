@@ -148,6 +148,9 @@ local overlays = setmetatable({}, { __mode = "k" })
 local function hideOverlay(o)
     if not o or not o.shown then return end
     o.shown = false
+    o.hadHot = false
+    o.labelShown = false
+    o.lblPlainAmt = nil
     pcall(o.clip.Hide, o.clip)
     if o.others then pcall(o.others.clip.Hide, o.others.clip) end
     if o.hot then pcall(o.hot.clip.Hide, o.hot.clip) end
@@ -286,7 +289,7 @@ local function overlayFor(healthBar, plate)
                     pcall(o.labelHost.SetAllPoints, o.labelHost, healthBar)
                 end
                 o.parent = parent
-                o.layoutSignature, o.layW, o.barLevel, o.barStrata = nil, nil, nil, nil
+                o.layoutSignature, o.layW, o.barLevel, o.barStrata, o.lblPos = nil, nil, nil, nil, nil
             end
         end
         return o
@@ -658,57 +661,73 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
     local secretAmount = isSec and not (hot and hot > 0)
         and (C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function")
         and (everyone or incoming) or nil
-    local shown = db().showText and ((amount and amount > 0) or secretAmount ~= nil)
-    if o.labelHost then pcall(o.labelHost.SetShown, o.labelHost, shown and true or false) end
-    o.label:SetShown(shown and true or false)
+    local shown = (db().showText and ((amount and amount > 0) or secretAmount ~= nil)) and true or false
+    if o.labelShown ~= shown then
+        if o.labelHost then pcall(o.labelHost.SetShown, o.labelHost, shown) end
+        o.label:SetShown(shown)
+        o.labelShown = shown
+        if not shown then o.lblPlainAmt = nil end
+    end
     if shown then
         styleLabel(o)
         local pos = db().textPosition or DEFAULTS.textPosition
-        local yMid = ((o.layBot or 0) - (o.layTop or 0)) * 0.5
-        o.label:ClearAllPoints()
-        if pos == "segment" then
-            local anchorBar = (hot and hot > 0 and o.hot.bar)
-                or (everyone and o.others and o.others.bar)
-                or o.bar
-            if o.vertical then
-                if o.reversed then
-                    o.label:SetPoint("TOP", anchorBar:GetStatusBarTexture(), "BOTTOM", 0, -2)
+        local layTop = o.layTop or 0
+        local layBot = o.layBot or 0
+        local layH = o.layH or 20
+        local anchorBar = (pos == "segment")
+            and ((hot and hot > 0 and o.hot.bar) or (everyone and o.others and o.others.bar) or o.bar)
+            or healthBar
+        local anchorTex = (pos == "segment") and anchorBar:GetStatusBarTexture() or healthBar
+        if o.lblPos ~= pos or o.lblAnchor ~= anchorTex or o.lblVert ~= o.vertical
+            or o.lblRev ~= o.reversed or o.lblCompact ~= o.compact or o.lblPlate ~= o.isPlate
+            or o.lblUnit ~= o.unit or o.lblTop ~= layTop or o.lblBot ~= layBot or o.lblH ~= layH then
+            local yMid = (layBot - layTop) * 0.5
+            o.label:ClearAllPoints()
+            if pos == "segment" then
+                if o.vertical then
+                    if o.reversed then
+                        o.label:SetPoint("TOP", anchorTex, "BOTTOM", 0, -2)
+                    else
+                        o.label:SetPoint("BOTTOM", anchorTex, "TOP", 0, 2)
+                    end
+                elseif o.reversed then
+                    o.label:SetPoint("RIGHT", anchorTex, "LEFT", -2, 0)
                 else
-                    o.label:SetPoint("BOTTOM", anchorBar:GetStatusBarTexture(), "TOP", 0, 2)
+                    o.label:SetPoint("LEFT", anchorTex, "RIGHT", 2, 0)
                 end
-            elseif o.reversed then
-                o.label:SetPoint("RIGHT", anchorBar:GetStatusBarTexture(), "LEFT", -2, 0)
+            elseif pos == "center" then
+                o.label:SetPoint("CENTER", healthBar, "CENTER", 0, yMid)
+            elseif pos == "left" then
+                o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
+            elseif pos == "right" then
+                o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
+            elseif pos == "above" then
+                o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 2 - layTop)
+            elseif o.vertical then
+                if o.compact then
+                    o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2)
+                elseif o.reversed then
+                    o.label:SetPoint("TOP", healthBar, "BOTTOM", 0, -4)
+                else
+                    o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 4)
+                end
+            elseif o.compact then
+                if layH >= 24 then
+                    o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2 - layTop)
+                else
+                    o.label:SetPoint("RIGHT", healthBar, "RIGHT", -3, yMid)
+                end
+            elseif o.isPlate or o.unit == "target" or o.unit == "focus" or o.unit == "nameplates" then
+                o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
             else
-                o.label:SetPoint("LEFT", anchorBar:GetStatusBarTexture(), "RIGHT", 2, 0)
+                o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
             end
-        elseif pos == "center" then
-            o.label:SetPoint("CENTER", healthBar, "CENTER", 0, yMid)
-        elseif pos == "left" then
-            o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
-        elseif pos == "right" then
-            o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
-        elseif pos == "above" then
-            o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 2 - (o.layTop or 0))
-        elseif o.vertical then
-            if o.compact then
-                o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2)
-            elseif o.reversed then
-                o.label:SetPoint("TOP", healthBar, "BOTTOM", 0, -4)
-            else
-                o.label:SetPoint("BOTTOM", healthBar, "TOP", 0, 4)
-            end
-        elseif o.compact then
-            if (o.layH or 20) >= 24 then
-                o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2 - (o.layTop or 0))
-            else
-                o.label:SetPoint("RIGHT", healthBar, "RIGHT", -3, yMid)
-            end
-        elseif o.isPlate or o.unit == "target" or o.unit == "focus" or o.unit == "nameplates" then
-            o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
-        else
-            o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
+            o.lblPos, o.lblAnchor, o.lblVert, o.lblRev = pos, anchorTex, o.vertical, o.reversed
+            o.lblCompact, o.lblPlate, o.lblUnit = o.compact, o.isPlate, o.unit
+            o.lblTop, o.lblBot, o.lblH = layTop, layBot, layH
         end
         if secretAmount ~= nil then
+            o.lblPlainAmt = nil
             -- Do not concatenate "~" in Lua: TruncateWhenZero(secret 0) yields a secret ""
             -- that Lua concatenation would turn into a stray "~" on every zero-heal bar.
             -- C_StringUtil.WrapString keeps it empty on zero and wraps nonzero numbers.
@@ -723,9 +742,14 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
             else
                 o.label:SetShown(false)
                 if o.labelHost then o.labelHost:SetShown(false) end
+                o.labelShown = false
             end
         else
-            o.label:SetText(string.format("~%d", math.floor(amount + 0.5)))
+            local rounded = math.floor(amount + 0.5)
+            if o.lblPlainAmt ~= rounded then
+                o.lblPlainAmt = rounded
+                o.label:SetText(string.format("~%d", rounded))
+            end
         end
     end
 end
@@ -804,8 +828,10 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
     o.unit = unit
     o.compact = compact and true or false
     local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
-    if not ok then
-        o.layoutSignature, o.layW = nil, nil
+    if ok then
+        o.hadHot = hot ~= nil
+    else
+        o.layoutSignature, o.layW, o.lblPos, o.lblPlainAmt = nil, nil, nil, nil
         o.shown = true
         hideOverlay(o)
         if o.lastError ~= err then
@@ -875,6 +901,27 @@ local function isFrameForbidden(frame)
     return not ok or isSecret(forbidden) or forbidden == true
 end
 
+local groupBarsScratch, groupSeenScratch, groupOutScratch = {}, {}, {}
+local groupPool, groupPoolUsed = {}, 0
+local groupBarsDirty = true
+local clearArray = BIT.ClearArray or function(t)
+    for i = #t, 1, -1 do t[i] = nil end
+end
+local clearMap = BIT.ClearMap or function(t)
+    for k in pairs(t) do t[k] = nil end
+end
+
+local function pushGroupEntry(bars, unit, bar, compact)
+    groupPoolUsed = groupPoolUsed + 1
+    local entry = groupPool[groupPoolUsed]
+    if not entry then
+        entry = {}
+        groupPool[groupPoolUsed] = entry
+    end
+    entry.unit, entry.bar, entry.compact, entry.kind = unit, bar, compact and true or false, nil
+    bars[#bars + 1] = entry
+end
+
 local function collectMember(frame, bars, compact)
     if type(frame) ~= "table" or isFrameForbidden(frame) then return end
     local unit = memberUnit(frame)
@@ -884,7 +931,7 @@ local function collectMember(frame, bars, compact)
         bar = frame.HealthBarContainer.HealthBar
     end
     if type(bar) ~= "table" then return end
-    bars[#bars + 1] = { unit = unit, bar = bar, compact = compact and true or false }
+    pushGroupEntry(bars, unit, bar, compact)
 end
 
 local function poolFrames(pool, bars, compact)
@@ -895,23 +942,18 @@ local function poolFrames(pool, bars, compact)
             local unit = memberUnit(frame)
             if unit then
                 local bar = frame.HealthBar or frame.healthBar
-                if type(bar) == "table" then bars[#bars + 1] = { unit = unit, bar = bar, compact = compact and true or false } end
+                if type(bar) == "table" then pushGroupEntry(bars, unit, bar, compact) end
             end
         end
     end
 end
 
-local groupBarsScratch, groupSeenScratch, groupOutScratch = {}, {}, {}
-local clearArray = BIT.ClearArray or function(t)
-    for i = #t, 1, -1 do t[i] = nil end
-end
-local clearMap = BIT.ClearMap or function(t)
-    for k in pairs(t) do t[k] = nil end
-end
-
 -- Classic party frames, the PartyFrame pool, the compact party/raid members and the EUI raid
 -- members: one bar is listed once no matter how many owners report it.
-local function groupBars()
+local function groupBars(useCached)
+    if useCached and not groupBarsDirty then return groupOutScratch end
+    groupBarsDirty = false
+    groupPoolUsed = 0
     local bars, seen, out = groupBarsScratch, groupSeenScratch, groupOutScratch
     clearArray(bars)
     clearMap(seen)
@@ -920,7 +962,7 @@ local function groupBars()
         local g = _G["PartyMemberFrame" .. i]
         local bar = g and (g.HealthBar or g.healthBar)
         if type(bar) ~= "table" then bar = _G["PartyMemberFrame" .. i .. "HealthBar"] end
-        if type(bar) == "table" then bars[#bars + 1] = { unit = "party" .. i, bar = bar, compact = false } end
+        if type(bar) == "table" then pushGroupEntry(bars, "party" .. i, bar, false) end
     end
     local pf = _G.PartyFrame
     if type(pf) == "table" then poolFrames(pf.PartyMemberFramePool, bars, false) end
@@ -973,8 +1015,21 @@ local function nameplateHealthBar(plate)
 end
 
 local plateOutScratch, plateSeenScratch, plateBarsSeenScratch = {}, {}, {}
+local platePool, platePoolUsed = {}, 0
+local function pushPlateEntry(out, unit, bar, plate)
+    platePoolUsed = platePoolUsed + 1
+    local entry = platePool[platePoolUsed]
+    if not entry then
+        entry = {}
+        platePool[platePoolUsed] = entry
+    end
+    entry.unit, entry.bar, entry.plate = unit, bar, plate
+    out[#out + 1] = entry
+end
+
 local function nameplateBars()
     local out, seenPlates, seenBars = plateOutScratch, plateSeenScratch, plateBarsSeenScratch
+    platePoolUsed = 0
     clearArray(out)
     clearMap(seenPlates)
     clearMap(seenBars)
@@ -990,7 +1045,7 @@ local function nameplateBars()
                         local bar = nameplateHealthBar(plate)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
-                            out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                            pushPlateEntry(out, unit, bar, plate)
                         end
                     end
                 end
@@ -1005,7 +1060,7 @@ local function nameplateBars()
                         local bar = nameplateHealthBar(plate)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
-                            out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                            pushPlateEntry(out, unit, bar, plate)
                         end
                     end
                 end
@@ -1026,7 +1081,7 @@ local function nameplateBars()
                         local bar = nameplateHealthBar(plate)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
-                            out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+                            pushPlateEntry(out, unit, bar, plate)
                         end
                     end
                 end
@@ -1039,7 +1094,7 @@ local function nameplateBars()
         local host = type(BIT.Plate.TargetDisplayHost) == "function" and BIT.Plate.TargetDisplayHost() or nil
         if type(bar) == "table" and host and not seenBars[bar] then
             seenBars[bar] = true
-            out[#out + 1] = { unit = "target", bar = bar, plate = host }
+            pushPlateEntry(out, "target", bar, host)
         end
     end
     return out
@@ -1156,12 +1211,19 @@ local function updateMana()
 end
 
 local seenScratch = {}
+local dirtyUnits = {}
+local hasDirtyUnits, hotDirty, plateDirtySweep = false, false, false
+local FULL_SWEEP_INTERVAL = 1.0
 local function anySurfaceEnabled()
     return settings and (settings.player or settings.target or settings.focus or settings.targettarget
         or settings.pet or settings.party or settings.raid or settings.nameplates)
 end
 
-local function updateAll()
+function ns.MarkHotDirty()
+    hotDirty = true
+end
+
+local function updateAll(incremental)
     if not settings then return end
     if not anySurfaceEnabled() then
         for _, o in pairs(overlays) do
@@ -1171,38 +1233,70 @@ local function updateAll()
         if ns.afterRefresh then pcall(ns.afterRefresh) end
         return
     end
+    local full = not incremental
+    if full then
+        clearMap(seenScratch)
+        groupBarsDirty = true
+    end
     local seen = seenScratch
-    for k in pairs(seen) do seen[k] = nil end
     local pBar, tBar, fBar, ttBar, petB = playerBar(), targetBar(), focusBar(), targetTargetBar(), petBar()
-    if type(pBar) == "table" then seen[pBar] = true end
+    if full and type(pBar) == "table" then seen[pBar] = true end
     updateBar("player", pBar, settings.player)
-    if type(tBar) == "table" then seen[tBar] = true end
+    if full and type(tBar) == "table" then seen[tBar] = true end
     updateBar("target", tBar, settings.target)
-    if type(fBar) == "table" then seen[fBar] = true end
+    if full and type(fBar) == "table" then seen[fBar] = true end
     updateBar("focus", fBar, settings.focus)
-    if type(ttBar) == "table" then seen[ttBar] = true end
+    if full and type(ttBar) == "table" then seen[ttBar] = true end
     updateBar("targettarget", ttBar, settings.targettarget)
-    if type(petB) == "table" then seen[petB] = true end
+    if full and type(petB) == "table" then seen[petB] = true end
     updateBar("pet", petB, settings.pet)
     if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false) then
-        for _, entry in ipairs(groupBars()) do
-            local isRaid = entry.kind == "raid" or (entry.kind == nil and entry.unit:match("^raid%d+$") ~= nil)
-            local wanted
-            if isRaid then wanted = settings.raid else wanted = settings.party end
-            if type(entry.bar) == "table" then seen[entry.bar] = true end
-            updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
+        local gBars = groupBars(not full)
+        for i = 1, #gBars do
+            local entry = gBars[i]
+            local isRaid = entry.kind == "raid" or (entry.kind == nil and entry.unit:sub(1, 4) == "raid")
+            local wanted = isRaid and settings.raid or settings.party
+            if full then
+                if type(entry.bar) == "table" then seen[entry.bar] = true end
+                updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
+            else
+                local o = overlays[entry.bar]
+                if dirtyUnits[entry.unit] or (o and o.hadHot) then
+                    updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
+                end
+            end
         end
     end
     if settings.nameplates then
-        for _, entry in ipairs(nameplateBars()) do
-            if type(entry.bar) == "table" then seen[entry.bar] = true end
-            updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+        if full or plateDirtySweep then
+            local pBars = nameplateBars()
+            for i = 1, #pBars do
+                local entry = pBars[i]
+                if full and type(entry.bar) == "table" then seen[entry.bar] = true end
+                updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+            end
+            plateDirtySweep = false
+        elseif hasDirtyUnits or (ns.Hots and ns.Hots.HasAnyActive()) then
+            local pBars = nameplateBars()
+            for i = 1, #pBars do
+                local entry = pBars[i]
+                local o = overlays[entry.bar]
+                if dirtyUnits[entry.unit] or (o and o.hadHot) then
+                    updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+                end
+            end
         end
     end
-    -- Replaced primary bars, departed group bars and hidden nameplates must all leave the display.
-    -- (the settings window's sample bar is not one of them: its overlay belongs to the preview, which draws and hides it itself)
-    for healthBar, o in pairs(overlays) do
-        if not seen[healthBar] and not o.sample then hideOverlay(o) end
+    if hasDirtyUnits then
+        clearMap(dirtyUnits)
+        hasDirtyUnits = false
+    end
+    if full then
+        -- Replaced primary bars, departed group bars and hidden nameplates must all leave the display.
+        -- (the settings window's sample bar is not one of them: its overlay belongs to the preview, which draws and hides it itself)
+        for healthBar, o in pairs(overlays) do
+            if not seen[healthBar] and not o.sample then hideOverlay(o) end
+        end
     end
     local okMana, errMana = pcall(updateMana)
     if not okMana then
@@ -1270,32 +1364,42 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             local bar = nameplateHealthBar(plate)
             if bar then hideOverlay(overlays[bar]) end
         end
-        if settings.nameplates then platesDirty = true end
+        if settings.nameplates then platesDirty = true; plateDirtySweep = true end
         return
     end
     if event == "NAME_PLATE_UNIT_ADDED" then
-        if settings.nameplates then platesDirty = true end
+        if settings.nameplates then platesDirty = true; plateDirtySweep = true end
         return
     end
     if UNIT_EVENTS[event] then
+        if not isSecret(arg1) and type(arg1) == "string" and arg1 ~= "" then
+            dirtyUnits[arg1] = true
+            hasDirtyUnits = true
+        end
         if ns.onHealPredictionEvent then
             ns.onHealPredictionEvent(arg1)
         end
         return
     end
+    if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        groupBarsDirty = true
+    end
     -- World, group, target or focus changes.
-    updateAll()
+    updateAll(false)
 end)
 
--- Periodic updates also advance HoTs and discover late or replaced frames.
-local sinceUpdate = 0
+-- Periodic updates advance HoTs, flush dirty incoming-heal units, and run a 1s discovery sweep.
+local sinceUpdate, sinceFull = 0, 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
     sinceUpdate = sinceUpdate + elapsed
-    if sinceUpdate < UPDATE_INTERVAL and not (platesDirty and sinceUpdate >= 0.05) then return end
-    sinceUpdate, platesDirty = 0, false
+    sinceFull = sinceFull + elapsed
+    if sinceUpdate < UPDATE_INTERVAL and not ((platesDirty or hasDirtyUnits) and sinceUpdate >= 0.05) then return end
+    local doFull = sinceFull >= FULL_SWEEP_INTERVAL or hotDirty
+    sinceUpdate, platesDirty, hotDirty = 0, false, false
+    if doFull then sinceFull = 0 end
     if not anySurfaceEnabled() then return end
-    local ok, err = pcall(updateAll)
+    local ok, err = pcall(updateAll, not doFull)
     if not ok and not warned then
         warned = true
         print("Update error (logged once): " .. tostring(err))

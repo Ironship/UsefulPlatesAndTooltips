@@ -295,18 +295,36 @@ end
 -- strata of the game's unit frames, and a level above the game's target frame (500 and what hangs under it).
 local LAYER = { over = 50, fallbackLevel = 600, fallbackStrata = "LOW", maxLevel = 10000 }
 
+local lastIconState, lastIconArt, lastIconPlate, lastIconSize, lastIconPos, lastIconOX, lastIconOY
+local lastIconParent, lastIconAnchor, lastIconPad, lastIconStrata, lastIconLevel
+
+local function clearPlacementCache()
+  iconPlate = nil
+  lastIconState, lastIconArt, lastIconPlate = nil, nil, nil
+  lastIconParent, lastIconAnchor, lastIconPos, lastIconOX, lastIconOY, lastIconPad = nil, nil, nil, nil, nil, nil
+  lastIconStrata, lastIconLevel = nil, nil
+end
+
 local function sitOver(anchor)
   local strata = ask(anchor.GetFrameStrata, anchor)
   local level = ask(anchor.GetFrameLevel, anchor)
-  icon:SetFrameStrata(type(strata) == "string" and strata or LAYER.fallbackStrata)
-  icon:SetFrameLevel(type(level) == "number" and math.min(level + LAYER.over, LAYER.maxLevel) or LAYER.fallbackLevel)
+  local targetStrata = type(strata) == "string" and strata or LAYER.fallbackStrata
+  local targetLevel = type(level) == "number" and math.min(level + LAYER.over, LAYER.maxLevel) or LAYER.fallbackLevel
+  if lastIconStrata ~= targetStrata then
+    icon:SetFrameStrata(targetStrata)
+    lastIconStrata = targetStrata
+  end
+  if lastIconLevel ~= targetLevel then
+    icon:SetFrameLevel(targetLevel)
+    lastIconLevel = targetLevel
+  end
 end
 
-local function anchorOnPlate(mark, plate, bar)
+local function plateAnchorParams(plate, bar)
   local pos = settings.position or "right"
   local ox = tonumber(settings.offsetX) or 0
   local oy = tonumber(settings.offset) or 0
-  local host = bar or plate
+  local pad = 0
   if pos == "above" then
     if plate and BIT.Plate and type(BIT.Plate.HunterOwnsNameplate) == "function"
       and BIT.Plate.HunterOwnsNameplate(plate) then
@@ -318,52 +336,69 @@ local function anchorOnPlate(mark, plate, bar)
       local minAbove = math.max(0, -(tonumber(hunterOffset) or -52) + labelAbove - barH) + 6
       if oy < minAbove then oy = minAbove end
     end
+  elseif pos == "right" then
+    pad = (BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
+      and BIT.Plate.RightEdgeOffset(plate, bar) or 4
+    if plate and BIT.Plate and type(BIT.Plate.ExecuteShownOnPlate) == "function" then
+      local execShown, execSize = BIT.Plate.ExecuteShownOnPlate(plate)
+      if execShown then pad = pad + execSize + 4 end
+    end
+  end
+  return pos, ox, oy, pad
+end
+
+local function anchorOnPlate(mark, plate, bar, pos, ox, oy, pad)
+  if pos == nil then pos, ox, oy, pad = plateAnchorParams(plate, bar) end
+  local host = bar or plate
+  if pos == "above" then
     mark:SetPoint("BOTTOM", host, "TOP", ox, oy)
   elseif pos == "below" then
     mark:SetPoint("TOP", host, "BOTTOM", ox, -4 + oy)
   elseif pos == "left" then
     mark:SetPoint("RIGHT", host, "LEFT", -4 + ox, oy)
   else
-    local pad = (BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
-      and BIT.Plate.RightEdgeOffset(plate, bar) or 4
-    if plate and BIT.Plate and type(BIT.Plate.ExecuteShownOnPlate) == "function" then
-      local execShown, execSize = BIT.Plate.ExecuteShownOnPlate(plate)
-      if execShown then pad = pad + execSize + 4 end
-    end
     mark:SetPoint("LEFT", host, "RIGHT", pad + ox, oy)
   end
 end
 
 local function place(plate)
-  icon:ClearAllPoints()
   local beside = settings.frameFirst and shownTargetFrame()
-  local anchor
+  local parent, anchor, pos, ox, oy, pad
   if beside then
     iconPlate = nil
-    icon:SetParent(UIParent)
-    icon:SetPoint("LEFT", beside, "RIGHT", 2, 8)
-    anchor = beside
+    parent, anchor, pos, ox, oy, pad = UIParent, beside, "beside", 2, 8, 0
   elseif plate then
     local bar = BIT.Plate.HealthBar(plate)
     if not bar then iconPlate = nil; return false end
     iconPlate = plate
-    local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
-    icon:SetParent(host)
-    anchorOnPlate(icon, plate, bar)
+    parent = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
     anchor = bar
+    pos, ox, oy, pad = plateAnchorParams(plate, bar)
   else
     local frame = BIT.Plate.UnitFrame("target")
     if not (settings.besideFrame and type(frame) == "table") then iconPlate = nil; return false end
     iconPlate = nil
-    icon:SetParent(UIParent)
-    icon:SetPoint("LEFT", frame, "RIGHT", 2, 8)
-    anchor = frame
+    parent, anchor, pos, ox, oy, pad = UIParent, frame, "frame", 2, 8, 0
+  end
+  if lastIconParent ~= parent or lastIconAnchor ~= anchor or lastIconPlate ~= iconPlate
+    or lastIconPos ~= pos or lastIconOX ~= ox or lastIconOY ~= oy or lastIconPad ~= pad then
+    icon:ClearAllPoints()
+    if lastIconParent ~= parent then
+      icon:SetParent(parent)
+      lastIconStrata, lastIconLevel = nil, nil
+    end
+    if pos == "beside" or pos == "frame" then
+      icon:SetPoint("LEFT", anchor, "RIGHT", ox, oy)
+    else
+      anchorOnPlate(icon, plate, anchor, pos, ox, oy, pad)
+    end
+    lastIconParent, lastIconAnchor, lastIconPlate = parent, anchor, iconPlate
+    lastIconPos, lastIconOX, lastIconOY, lastIconPad = pos, ox, oy, pad
   end
   sitOver(anchor)
   return true
 end
 
-local lastIconState, lastIconArt, lastIconPlate, lastIconSize, lastIconPos, lastIconOX, lastIconOY
 local function update()
   if not icon then return end
   local state = M.Check()
@@ -371,21 +406,20 @@ local function update()
   if not want then
     if lastIconState ~= nil then
       icon:Hide()
-      iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
+      clearPlacementCache()
     end
     return
   end
   local plate = targetPlate()
   if not place(plate) then
     icon:Hide()
-    iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
+    clearPlacementCache()
     return
   end
   if lastIconSize ~= settings.size then
     icon:SetSize(settings.size, settings.size)
     lastIconSize = settings.size
   end
-  lastIconPlate = plate
   local art = BIT.Art and BIT.Art.Get and BIT.Art.Get() or nil
   if state ~= lastIconState or art ~= lastIconArt then
     icon.texture:SetTexture(rangeIcon(state))
@@ -395,6 +429,8 @@ local function update()
   M.shown = state
 end
 M.Update = update
+
+local euiButtonsDirty = true
 
 local function start()
   icon = CreateFrame("Frame", nil, UIParent)
@@ -409,15 +445,21 @@ local function start()
     if since < UPDATE_INTERVAL then return end
     since = 0
     update()
-    refreshEuiDimming()
+    refreshEuiDimming(false)
     syncRange(false)
   end)
   driver:RegisterEvent("PLAYER_TARGET_CHANGED")
   driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   driver:RegisterEvent("SPELLS_CHANGED")
+  driver:RegisterEvent("PLAYER_ENTERING_WORLD")
+  driver:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
   pcall(driver.RegisterEvent, driver, "UPDATE_SHAPESHIFT_FORM")
   driver:SetScript("OnEvent", function(_, event, unit)
+    if event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+      euiButtonsDirty = true
+      if event == "ACTIONBAR_SLOT_CHANGED" then return end
+    end
     if event == "SPELLS_CHANGED" or event == "UPDATE_SHAPESHIFT_FORM" then
       cachedMeasures, cachedMeasuresAt = nil, nil
       if event == "SPELLS_CHANGED" then
@@ -432,16 +474,16 @@ local function start()
         and iconPlate and ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit) == iconPlate then
         icon:Hide()
         icon:SetParent(UIParent)
-        iconPlate, lastIconState, lastIconArt, lastIconPlate = nil, nil, nil, nil
+        clearPlacementCache()
       end
       return
     end
     if event == "PLAYER_TARGET_CHANGED" then
-      refreshEuiDimming()
+      refreshEuiDimming(true)
       syncRange(true)
       -- the OnUpdate runs only while there is a target
       driver:SetShown(ask(UnitExists, "target") == true)
-    elseif event == "NAME_PLATE_UNIT_ADDED" then
+    elseif event == "NAME_PLATE_UNIT_ADDED" or event == "PLAYER_ENTERING_WORLD" then
       driver:SetShown(ask(UnitExists, "target") == true)
     end
     update()
@@ -511,38 +553,60 @@ local function euiState(texture)
   return state
 end
 
-refreshEuiDimming = function()
+local euiButtons = {}
+local euiDimmedAt, euiScannedAt = 0, -100
+local EUI_DIM_INTERVAL, EUI_SCAN_INTERVAL = 0.2, 5.0
+
+local function scanEuiButtons(now)
+  euiButtonsDirty = false
+  euiScannedAt = now
+  local n = 0
+  for i = 1, 180 do
+    local button = _G[EAB_NAMES[i]]
+    if type(button) == "table" then
+      n = n + 1
+      euiButtons[n] = button
+    end
+  end
+  for i = #euiButtons, n + 1, -1 do euiButtons[i] = nil end
+end
+
+refreshEuiDimming = function(force)
   if not running or type(EllesmereUI) ~= "table" then return end
+  local now = GetTime()
+  if not force and now - euiDimmedAt < EUI_DIM_INTERVAL then return end
+  euiDimmedAt = now
+  if euiButtonsDirty or now - euiScannedAt >= EUI_SCAN_INTERVAL then
+    scanEuiButtons(now)
+  end
   for _, state in pairs(euiDimmed) do state.current = false end
   local hasTarget = settings.dimIcons and ask(UnitExists, "target") == true
     and ask(UnitIsDeadOrGhost, "target") ~= true
   local rangeQuery = C_ActionBar and C_ActionBar.IsActionInRange or IsActionInRange
-  for i = 1, 180 do
-    local button = _G[EAB_NAMES[i]]
-    if type(button) == "table" then
-      local texture = button.icon or button.Icon
-      local state = euiDimmed[button]
-      if state and state.icon ~= texture then
-        state.active = false
-        paintEui(state)
-        euiDimmed[button], state = nil, nil
+  for i = 1, #euiButtons do
+    local button = euiButtons[i]
+    local texture = button.icon or button.Icon
+    local state = euiDimmed[button]
+    if state and state.icon ~= texture then
+      state.active = false
+      paintEui(state)
+      euiDimmed[button], state = nil, nil
+    end
+    local out = false
+    if hasTarget and ask(button.IsVisible, button) == true then
+      local slot = ask(button.GetAttribute, button, "action")
+      if type(slot) == "number" and slot > 0 then
+        local inRange = ask(rangeQuery, slot)
+        out = inRange == false or inRange == 0
       end
-      local out = false
-      if hasTarget and ask(button.IsVisible, button) == true then
-        local slot = ask(button.GetAttribute, button, "action")
-        if type(slot) == "number" and slot > 0 then
-          local inRange = ask(rangeQuery, slot)
-          out = inRange == false or inRange == 0
-        end
-      end
-      if not state and out and type(texture) == "table" then
-        state = euiState(texture)
-        euiDimmed[button] = state
-      end
-      if state then
-        state.current = true
-        if state.active ~= out then state.active = out; paintEui(state) end
-      end
+    end
+    if not state and out and type(texture) == "table" then
+      state = euiState(texture)
+      euiDimmed[button] = state
+    end
+    if state then
+      state.current = true
+      if state.active ~= out then state.active = out; paintEui(state) end
     end
   end
   for button, state in pairs(euiDimmed) do

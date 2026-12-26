@@ -107,8 +107,18 @@ local function positiveGeometry(value)
     return not isSecret(value) and type(value) == "number" and value > 0 and value < math.huge
 end
 
-local function fitMarker(w)
+local FIT_TTL = 0.5
+local function fitMarker(w, force)
     local bar = w.healthBar
+    local db = ns.db
+    local heightPct = db and db.plateMarkerHeight or 100
+    local anchor = db and db.plateMarkerAnchor or "bottom"
+    local now = type(GetTime) == "function" and GetTime() or nil
+    if not force and now and w.geometryBar == bar and w.fitHeightPct == heightPct and w.fitAnchor == anchor
+        and w.fitAt and (now - w.fitAt) < FIT_TTL then
+        return
+    end
+    w.fitAt, w.fitHeightPct, w.fitAnchor = now, heightPct, anchor
     local ok, width, height = pcall(bar.GetSize, bar)
     local barOK, barScale = pcall(bar.GetEffectiveScale, bar)
     local ownOK, ownScale = pcall(w.marker.GetEffectiveScale, w.marker)
@@ -117,9 +127,8 @@ local function fitMarker(w)
         -- the visible bar, where it is smaller than the HealthBar frame (Blizzard's Camelot frames; 0, 0 anywhere else),
         -- plus any reduced marker height / vertical position setting.
         local top, bottom = 0, 0
-        local db = ns.db
         if BIT.Plate.MarkerInsets then
-            top, bottom = BIT.Plate.MarkerInsets(bar, db and db.plateMarkerHeight, db and db.plateMarkerAnchor)
+            top, bottom = BIT.Plate.MarkerInsets(bar, heightPct, anchor)
         elseif BIT.Plate.BarInset then
             top, bottom = BIT.Plate.BarInset(bar)
         end
@@ -491,7 +500,7 @@ local function widgetsFor(plate, healthBar, hangOn)
         -- health bar object. Reuse the single widget set and re-anchor it
         -- instead of building a second set and leaking the first.
         w.healthBar = healthBar
-        fitMarker(w)
+        fitMarker(w, true)
         -- the icon is anchored to w.healthBar in applyStyle, which exits
         -- early when the style signature is unchanged: force it to re-run
         -- so the icon follows the marker to the new bar.

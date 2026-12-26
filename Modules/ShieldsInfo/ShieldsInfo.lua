@@ -28,9 +28,11 @@ local UPDATE_INTERVAL = 0.2
 -- Unit events are registered unfiltered because RegisterUnitEvent takes at most two unit
 -- tokens; onEvent checks each event's unit against this set.
 local WATCHED_UNITS = {
-  player = true, target = true, focus = true,
+  player = true, target = true, focus = true, targettarget = true,
   party1 = true, party2 = true, party3 = true, party4 = true,
 }
+for i = 1, 40 do WATCHED_UNITS["raid" .. i] = true end
+for i = 1, 5 do WATCHED_UNITS["arena" .. i] = true end
 
 local DEFAULTS = {
   player = true,      -- the player frame
@@ -445,25 +447,34 @@ local function syncBarLayer(o, healthBar, isPlate, edge)
   end
 end
 
+local DIR_CACHE_TTL = 1.0
+
 local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
-  -- EUI can change fill direction on the same bar when its profile changes.
-  local orientation = ask(healthBar.GetOrientation, healthBar)
-  if isSecret(orientation) or (orientation ~= "VERTICAL" and orientation ~= "HORIZONTAL") then
-    orientation = "HORIZONTAL"
-  end
-  local rawRev = ask(healthBar.GetReverseFill, healthBar)
-  local reverse
-  if orientation == "VERTICAL" and (isSecret(rawRev) or type(rawRev) ~= "boolean") then
-    reverse = true
-  elseif BIT.Plate and type(BIT.Plate.FillsReversed) == "function" then
-    reverse = BIT.Plate.FillsReversed(healthBar)
+  -- EUI can change fill direction on the same bar when its profile changes; cache for 1s or until styleRev changes.
+  local now = GetTime()
+  local orientation, reverse
+  if o.dirCheckedAt and o.dirStyleRev == styleRev and (now - o.dirCheckedAt) < DIR_CACHE_TTL then
+    orientation, reverse = o.orientation, o.reverse
   else
-    reverse = not isSecret(rawRev) and rawRev == true
+    orientation = ask(healthBar.GetOrientation, healthBar)
+    if isSecret(orientation) or (orientation ~= "VERTICAL" and orientation ~= "HORIZONTAL") then
+      orientation = "HORIZONTAL"
+    end
+    local rawRev = ask(healthBar.GetReverseFill, healthBar)
+    if orientation == "VERTICAL" and (isSecret(rawRev) or type(rawRev) ~= "boolean") then
+      reverse = true
+    elseif BIT.Plate and type(BIT.Plate.FillsReversed) == "function" then
+      reverse = BIT.Plate.FillsReversed(healthBar)
+    else
+      reverse = not isSecret(rawRev) and rawRev == true
+    end
+    if o.orientation ~= orientation then o.bar:SetOrientation(orientation); o.orientation = orientation end
+    if o.reverse ~= reverse then o.bar:SetReverseFill(reverse); o.reverse = reverse end
+    o.dirCheckedAt, o.dirStyleRev = now, styleRev
   end
-  if o.orientation ~= orientation then o.bar:SetOrientation(orientation); o.orientation = orientation end
-  if o.reverse ~= reverse then o.bar:SetReverseFill(reverse); o.reverse = reverse end
   local isPlate = type(plate) == "table" or o.plate == true
-  local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(unit)
+  local dotOn = (isPlate or unit == "target" or unit == "focus")
+    and BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(unit)
   local castOn = isPlate and BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
     and BIT.Plate.CastOnUnit(unit, plate, healthBar)
   local edge = (dotOn == true) or (castOn == true)
@@ -618,12 +629,25 @@ local function memberUnit(frame)
   if not isSecret(unit) and type(unit) == "string" then return unit end
 end
 
+local partyPool, partyPoolUsed = {}, 0
+local partyBarsDirty = true
+local function pushPartyEntry(bars, unit, bar)
+  partyPoolUsed = partyPoolUsed + 1
+  local entry = partyPool[partyPoolUsed]
+  if not entry then
+    entry = {}
+    partyPool[partyPoolUsed] = entry
+  end
+  entry.unit, entry.bar, entry.kind = unit, bar, nil
+  bars[#bars + 1] = entry
+end
+
 -- One member frame into the bars list when it carries a unit and a health bar.
 local function collectMember(f, bars)
   if type(f) == "table" then
     local unit = memberUnit(f)
     local bar = partyBarOf(f)
-    if unit and bar then bars[#bars + 1] = { unit = unit, bar = bar } end
+    if unit and bar then pushPartyEntry(bars, unit, bar) end
   end
 end
 
@@ -705,7 +729,8 @@ end
 -- uses. A lone PartyMemberFrameNHealthBar global (the frame object itself gone)
 -- still draws. One bar is listed once no matter how many owners report it.
 local partyBarsScratch, partyOutScratch, partyDedupScratch = {}, {}, {}
-local plateOutScratch = {}
+local plateOutScratch, plateSeenScratch = {}, {}
+local platePool, platePoolUsed = {}, 0
 local clearArray = BIT.ClearArray or function(t)
   for i = #t, 1, -1 do t[i] = nil end
 end
@@ -713,7 +738,21 @@ local clearMap = BIT.ClearMap or function(t)
   for k in pairs(t) do t[k] = nil end
 end
 
-local function partyBars()
+local function pushPlateEntry(out, unit, bar, plate)
+  platePoolUsed = platePoolUsed + 1
+  local entry = platePool[platePoolUsed]
+  if not entry then
+    entry = {}
+    platePool[platePoolUsed] = entry
+  end
+  entry.unit, entry.bar, entry.plate = unit, bar, plate
+  out[#out + 1] = entry
+end
+
+local function partyBars(useCached)
+  if useCached and not partyBarsDirty then return partyOutScratch end
+  partyBarsDirty = false
+  partyPoolUsed = 0
   clearArray(partyBarsScratch)
   clearArray(partyOutScratch)
   clearMap(partyDedupScratch)
@@ -726,7 +765,7 @@ local function partyBars()
       if type(g) == "table" then bar = g end
     end
     if type(bar) == "table" then
-      bars[#bars + 1] = { unit = "party" .. i, bar = bar }
+      pushPartyEntry(bars, "party" .. i, bar)
     end
   end
   local pf = _G.PartyFrame
@@ -762,22 +801,42 @@ end
 
 -- Every nameplate the client hands out, with its health bar; protected plates are skipped.
 local function nameplateBars()
-  local out = plateOutScratch
+  local out, seenBars = plateOutScratch, plateSeenScratch
+  platePoolUsed = 0
   clearArray(out)
-  if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlates) ~= "function" then return out end
-  local ok, list = pcall(C_NamePlate.GetNamePlates)
-  if not ok or type(list) ~= "table" then return out end
-  for _, plate in ipairs(list) do
-    if usableBar(plate) then
-      local unit = plate.namePlateUnitToken
-      if isSecret(unit) or type(unit) ~= "string" then
-        local uf = plate.UnitFrame
-        unit = type(uf) == "table" and uf.unit or nil
+  clearMap(seenBars)
+  if type(C_NamePlate) ~= "table" then return out end
+  local visible = BIT.Plate and BIT.Plate.VisibleUnits or nil
+  if visible and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+    for unit in pairs(visible) do
+      if type(UnitExists) ~= "function" or plainAsk(UnitExists, unit) == true then
+        local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
+        if usableBar(plate) then
+          local bar = nameplateHealthBar(plate)
+          if type(bar) == "table" and not seenBars[bar] then
+            seenBars[bar] = true
+            pushPlateEntry(out, unit, bar, plate)
+          end
+        end
       end
-      if not isSecret(unit) and type(unit) == "string" then
-        local bar = nameplateHealthBar(plate)
-        if type(bar) == "table" then
-          out[#out + 1] = { unit = unit, bar = bar, plate = plate }
+    end
+  elseif type(C_NamePlate.GetNamePlates) == "function" then
+    local ok, list = pcall(C_NamePlate.GetNamePlates)
+    if ok and type(list) == "table" then
+      for _, plate in ipairs(list) do
+        if usableBar(plate) then
+          local unit = plate.namePlateUnitToken
+          if isSecret(unit) or type(unit) ~= "string" then
+            local uf = plate.UnitFrame
+            unit = type(uf) == "table" and uf.unit or nil
+          end
+          if not isSecret(unit) and type(unit) == "string" then
+            local bar = nameplateHealthBar(plate)
+            if type(bar) == "table" and not seenBars[bar] then
+              seenBars[bar] = true
+              pushPlateEntry(out, unit, bar, plate)
+            end
+          end
         end
       end
     end
@@ -785,57 +844,145 @@ local function nameplateBars()
   -- Platynator's fixed target display (DoesItDie 6101b81): the absorb overlay on its bar too.
   if BIT.Plate and type(BIT.Plate.TargetDisplayBar) == "function" then
     local bar = BIT.Plate.TargetDisplayBar()
-    if usableBar(bar) then out[#out + 1] = { unit = "target", bar = bar } end
+    if usableBar(bar) and not seenBars[bar] then
+      seenBars[bar] = true
+      pushPlateEntry(out, "target", bar, nil)
+    end
   end
   return out
 end
 
 local partySeenScratch, plateSeenScratch = {}, {}
-local function updateAll()
+local dirtyUnits = {}
+local dirtyCompactFrames = setmetatable({}, { __mode = "k" })
+local hasDirtyUnits, hasDirtyCompact, plateDirty = false, false, false
+local FULL_SWEEP_INTERVAL = 1.0
+
+local function updateAll(incremental)
   if not settings then return end
   if not (settings.player or settings.target or settings.focus or settings.targettarget
       or settings.party or settings.raid or settings.nameplates) then
     for _, o in pairs(overlays) do hideOverlay(o) end
     return
   end
-  for _, o in pairs(overlays) do o.current = false end
+  local full = not incremental
+  if full then
+    for _, o in pairs(overlays) do o.current = false end
+    partyBarsDirty = true
+  end
   local pBar, tBar, fBar, ttBar = playerBar(), targetBar(), focusBar(), targetTargetBar()
-  updateBar("player", pBar, settings.player)
-  updateBar("target", tBar, settings.target)
-  updateBar("focus", fBar, settings.focus)
-  updateBar("targettarget", ttBar, settings.targettarget)
-  if type(pBar) == "table" then local o = overlays[pBar]; if o then o.party = false end end
-  if type(tBar) == "table" then local o = overlays[tBar]; if o then o.party = false end end
-  if type(fBar) == "table" then local o = overlays[fBar]; if o then o.party = false end end
-  if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
+  if full or dirtyUnits.player then updateBar("player", pBar, settings.player) end
+  if full or dirtyUnits.target then
+    updateBar("target", tBar, settings.target)
+  elseif type(tBar) == "table" then
+    local o = overlays[tBar]
+    if o and o.shown then
+      local edge = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit("target") == true or false
+      if edge ~= o.edge then pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL") end
+    end
+  end
+  if full or dirtyUnits.focus then
+    updateBar("focus", fBar, settings.focus)
+  elseif type(fBar) == "table" then
+    local o = overlays[fBar]
+    if o and o.shown then
+      local edge = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit("focus") == true or false
+      if edge ~= o.edge then pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL") end
+    end
+  end
+  if full or dirtyUnits.targettarget then updateBar("targettarget", ttBar, settings.targettarget) end
+  if full then
+    if type(pBar) == "table" then local o = overlays[pBar]; if o then o.party = false end end
+    if type(tBar) == "table" then local o = overlays[tBar]; if o then o.party = false end end
+    if type(fBar) == "table" then local o = overlays[fBar]; if o then o.party = false end end
+    if type(ttBar) == "table" then local o = overlays[ttBar]; if o then o.party = false end end
+  end
   local partySeen = partySeenScratch
-  clearMap(partySeen)
+  if full then clearMap(partySeen) end
   if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true) or next(compactFrames) ~= nil) then
-    for _, pb in ipairs(partyBars()) do
-      partySeen[pb.bar] = true
-      updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
-      local o = overlays[pb.bar]
-      if o then o.party = true; o.plate = false end
+    if full then
+      for _, pb in ipairs(partyBars(false)) do
+        partySeen[pb.bar] = true
+        updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
+        local o = overlays[pb.bar]
+        if o then o.party = true; o.plate = false end
+      end
+    else
+      if hasDirtyCompact then
+        for frame in pairs(dirtyCompactFrames) do
+          dirtyCompactFrames[frame] = nil
+          if compactGroup(frame) then
+            local unit = memberUnit(frame)
+            local bar = partyBarOf(frame)
+            if unit and bar then
+              updateBar(unit, bar, groupEnabled(unit, nil))
+              local o = overlays[bar]
+              if o then o.party = true; o.plate = false end
+              dirtyUnits[unit] = nil
+            end
+          end
+        end
+        hasDirtyCompact = false
+      end
+      if hasDirtyUnits then
+        for _, pb in ipairs(partyBars(true)) do
+          if dirtyUnits[pb.unit] then
+            updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
+            local o = overlays[pb.bar]
+            if o then o.party = true; o.plate = false end
+          end
+        end
+      end
     end
   end
   local seen = plateSeenScratch
-  clearMap(seen)
+  if full then clearMap(seen) end
   if settings.nameplates then
-    for _, np in ipairs(nameplateBars()) do
-      seen[np.bar] = true
-      updateBar(np.unit, np.bar, settings.nameplates, np.plate)
-      local o = overlays[np.bar]
-      if o then o.plate = true; o.party = false end
+    if full or plateDirty then
+      for _, np in ipairs(nameplateBars()) do
+        if full then seen[np.bar] = true end
+        updateBar(np.unit, np.bar, settings.nameplates, np.plate)
+        local o = overlays[np.bar]
+        if o then o.plate = true; o.party = false end
+      end
+      plateDirty = false
+    else
+      for _, np in ipairs(nameplateBars()) do
+        if dirtyUnits[np.unit] then
+          updateBar(np.unit, np.bar, settings.nameplates, np.plate)
+          local o = overlays[np.bar]
+          if o then o.plate = true; o.party = false end
+        else
+          local o = overlays[np.bar]
+          if o and o.shown then
+            local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(np.unit)
+            local castOn = BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
+              and BIT.Plate.CastOnUnit(np.unit, np.plate, np.bar)
+            local edge = (dotOn == true) or (castOn == true)
+            if edge ~= o.edge then
+              pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
+              pcall(syncBarLayer, o, np.bar, true, edge)
+            end
+          end
+        end
+      end
     end
   end
-  -- plates the client has handed back (recycled or gone): their overlays leave at once
-  for bar, o in pairs(overlays) do
-    if o.plate and not seen[bar] then hideOverlay(o) end
-    if o.party and not partySeen[bar] then hideOverlay(o) end
-    if not o.current then hideOverlay(o) end
+  if hasDirtyUnits then
+    clearMap(dirtyUnits)
+    hasDirtyUnits = false
+  end
+  if full then
+    if hasDirtyCompact then clearMap(dirtyCompactFrames); hasDirtyCompact = false end
+    -- plates the client has handed back (recycled or gone): their overlays leave at once
+    for bar, o in pairs(overlays) do
+      if o.plate and not seen[bar] then hideOverlay(o) end
+      if o.party and not partySeen[bar] then hideOverlay(o) end
+      if not o.current then hideOverlay(o) end
+    end
   end
 end
-M.Update = updateAll
+M.Update = function() updateAll(false) end
 
 ---------------------------------------------------------------------------------------------
 -- The compact party/raid frames: Blizzard keeps a pool of them and updates each via the
@@ -851,7 +998,12 @@ local function compactUpdateInner(frame)
   if isSecret(frame) or type(frame) ~= "table" then return end
   if plainAsk(frame.IsForbidden, frame) == true then return end
   if not compactGroup(frame) then return end
-  compactFrames[frame] = true
+  if not compactFrames[frame] then
+    compactFrames[frame] = true
+    partyBarsDirty = true
+  end
+  dirtyCompactFrames[frame] = true
+  hasDirtyCompact = true
   dirty = true
 end
 
@@ -885,20 +1037,22 @@ local driver
 -- unit token is neither a key nor a comparison (it would raise), so it is never watched.
 local function isUnitWatched(unit)
   if type(unit) ~= "string" or isSecret(unit) then return false end
-  return WATCHED_UNITS[unit] == true
+  if WATCHED_UNITS[unit] == true then return true end
+  local visible = BIT.Plate and BIT.Plate.VisibleUnits
+  return visible and visible[unit] == true or false
 end
 
 local UNIT_EVENTS = { UNIT_ABSORB_AMOUNT_CHANGED = true, UNIT_MAXHEALTH = true }
 
--- Unit and nameplate bursts only mark the bars dirty; the driver's next frame at least
--- EVENT_GAP after the last pass runs updateAll(), capping refreshes at 10 Hz.
+-- Unit and nameplate bursts only mark the affected units dirty; the driver's next frame at least
+-- EVENT_GAP after the last pass runs an incremental update, with a full sweep every 1s.
 local EVENT_GAP = 0.1
 
 local function onEvent(_, event, arg1)
   if event == "PLAYER_LOGIN" then
     attachCompactHooks()
   elseif event == "NAME_PLATE_UNIT_ADDED" then
-    if settings and settings.nameplates then dirty = true end
+    if settings and settings.nameplates then plateDirty = true; dirty = true end
     return
   elseif event == "NAME_PLATE_UNIT_REMOVED" then
     -- the client may still answer this unit's plate during the event: never leave a stale
@@ -912,13 +1066,20 @@ local function onEvent(_, event, arg1)
         if o then hideOverlay(o); cleared = true end
       end
     end
-    if not cleared and settings and settings.nameplates then dirty = true end
+    if not cleared and settings and settings.nameplates then plateDirty = true; dirty = true end
     return
   elseif UNIT_EVENTS[event] then
-    if isUnitWatched(arg1) then dirty = true end
+    if isUnitWatched(arg1) then
+      dirtyUnits[arg1] = true
+      hasDirtyUnits = true
+      dirty = true
+    end
     return
   end
-  updateAll()
+  if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+    partyBarsDirty = true
+  end
+  updateAll(false)
 end
 
 local function start()
@@ -939,14 +1100,17 @@ local function start()
   driver:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
   driver:RegisterEvent("UNIT_MAXHEALTH")
   driver:SetScript("OnEvent", onEvent)
-  local since = 0
+  local since, sinceFull = 0, 0
   driver:SetScript("OnUpdate", function(_, elapsed)
     since = since + elapsed
+    sinceFull = sinceFull + elapsed
     if since < UPDATE_INTERVAL and not (dirty and since >= EVENT_GAP) then return end
+    local doFull = sinceFull >= FULL_SWEEP_INTERVAL
     since = 0
     dirty = false
+    if doFull then sinceFull = 0 end
     attachCompactHooks()
-    updateAll()
+    updateAll(not doFull)
   end)
   driver:Show()
   if BIT.Perf then BIT.Perf.Watch(driver, "OnEvent", "ShieldsInfo") end
