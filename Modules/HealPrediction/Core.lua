@@ -69,7 +69,7 @@ do
     end
 end
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 
 local settings
 local function db() return settings end
@@ -89,7 +89,7 @@ end
 
 local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
-local function ask(fn, ...)
+local ask = BIT.TryCall or function(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, a, b = pcall(fn, ...)
     if not ok then return nil end
@@ -159,7 +159,7 @@ local function hideOverlay(o)
     if o.labelHost then pcall(o.labelHost.Hide, o.labelHost) end
 end
 
-local function usableBar(frame)
+local usableBar = BIT.UsableFrame or function(frame)
     if isSecret(frame) or type(frame) ~= "table" then return nil end
     if type(frame.IsForbidden) == "function" then
         local ok, forbidden = pcall(frame.IsForbidden, frame)

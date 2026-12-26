@@ -23,7 +23,7 @@
 local _, BIT = ...
 local M = BIT.Module("ShieldsInfo")
 
-local WHITE = "Interface\\Buttons\\WHITE8X8" -- the native Blizzard fill (the shared style paints it)
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8" -- the native Blizzard fill (the shared style paints it)
 local UPDATE_INTERVAL = 0.2
 -- Unit events are registered unfiltered because RegisterUnitEvent takes at most two unit
 -- tokens; onEvent checks each event's unit against this set.
@@ -109,21 +109,8 @@ local function readAbsorb(unit)
   return v
 end
 
--- The client's answer(s), or nothing when the API is missing, errors, or has nothing to
--- say. The answers after the first are preserved too (Lua keeps the first).
-local function ask(fn, ...)
-  if type(fn) ~= "function" then return nil end
-  local ok, a, b = pcall(fn, ...)
-  if not ok then return nil end
-  return a, b
-end
-
-local plainAsk = BIT.SafeCall or function(fn, ...)
-  local a, b = ask(fn, ...)
-  if isSecret(a) then return nil end
-  if isSecret(b) then return a end
-  return a, b
-end
+local ask = BIT.TryCall
+local plainAsk = BIT.SafeCall
 
 ---------------------------------------------------------------------------------------------
 -- Overlays on the Blizzard unit frames
@@ -142,14 +129,7 @@ local function hideOverlay(overlay)
 end
 
 -- The unit's health bar the module may draw on, or nil.
-local function usableBar(frame)
-  if isSecret(frame) or type(frame) ~= "table" then return nil end
-  if type(frame.IsForbidden) == "function" then
-    local ok, forbidden = pcall(frame.IsForbidden, frame)
-    if not ok or isSecret(forbidden) or forbidden then return nil end
-  end
-  return frame
-end
+local usableBar = BIT.UsableFrame
 
 ---------------------------------------------------------------------------------------------
 -- The shared absorb look: the chosen fill texture in the shared absorb

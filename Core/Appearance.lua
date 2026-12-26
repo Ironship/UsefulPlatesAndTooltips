@@ -423,7 +423,7 @@ function Style.Resolve(moduleName, legacy)
   -- Applying the style to widgets
   ---------------------------------------------------------------------------------------------
 
-  local WHITE = "Interface\\Buttons\\WHITE8X8"
+  local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
   local INACTIVE_ALPHA = 0.25 -- the dim level of inactive markers
 
   local function roleColor(style, role)
@@ -503,19 +503,7 @@ function Style.Resolve(moduleName, legacy)
     if not border or border <= 0 then return clearBorder(holder) end
     local edges = holder._edges
     if not edges then
-      local top = holder:CreateTexture(nil, "OVERLAY")
-      top:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
-      top:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
-      local bottom = holder:CreateTexture(nil, "OVERLAY")
-      bottom:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
-      bottom:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
-      local left = holder:CreateTexture(nil, "OVERLAY")
-      left:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
-      left:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
-      local right = holder:CreateTexture(nil, "OVERLAY")
-      right:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
-      right:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
-      edges = { top, bottom, left, right }
+      edges = BIT.CreateSpanOutline(holder, holder)
       holder._edges = edges
     end
     edges[1]:SetHeight(border)

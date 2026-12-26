@@ -203,7 +203,7 @@ local function number(v)
     return not isSecret(v) and type(v) == "number" and v or nil
 end
 
-local function read(fn, ...)
+local read = BIT.SafeCall or function(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, value = pcall(fn, ...)
     if ok and not isSecret(value) then return value end
@@ -1346,7 +1346,7 @@ local function colorOf(id, opacityPercent)
     return rgb[1], rgb[2], rgb[3], (opacityPercent or 100) / 100
 end
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local CHANNEL_PATTERN = "Interface\\AddOns\\" .. ADDON_NAME .. "\\Modules\\DoTInfo\\Textures\\DashH2"
 -- A finisher preview has its own fill: horizontal lines, so it reads differently from a cast (solid), a channel
 -- (vertical dashes) and DoTInfo's DoTs (diagonal stripes) on the same health bar.
@@ -1450,6 +1450,54 @@ local function findById(list, id)
 end
 
 local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
+local coverSpan = BIT.CoverSpan or function(t, s)
+    t:SetPoint("TOPLEFT", s, "TOPLEFT")
+    t:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT")
+end
+local createSpanOutline = BIT.CreateSpanOutline or function(parent, s, thickness, subLevel)
+    local out = {}
+    local function edge(p1, p2, horiz)
+        local tex = parent:CreateTexture(nil, "OVERLAY", nil, subLevel)
+        tex:SetTexture(WHITE)
+        tex:SetPoint(p1, s, p1)
+        tex:SetPoint(p2, s, p2)
+        if thickness then if horiz then tex:SetHeight(thickness) else tex:SetWidth(thickness) end end
+        out[#out + 1] = tex
+    end
+    edge("TOPLEFT", "TOPRIGHT", true)
+    edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
+    edge("TOPLEFT", "BOTTOMLEFT", false)
+    edge("TOPRIGHT", "BOTTOMRIGHT", false)
+    return out
+end
+local createKillIcon = BIT.CreateKillIcon or function(parent, name, opts)
+    local win = createOverlayFrame("Frame", name, parent)
+    win:SetClipsChildren(true)
+    local b = createOverlayFrame("StatusBar", nil, win)
+    b:SetPoint("RIGHT", win, "RIGHT")
+    b:SetStatusBarTexture(WHITE)
+    b:SetStatusBarColor(0, 0, 0, 0)
+    local ic = b:CreateTexture(nil, "OVERLAY")
+    ic:SetPoint("RIGHT", b:GetStatusBarTexture(), "RIGHT")
+    local pulse
+    if type(opts) == "table" then
+        pulse = ic:CreateAnimationGroup()
+        pulse:SetLooping("BOUNCE")
+        local a = pulse:CreateAnimation("Alpha")
+        a:SetFromAlpha(opts.fromAlpha or 1)
+        a:SetToAlpha(opts.toAlpha or 0.45)
+        a:SetDuration(opts.duration or 0.7)
+        if opts.smoothing then a:SetSmoothing(opts.smoothing) end
+    end
+    return win, b, ic, pulse
+end
+local anchorAroundBar = BIT.AnchorAroundBar or function(frame, bar, pos, ox, oy, pa, pb, pl, pr)
+    ox, oy = ox or 0, oy or 0
+    if pos == "above" then frame:SetPoint("BOTTOM", bar, "TOP", ox, (pa or 4) + oy)
+    elseif pos == "below" then frame:SetPoint("TOP", bar, "BOTTOM", ox, -(pb or 4) + oy)
+    elseif pos == "left" then frame:SetPoint("RIGHT", bar, "LEFT", -(pl or 4) + ox, oy)
+    else frame:SetPoint("LEFT", bar, "RIGHT", (pr or 4) + ox, oy) end
+end
 
 -- Damage retreats from the current HP edge; clipping contains overkill within the health bar.
 local markerClip = createOverlayFrame("Frame", nil, UIParent)
@@ -1467,12 +1515,10 @@ local fillLayer = createOverlayFrame("Frame", nil, marker)
 fillLayer:SetAllPoints()
 
 local fillTex = fillLayer:CreateTexture(nil, "ARTWORK")
-fillTex:SetPoint("TOPLEFT", span, "TOPLEFT")
-fillTex:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
+coverSpan(fillTex, span)
 
 local flashTex = fillLayer:CreateTexture(nil, "OVERLAY")
-flashTex:SetPoint("TOPLEFT", span, "TOPLEFT")
-flashTex:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
+coverSpan(flashTex, span)
 flashTex:SetColorTexture(1, 1, 1, 1)
 flashTex:SetBlendMode("ADD")
 flashTex:SetAlpha(0)
@@ -1494,30 +1540,7 @@ flashOut:SetOrder(2)
 -- module). The span's length is secret-driven, so the edges are anchored to it, never sized.
 local outlineLayer = createOverlayFrame("Frame", nil, marker)
 outlineLayer:SetAllPoints()
-local edges = {}
-do
-    local function edge(texture)
-        texture:SetTexture(WHITE)
-        table.insert(edges, texture)
-        return texture
-    end
-    local top = edge(outlineLayer:CreateTexture(nil, "OVERLAY", nil, 7))
-    top:SetPoint("TOPLEFT", span, "TOPLEFT")
-    top:SetPoint("TOPRIGHT", span, "TOPRIGHT")
-    top:SetHeight(1)
-    local bottom = edge(outlineLayer:CreateTexture(nil, "OVERLAY", nil, 7))
-    bottom:SetPoint("BOTTOMLEFT", span, "BOTTOMLEFT")
-    bottom:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
-    bottom:SetHeight(1)
-    local left = edge(outlineLayer:CreateTexture(nil, "OVERLAY", nil, 7))
-    left:SetPoint("TOPLEFT", span, "TOPLEFT")
-    left:SetPoint("BOTTOMLEFT", span, "BOTTOMLEFT")
-    left:SetWidth(1)
-    local right = edge(outlineLayer:CreateTexture(nil, "OVERLAY", nil, 7))
-    right:SetPoint("TOPRIGHT", span, "TOPRIGHT")
-    right:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
-    right:SetWidth(1)
-end
+local edges = createSpanOutline(outlineLayer, span, 1, 7)
 
 local outlinePulse = outlineLayer:CreateAnimationGroup()
 outlinePulse:SetLooping("BOUNCE")
@@ -1602,25 +1625,10 @@ local function setKillValue(bar, health, minimum, window, icon, dotLethal)
         applyDotKillSuppression(window, bar, icon, health, dotLethal)
     end
 end
-local killWindow = createOverlayFrame("Frame", "UsefulPlatesAndTooltips_CastPredictionKill", UIParent)
-killWindow:SetClipsChildren(true)
+local killWindow, killBar, killIcon, killPulse = createKillIcon(
+    UIParent, "UsefulPlatesAndTooltips_CastPredictionKill",
+    { fromAlpha = 1, toAlpha = 0.45, duration = 0.7, smoothing = "IN_OUT" })
 killWindow:Hide()
-local killBar = createOverlayFrame("StatusBar", nil, killWindow)
-killBar:SetPoint("RIGHT", killWindow, "RIGHT")
-killBar:SetStatusBarTexture(WHITE)
-killBar:SetStatusBarColor(0, 0, 0, 0)
-local killIcon = killBar:CreateTexture(nil, "OVERLAY")
-killIcon:SetPoint("RIGHT", killBar:GetStatusBarTexture(), "RIGHT")
-
-local killPulse = killIcon:CreateAnimationGroup()
-killPulse:SetLooping("BOUNCE")
-do
-    local alpha = killPulse:CreateAnimation("Alpha")
-    alpha:SetFromAlpha(1)
-    alpha:SetToAlpha(0.45)
-    alpha:SetDuration(0.7)
-    alpha:SetSmoothing("IN_OUT")
-end
 
 local labelLayer = createOverlayFrame("Frame", nil, UIParent)
 local label = labelLayer:CreateFontString(nil, "OVERLAY")
@@ -1645,14 +1653,8 @@ local function positionFrameKill(window, bar, portrait)
     window:ClearAllPoints()
     local position = settings.killIconPosition
     local x, y = settings.killIconOffsetX, settings.killIconOffsetY
-    if bar and position == "above" then
-        window:SetPoint("BOTTOM", bar, "TOP", x, 4 + y)
-    elseif bar and position == "below" then
-        window:SetPoint("TOP", bar, "BOTTOM", x, -4 + y)
-    elseif bar and position == "left" then
-        window:SetPoint("RIGHT", bar, "LEFT", -4 + x, y)
-    elseif bar and position == "right" then
-        window:SetPoint("LEFT", bar, "RIGHT", 4 + x, y)
+    if bar and (position == "above" or position == "below" or position == "left" or position == "right") then
+        anchorAroundBar(window, bar, position, x, y, 4, 4, 4, 4)
     else
         window:SetPoint("CENTER", portrait or bar or UIParent, "CENTER", x,
             y + ((not portrait and not bar) and 120 or 0))
@@ -2123,50 +2125,27 @@ local function collectFrameOverlays(now)
     return out
 end
 
-local function createFrameWidgets(bar)
-    local w = { layerAt = -math.huge }
-    w.clip = createOverlayFrame("Frame", nil, UIParent)
+local function initBarOverlay(w, parent)
+    w.clip = createOverlayFrame("Frame", nil, parent)
     w.clip:SetClipsChildren(true)
-    BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
-    BIT.OwnOverlays[w.clip] = true -- the layer scans of the unit frames leave our own mark out (see DoTInfo/Core.lua)
     w.marker = createOverlayFrame("StatusBar", nil, w.clip)
     w.marker:SetStatusBarTexture(WHITE)
     w.marker:SetStatusBarColor(0, 0, 0, 0)
+    w.span = w.marker:GetStatusBarTexture()
     w.fill = w.marker:CreateTexture(nil, "ARTWORK")
-    local span = w.marker:GetStatusBarTexture()
-    w.fill:SetPoint("TOPLEFT", span, "TOPLEFT")
-    w.fill:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
-    w.edges = {}
-    local function edge(pointA, pointB, width, height)
-        local texture = w.marker:CreateTexture(nil, "OVERLAY", nil, 7)
-        texture:SetTexture(WHITE)
-        texture:SetPoint(pointA, span, pointB)
-        if width then texture:SetWidth(width) end
-        if height then texture:SetHeight(height) end
-        w.edges[#w.edges + 1] = texture
-    end
-    edge("TOPLEFT", "TOPLEFT")
-    w.edges[1]:SetPoint("TOPRIGHT", span, "TOPRIGHT")
-    w.edges[1]:SetHeight(1)
-    edge("BOTTOMLEFT", "BOTTOMLEFT")
-    w.edges[2]:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
-    w.edges[2]:SetHeight(1)
-    edge("TOPLEFT", "TOPLEFT", 1)
-    w.edges[3]:SetPoint("BOTTOMLEFT", span, "BOTTOMLEFT")
-    edge("TOPRIGHT", "TOPRIGHT", 1)
-    w.edges[4]:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
+    coverSpan(w.fill, w.span)
+    w.edges = createSpanOutline(w.marker, w.span, 1, 7)
+end
 
+local function createFrameWidgets(bar)
+    local w = { layerAt = -math.huge }
+    initBarOverlay(w, UIParent)
+    BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
+    BIT.OwnOverlays[w.clip] = true -- the layer scans of the unit frames leave our own mark out (see DoTInfo/Core.lua)
     w.labelLayer = createOverlayFrame("Frame", nil, UIParent)
     w.label = w.labelLayer:CreateFontString(nil, "OVERLAY")
     w.labelLayer:Hide()
-    w.killWindow = createOverlayFrame("Frame", nil, UIParent)
-    w.killWindow:SetClipsChildren(true)
-    w.killBar = createOverlayFrame("StatusBar", nil, w.killWindow)
-    w.killBar:SetPoint("RIGHT", w.killWindow, "RIGHT")
-    w.killBar:SetStatusBarTexture(WHITE)
-    w.killBar:SetStatusBarColor(0, 0, 0, 0)
-    w.killIcon = w.killBar:CreateTexture(nil, "OVERLAY")
-    w.killIcon:SetPoint("RIGHT", w.killBar:GetStatusBarTexture(), "RIGHT")
+    w.killWindow, w.killBar, w.killIcon = createKillIcon(UIParent)
     w.clip:Hide()
     w.killWindow:Hide()
     frameWidgets[bar] = w
@@ -2361,48 +2340,10 @@ local widgetsByPlate = {}
 local function createPlateWidgets(plate, healthBar)
     local host = BIT.Plate.WidgetHost(plate)
     local w = { plate = plate, healthBar = healthBar, host = host, signature = nil, displayDamage = 0 }
-    w.clip = createOverlayFrame("Frame", nil, host)
-    w.clip:SetClipsChildren(true)
-    w.marker = createOverlayFrame("StatusBar", nil, w.clip)
-    w.marker:SetStatusBarTexture(WHITE)
-    w.marker:SetStatusBarColor(0, 0, 0, 0)
-    w.span = w.marker:GetStatusBarTexture()
-    w.fill = w.marker:CreateTexture(nil, "ARTWORK")
-    w.fill:SetPoint("TOPLEFT", w.span, "TOPLEFT")
-    w.fill:SetPoint("BOTTOMRIGHT", w.span, "BOTTOMRIGHT")
-    w.edges = {}
-    local function edge(texture)
-        texture:SetTexture(WHITE)
-        table.insert(w.edges, texture)
-        return texture
-    end
-    local top = edge(w.marker:CreateTexture(nil, "OVERLAY", nil, 7))
-    top:SetPoint("TOPLEFT", w.span, "TOPLEFT")
-    top:SetPoint("TOPRIGHT", w.span, "TOPRIGHT")
-    top:SetHeight(1)
-    local bottom = edge(w.marker:CreateTexture(nil, "OVERLAY", nil, 7))
-    bottom:SetPoint("BOTTOMLEFT", w.span, "BOTTOMLEFT")
-    bottom:SetPoint("BOTTOMRIGHT", w.span, "BOTTOMRIGHT")
-    bottom:SetHeight(1)
-    local left = edge(w.marker:CreateTexture(nil, "OVERLAY", nil, 7))
-    left:SetPoint("TOPLEFT", w.span, "TOPLEFT")
-    left:SetPoint("BOTTOMLEFT", w.span, "BOTTOMLEFT")
-    left:SetWidth(1)
-    local right = edge(w.marker:CreateTexture(nil, "OVERLAY", nil, 7))
-    right:SetPoint("TOPRIGHT", w.span, "TOPRIGHT")
-    right:SetPoint("BOTTOMRIGHT", w.span, "BOTTOMRIGHT")
-    right:SetWidth(1)
-    local iconWindow = createOverlayFrame("Frame", nil, host)
-    iconWindow:SetClipsChildren(true)
-    w.iconBar = createOverlayFrame("StatusBar", nil, iconWindow)
-    w.iconBar:SetPoint("RIGHT", iconWindow, "RIGHT")
-    w.iconBar:SetStatusBarTexture(WHITE)
-    w.iconBar:SetStatusBarColor(0, 0, 0, 0)
-    w.icon = w.iconBar:CreateTexture(nil, "OVERLAY")
-    w.icon:SetPoint("RIGHT", w.iconBar:GetStatusBarTexture(), "RIGHT")
-    w.iconWindow = iconWindow
+    initBarOverlay(w, host)
+    w.iconWindow, w.iconBar, w.icon = createKillIcon(host)
     w.marker:Hide()
-    iconWindow:Hide()
+    w.iconWindow:Hide()
     widgetsByPlate[plate] = w
     return w
 end
@@ -2449,18 +2390,11 @@ local function applyPlateStyle(w, state)
     w.icon:SetTexture((settings.showKillSpellIcon and spellTexture(state and state.spellID))
         or findById(KILL_ICONS, settings.killIcon).path)
     w.iconWindow:ClearAllPoints()
-    local x, y = settings.plateIconOffsetX or 0, settings.plateIconOffsetY or 0
-    if settings.plateIconPosition == "left" then
-        w.iconWindow:SetPoint("RIGHT", w.healthBar, "LEFT", -4 + x, y)
-    elseif settings.plateIconPosition == "above" then
-        w.iconWindow:SetPoint("BOTTOM", w.healthBar, "TOP", x, 4 + y)
-    elseif settings.plateIconPosition == "below" then
-        w.iconWindow:SetPoint("TOP", w.healthBar, "BOTTOM", x, -4 + y)
-    else
-        local rightPad = (BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
-            and BIT.Plate.RightEdgeOffset(w.plate, w.healthBar) or 4
-        w.iconWindow:SetPoint("LEFT", w.healthBar, "RIGHT", rightPad + x, y)
-    end
+    local pos = settings.plateIconPosition
+    local rightPad = (pos ~= "left" and pos ~= "above" and pos ~= "below"
+        and BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
+        and BIT.Plate.RightEdgeOffset(w.plate, w.healthBar) or 4
+    anchorAroundBar(w.iconWindow, w.healthBar, pos, settings.plateIconOffsetX, settings.plateIconOffsetY, 4, 4, 4, rightPad)
 end
 
 local function hidePlateWidgets(w)

@@ -12,7 +12,7 @@ local _, BIT = ...
 local Addon = BIT.Module and BIT.Module("ResourceDing") or BIT
 
 local SOUL_SHARD = 6265
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local TEX_DIR = "Interface\\AddOns\\UsefulPlatesAndTooltips\\Modules\\ResourceDing\\Textures\\"
 local SHARD_GEM = TEX_DIR .. "ShardGem"
 local SHARD_BEZEL = TEX_DIR .. "ShardBezel"
@@ -144,28 +144,14 @@ local function shardCount()
 end
 
 local function targetPlate()
-  if plain(UnitExists, "target") ~= true then return nil end
-  if plain(UnitCanAttack, "player", "target") == false then return nil end
-  if plain(UnitIsDeadOrGhost, "target") == true then return nil end
-  local plate = plain(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
-  if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" then
-    local okF, forbidden = pcall(plate.IsForbidden, plate)
-    if not okF or isSecret(forbidden) or forbidden then return nil end
-  end
-  return plate
+  return BIT.TargetPlate and BIT.TargetPlate(true) or nil
 end
 
 local function healthBarOf(plate)
   if type(BIT.Plate) == "table" and type(BIT.Plate.HealthBar) == "function" then
     return BIT.Plate.HealthBar(plate)
   end
-  local unitFrame = type(plate.UnitFrame) == "table" and plate.UnitFrame or nil
-  local container = unitFrame and type(unitFrame.HealthBarsContainer) == "table"
-    and unitFrame.HealthBarsContainer or nil
-  local bar = unitFrame and (unitFrame.healthBar or unitFrame.HealthBar
-    or (container and (container.healthBar or container.HealthBar))) or nil
-  return type(bar) == "table" and bar or plate
+  return plate
 end
 
 local function hide()

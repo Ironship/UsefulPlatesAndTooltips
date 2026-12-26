@@ -32,7 +32,7 @@ local function readField(tbl, key)
   if ok and not isSecret(value) then return value end
 end
 
-local function read(fn, ...)
+local read = BIT.SafeCall or function(fn, ...)
   if type(fn) ~= "function" then return end
   local ok, value = pcall(fn, ...)
   if ok and not isSecret(value) then return value end
@@ -660,10 +660,10 @@ local function plateUnit(plate)
   if type(unit) == "string" and not isSecret(unit) then return unit end
 end
 
+Plate.TargetPlate = BIT.TargetPlate
+
 local function currentTargetPlate()
-  if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlateForUnit) ~= "function" then return nil end
-  local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-  if ok and type(plate) == "table" and read(plate.IsForbidden, plate) ~= true then return plate end
+  return Plate.TargetPlate and Plate.TargetPlate(false) or nil
 end
 
 -- Plater (v664+): by default ("use_ui_parent") its unit frame hangs off UIParent rather than Blizzard's plate.

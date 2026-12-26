@@ -96,10 +96,19 @@ local PRESERVED_PORTED_KEYS = {
 }
 
 -- Shared low-level primitives used across Core/ and Modules/ (one canonical implementation).
+local WHITE = "Interface\\Buttons\\WHITE8X8"
+
 local function isSecret(v)
   if type(issecretvalue) ~= "function" then return false end
   local ok, r = pcall(issecretvalue, v)
   return ok and r or false
+end
+
+local function tryCall(fn, ...)
+  if type(fn) ~= "function" then return nil end
+  local ok, a, b = pcall(fn, ...)
+  if not ok then return nil end
+  return a, b
 end
 
 local function safeCall(fn, ...)
@@ -107,6 +116,27 @@ local function safeCall(fn, ...)
   local ok, value = pcall(fn, ...)
   if ok and not isSecret(value) then return value end
   return nil
+end
+
+local function usableFrame(frame)
+  if isSecret(frame) or type(frame) ~= "table" then return nil end
+  if type(frame.IsForbidden) == "function" then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if not ok or isSecret(forbidden) or forbidden then return nil end
+  end
+  return frame
+end
+
+-- The target's non-forbidden nameplate frame, or nil. When `hostileLiving` is true, also
+-- requires an existing, attackable, living target (shared by Range, Dots, Shards, PlateLayout).
+local function targetPlate(hostileLiving)
+  if hostileLiving then
+    if safeCall(UnitExists, "target") ~= true then return nil end
+    if safeCall(UnitCanAttack, "player", "target") == false then return nil end
+    if safeCall(UnitIsDeadOrGhost, "target") == true then return nil end
+  end
+  if type(C_NamePlate) ~= "table" or type(C_NamePlate.GetNamePlateForUnit) ~= "function" then return nil end
+  return usableFrame(safeCall(C_NamePlate.GetNamePlateForUnit, "target"))
 end
 
 local function callMethod(obj, method, ...)
@@ -191,6 +221,72 @@ local function createOverlayFrame(frameType, name, parent, inherits)
     end
   end
   return CreateFrame(frameType, name, parent, inherits)
+end
+
+local function coverSpan(texture, span)
+  texture:SetPoint("TOPLEFT", span, "TOPLEFT")
+  texture:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")
+end
+
+-- Four hairline edge textures anchored to `span` (top, bottom, left, right), used by
+-- bar outlines and marker borders so edges track secret-driven fill widths without layout scripts.
+local function createSpanOutline(parent, span, thickness, subLevel)
+  local edges = {}
+  local function edge(p1, p2, horiz)
+    local tex = parent:CreateTexture(nil, "OVERLAY", nil, subLevel)
+    tex:SetTexture(WHITE)
+    tex:SetPoint(p1, span, p1)
+    tex:SetPoint(p2, span, p2)
+    if thickness then
+      if horiz then tex:SetHeight(thickness) else tex:SetWidth(thickness) end
+    end
+    edges[#edges + 1] = tex
+  end
+  edge("TOPLEFT", "TOPRIGHT", true)
+  edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
+  edge("TOPLEFT", "BOTTOMLEFT", false)
+  edge("TOPRIGHT", "BOTTOMRIGHT", false)
+  return edges
+end
+
+-- Clipped StatusBar kill-icon widget shared by DoTInfo, Execute and CastPrediction:
+-- the icon rides the right edge of a wide invisible StatusBar inside a clipping window,
+-- so feeding raw (possibly secret) current health as max and damage as value reveals the
+-- icon natively once damage >= health.
+local function createKillIcon(parent, name, pulseOpts)
+  local window = createOverlayFrame("Frame", name, parent)
+  window:SetClipsChildren(true)
+  local bar = createOverlayFrame("StatusBar", nil, window)
+  bar:SetPoint("RIGHT", window, "RIGHT")
+  bar:SetStatusBarTexture(WHITE)
+  bar:SetStatusBarColor(0, 0, 0, 0)
+  local icon = bar:CreateTexture(nil, "OVERLAY")
+  icon:SetPoint("RIGHT", bar:GetStatusBarTexture(), "RIGHT")
+  local pulse, pulseAlpha
+  if type(pulseOpts) == "table" then
+    pulse = icon:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    pulseAlpha = pulse:CreateAnimation("Alpha")
+    pulseAlpha:SetFromAlpha(pulseOpts.fromAlpha or 1)
+    pulseAlpha:SetToAlpha(pulseOpts.toAlpha or 0.45)
+    pulseAlpha:SetDuration(pulseOpts.duration or 0.7)
+    if pulseOpts.smoothing then pulseAlpha:SetSmoothing(pulseOpts.smoothing) end
+  end
+  return window, bar, icon, pulse, pulseAlpha
+end
+
+-- Anchors `frame` on one of the four edges of `bar` ("above", "below", "left", "right").
+local function anchorAroundBar(frame, bar, pos, ox, oy, padAbove, padBelow, padLeft, padRight)
+  ox, oy = ox or 0, oy or 0
+  if pos == "above" then
+    frame:SetPoint("BOTTOM", bar, "TOP", ox, (padAbove or 4) + oy)
+  elseif pos == "below" then
+    frame:SetPoint("TOP", bar, "BOTTOM", ox, -(padBelow or 4) + oy)
+  elseif pos == "left" then
+    frame:SetPoint("RIGHT", bar, "LEFT", -(padLeft or 4) + ox, oy)
+  else
+    frame:SetPoint("LEFT", bar, "RIGHT", (padRight or 4) + ox, oy)
+  end
 end
 
 local cachedPlayerClass, cachedUnitClassFn
@@ -392,9 +488,17 @@ BIT.IsRetail = function()
   BIT._isRetail = (major ~= nil and major >= 10)
   return BIT._isRetail
 end
+BIT.WHITE = WHITE
+BIT.TryCall = tryCall
 BIT.SafeCall = safeCall
 BIT.SafeMethod = safeMethod
+BIT.UsableFrame = usableFrame
+BIT.TargetPlate = targetPlate
 BIT.CreateOverlayFrame = createOverlayFrame
+BIT.CoverSpan = coverSpan
+BIT.CreateSpanOutline = createSpanOutline
+BIT.CreateKillIcon = createKillIcon
+BIT.AnchorAroundBar = anchorAroundBar
 BIT.InCombat = inCombat
 BIT.Clamp = clamp
 BIT.Trim = trim

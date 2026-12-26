@@ -325,19 +325,8 @@ local function createPickFrame()
   local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
   highlight = createOverlayFrame("Frame", nil, pickFrame)
   highlight:SetFrameStrata("TOOLTIP")
-  for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
-    local edge = highlight:CreateTexture(nil, "OVERLAY")
-    edge:SetColorTexture(0.2, 1, 0.3, 1)
-    if side == "TOP" or side == "BOTTOM" then
-      edge:SetHeight(2)
-      edge:SetPoint(side .. "LEFT")
-      edge:SetPoint(side .. "RIGHT")
-    else
-      edge:SetWidth(2)
-      edge:SetPoint("TOP" .. side)
-      edge:SetPoint("BOTTOM" .. side)
-    end
-  end
+  local edges = BIT.CreateSpanOutline(highlight, highlight, 2)
+  for i = 1, 4 do edges[i]:SetColorTexture(0.2, 1, 0.3, 1) end
   local fill = highlight:CreateTexture(nil, "ARTWORK")
   fill:SetAllPoints()
   fill:SetColorTexture(0.2, 1, 0.3, 0.15)

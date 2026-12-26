@@ -12,25 +12,15 @@
 -- Instant spells and channels take their mana at once, so there is nothing to show before it goes.
 local _, BIT = ...
 
--- Asked at use, not frozen at load: a wrong answer frozen here clipped the segment
--- invisibly for the whole session. BIT.IsRetail (Core/Init.lua) caches its own answer.
-local function isRetail()
-  return type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
-end
-
+local isRetail = BIT.IsRetail
 local MANA = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
-local WHITE = "Interface\\Buttons\\WHITE8X8"
+local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local COLOR = { 0.95, 0.35, 0.2, 0.85 }
 
 local overlay -- { clip, bar, host }
 
 local isSecret = BIT.IsSecret
-
-local function read(fn, ...)
-  if type(fn) ~= "function" then return end
-  local ok, value = pcall(fn, ...)
-  if ok and not isSecret(value) then return value end
-end
+local read = BIT.SafeCall
 
 local function enabled()
   if BIT.IsSwitchedOn and not BIT.IsSwitchedOn("CastPrediction") then return false end

@@ -272,13 +272,7 @@ local refreshEuiDimming, syncRange
 
 -- The target's nameplate, if there is one the addon may use.
 local function targetPlate()
-  local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
-  if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" then
-    local okF, forbidden = pcall(plate.IsForbidden, plate)
-    if not okF or isSecret(forbidden) or forbidden then return nil end
-  end
-  return plate
+  return BIT.TargetPlate and BIT.TargetPlate(false) or nil
 end
 
 -- The target frame, when it is on screen to sit beside.
@@ -349,16 +343,7 @@ end
 
 local function anchorOnPlate(mark, plate, bar, pos, ox, oy, pad)
   if pos == nil then pos, ox, oy, pad = plateAnchorParams(plate, bar) end
-  local host = bar or plate
-  if pos == "above" then
-    mark:SetPoint("BOTTOM", host, "TOP", ox, oy)
-  elseif pos == "below" then
-    mark:SetPoint("TOP", host, "BOTTOM", ox, -4 + oy)
-  elseif pos == "left" then
-    mark:SetPoint("RIGHT", host, "LEFT", -4 + ox, oy)
-  else
-    mark:SetPoint("LEFT", host, "RIGHT", pad + ox, oy)
-  end
+  BIT.AnchorAroundBar(mark, bar or plate, pos, ox, oy, 0, 4, 4, pad)
 end
 
 local function place(plate)

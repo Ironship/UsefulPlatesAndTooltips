@@ -119,37 +119,18 @@ local row -- the frame holding the dots
 local dots = {}
 
 local isSecret = BIT.IsSecret
-
-local function ask(fn, ...)
-  if type(fn) ~= "function" then return nil end
-  local ok, v = pcall(fn, ...)
-  if not ok then return nil end
-  return v
-end
-
--- A plain answer, or nil for none or a secret.
+local ask = BIT.TryCall
 local plain = BIT.SafeCall
 
 local function targetPlate()
-  local plate = plain(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
-  if type(plate) ~= "table" then return nil end
-  if type(plate.IsForbidden) == "function" then
-    local okF, forbidden = pcall(plate.IsForbidden, plate)
-    if not okF or isSecret(forbidden) or forbidden then return nil end
-  end
-  return plate
+  return BIT.TargetPlate and BIT.TargetPlate(false) or nil
 end
 
 local function healthBarOf(plate)
   if type(BIT.Plate) == "table" and type(BIT.Plate.HealthBar) == "function" then
     return BIT.Plate.HealthBar(plate)
   end
-  local unitFrame = type(plate.UnitFrame) == "table" and plate.UnitFrame or nil
-  local container = unitFrame and type(unitFrame.HealthBarsContainer) == "table"
-    and unitFrame.HealthBarsContainer or nil
-  local bar = unitFrame and (unitFrame.healthBar or unitFrame.HealthBar
-    or (container and (container.healthBar or container.HealthBar))) or nil
-  return type(bar) == "table" and bar or plate
+  return plate
 end
 
 -- How many dots, and the count to show (plain, or the client's secret), or nil when the dots are

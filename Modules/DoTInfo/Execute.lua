@@ -538,31 +538,12 @@ end
 -- Target frame execute icon
 ---------------------------------------------------------------------------
 
-local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
-
-local window = createOverlayFrame("Frame", "UsefulPlatesAndTooltips_DoTInfoExecute", UIParent)
-window:SetClipsChildren(true)
+local window, bar, icon, pulse = BIT.CreateKillIcon(
+    UIParent, "UsefulPlatesAndTooltips_DoTInfoExecute",
+    { fromAlpha = 1, toAlpha = 0.5, duration = 0.6, smoothing = "IN_OUT" })
 window:SetFrameStrata("HIGH")
 window:Hide()
 if BIT.OwnOverlays then BIT.OwnOverlays[window] = true end
-
-local bar = createOverlayFrame("StatusBar", nil, window)
-bar:SetPoint("RIGHT", window, "RIGHT")
-bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-bar:SetStatusBarColor(0, 0, 0, 0)
-
-local icon = bar:CreateTexture(nil, "OVERLAY")
-icon:SetPoint("RIGHT", bar:GetStatusBarTexture(), "RIGHT")
-
-local pulse = icon:CreateAnimationGroup()
-pulse:SetLooping("BOUNCE")
-do
-    local fade = pulse:CreateAnimation("Alpha")
-    fade:SetFromAlpha(1)
-    fade:SetToAlpha(0.5)
-    fade:SetDuration(0.6)
-    fade:SetSmoothing("IN_OUT")
-end
 
 local testUntil
 local lastAnchor, lastSize, lastX, lastY, lastIcon, lastPreview
@@ -645,14 +626,8 @@ local EMPTY_PLATES = {}
 local function plateIconFor(host, plate, healthBar, pooled)
     local p = plateIcons[host]
     if not p then
-        p = { window = createOverlayFrame("Frame", nil, host) }
-        p.window:SetClipsChildren(true)
-        p.bar = createOverlayFrame("StatusBar", nil, p.window)
-        p.bar:SetPoint("RIGHT", p.window, "RIGHT")
-        p.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-        p.bar:SetStatusBarColor(0, 0, 0, 0)
-        p.icon = p.bar:CreateTexture(nil, "OVERLAY")
-        p.icon:SetPoint("RIGHT", p.bar:GetStatusBarTexture(), "RIGHT")
+        local win, b, ic = BIT.CreateKillIcon(host)
+        p = { window = win, bar = b, icon = ic }
         if pooled and type(host.HookScript) == "function" then
             host:HookScript("OnHide", function() p.window:Hide() end)
         end
@@ -683,15 +658,7 @@ local function plateIconFor(host, plate, healthBar, pooled)
         p.icon:SetSize(size, size)
         p.icon:SetTexture(ability.icon)
         p.window:ClearAllPoints()
-        if pos == "left" then
-            p.window:SetPoint("RIGHT", healthBar, "LEFT", -4 + ox, oy)
-        elseif pos == "above" then
-            p.window:SetPoint("BOTTOM", healthBar, "TOP", ox, 4 + oy)
-        elseif pos == "below" then
-            p.window:SetPoint("TOP", healthBar, "BOTTOM", ox, -4 + oy)
-        else
-            p.window:SetPoint("LEFT", healthBar, "RIGHT", rightPad + ox, oy)
-        end
+        BIT.AnchorAroundBar(p.window, healthBar, pos, ox, oy, 4, 4, 4, rightPad)
     end
     return p
 end
