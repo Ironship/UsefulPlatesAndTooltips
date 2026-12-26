@@ -41,18 +41,30 @@ local function fullName(unit)
     return name
 end
 
+local function isPlateToken(unit)
+    return type(unit) == "string" and unit:sub(1, 9) == "nameplate" and unit:match("^nameplate%d+$") ~= nil
+end
+
+local function isGroupToken(unit)
+    if type(unit) ~= "string" then return false end
+    local c = unit:sub(1, 1)
+    if c == "r" then return unit:match("^raid%d+$") ~= nil end
+    if c == "p" then return unit:match("^party%d+$") ~= nil end
+    return false
+end
+
 local function plateTokenFor(unit)
     if isSecret(unit) or type(unit) ~= "string" then return nil end
-    if unit:match("^nameplate%d+$") then return unit end
+    if isPlateToken(unit) then return unit end
     if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and not isSecret(plate) and type(plate) == "table" then
             local tok = plate.namePlateUnitToken
-            if (isSecret(tok) or type(tok) ~= "string" or not tok:match("^nameplate%d+$"))
+            if (isSecret(tok) or not isPlateToken(tok))
                 and not isSecret(plate.UnitFrame) and type(plate.UnitFrame) == "table" then
                 tok = plate.UnitFrame.unit
             end
-            if not isSecret(tok) and type(tok) == "string" and tok:match("^nameplate%d+$") then
+            if not isSecret(tok) and isPlateToken(tok) then
                 return tok
             end
         end
@@ -63,7 +75,17 @@ end
 local function unitIdentity(unit)
     local guid = ask(UnitGUID, unit)
     if type(guid) ~= "string" then guid = nil end
-    if guid == nil and not isSecret(unit) and type(unit) == "string" and not unit:match("^nameplate%d+$")
+    local playerName = (unit == "player" or ask(UnitIsPlayer, unit) == true) and fullName(unit) or nil
+    local plateToken = plateTokenFor(unit)
+    if guid == nil and plateToken then
+        local pg = ask(UnitGUID, plateToken)
+        if type(pg) == "string" then guid = pg end
+    end
+    -- Only scan visible nameplates via UnitIsUnit for non-player, non-pet, non-plate, non-group
+    -- tokens whose playerName and plate could not be resolved directly (never scan enemy plates
+    -- for player, pet, raid1..40, or party1..4).
+    if guid == nil and playerName == nil and plateToken == nil and not isSecret(unit) and type(unit) == "string"
+        and unit ~= "player" and unit ~= "pet" and not isPlateToken(unit) and not isGroupToken(unit)
         and type(UnitIsUnit) == "function" then
         local visible = BIT.Plate and BIT.Plate.VisibleUnits
         if type(visible) == "table" then
@@ -83,8 +105,6 @@ local function unitIdentity(unit)
             end
         end
     end
-    local playerName = (unit == "player" or ask(UnitIsPlayer, unit) == true) and fullName(unit) or nil
-    local plateToken = plateTokenFor(unit)
     local plateKey = plateToken and ("plate:" .. plateToken) or nil
     return guid or playerName or plateKey, playerName, plateKey
 end
@@ -205,12 +225,23 @@ local function estimate(spellID, allowSelf)
     return entry, resolvedFamily, isCons
 end
 
+local function cacheUnreadableAura(unit, cached, list, now)
+    if not cached then
+        cached = {}
+        auraCache[unit] = cached
+    end
+    cached.spare = list
+    cached.at = now
+    cached.unreadable = true
+end
+
 local function auraHots(unit)
     local fn = C_UnitAuras and (C_UnitAuras.GetBuffDataByIndex or C_UnitAuras.GetAuraDataByIndex)
     if type(fn) ~= "function" and type(UnitBuff) ~= "function" then return end
     local now = GetTime()
     local cached = auraCache[unit]
     if cached and not dirtyAuras[unit] and now - cached.at < AURA_CACHE_TTL then
+        if cached.unreadable then return nil end
         if cached.list then return cached.list end
         return nil
     end
@@ -220,43 +251,46 @@ local function auraHots(unit)
     local list = (cached and cached.spare) or {}
     if cached and list == cached.list then list = {} end
     clearMap(list)
+    local entryPool = cached and cached.entryPool
     for i = 1, 40 do
         local aura
         if type(fn) == "function" then
             local ok, data = pcall(fn, unit, i, "HELPFUL|PLAYER")
             if not ok or isSecret(data) then
                 report("Aura data unavailable for " .. unit .. "; retaining the last HoT estimate")
-                if cached then cached.spare = list end
+                cacheUnreadableAura(unit, cached, list, now)
                 return
             end
             if data == nil then
                 if not cached then cached = {}; auraCache[unit] = cached end
                 cached.spare = cached.list
-                cached.list, cached.at = list, now
+                cached.list, cached.at, cached.unreadable = list, now, nil
+                if entryPool then cached.entryPool = entryPool end
                 return list
             end
             if type(data) ~= "table" then
-                if cached then cached.spare = list end
+                cacheUnreadableAura(unit, cached, list, now)
                 return
             end
             aura = data
         else
             local ok, name, _, _, _, duration, expires, source, _, _, id = pcall(UnitBuff, unit, i, "PLAYER")
             if not ok or isSecret(name) then
-                if cached then cached.spare = list end
+                cacheUnreadableAura(unit, cached, list, now)
                 return
             end
             if name == nil then
                 if not cached then cached = {}; auraCache[unit] = cached end
                 cached.spare = cached.list
-                cached.list, cached.at = list, now
+                cached.list, cached.at, cached.unreadable = list, now, nil
+                if entryPool then cached.entryPool = entryPool end
                 return list
             end
             aura = { spellId = id, duration = duration, expirationTime = expires, sourceUnit = source }
         end
         local id, source, fromPlayer = aura.spellId, aura.sourceUnit, aura.isFromPlayerOrPlayerPet
         if isSecret(id) or isSecret(source) or (source == nil and isSecret(fromPlayer)) then
-            if cached then cached.spare = list end
+            cacheUnreadableAura(unit, cached, list, now)
             return
         end
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true
@@ -266,11 +300,11 @@ local function auraHots(unit)
                 local duration, expires = aura.duration, aura.expirationTime
                 if isSecret(duration) or isSecret(expires)
                     or type(duration) ~= "number" or type(expires) ~= "number" then
-                    if cached then cached.spare = list end
+                    cacheUnreadableAura(unit, cached, list, now)
                     return
                 end
                 if duration > 0 and duration < math.huge and expires < math.huge and expires > now then
-                    -- Never mutate the memoized template; copy into per-unit entry.
+                    -- Never mutate the memoized template; reuse per-unit entry table.
                     local total = tmpl.total
                     if total then
                         local applications = aura.applications
@@ -279,33 +313,39 @@ local function auraHots(unit)
                             total = total * applications
                         end
                     end
-                    list[family] = {
-                        total = total,
-                        duration = tmpl.duration,
-                        mana = tmpl.mana,
-                        manaDuration = tmpl.manaDuration,
-                        consumable = tmpl.consumable,
-                        expiresAt = expires,
-                    }
+                    if not entryPool then entryPool = {} end
+                    local slot = entryPool[family]
+                    if not slot then slot = {}; entryPool[family] = slot end
+                    slot.total = total
+                    slot.duration = tmpl.duration
+                    slot.mana = tmpl.mana
+                    slot.manaDuration = tmpl.manaDuration
+                    slot.consumable = tmpl.consumable
+                    slot.expiresAt = expires
+                    list[family] = slot
                 end
             end
         end
     end
     -- A full list without its terminator may be truncated: keep the last known effects.
-    if cached then cached.spare = list end
+    cacheUnreadableAura(unit, cached, list, now)
+end
+
+local function canAssistFast(unit, isGroup)
+    if unit == "player" then return true, false end
+    if isSecret(unit) or type(unit) ~= "string" then return false, false end
+    local ok, v = pcall(UnitCanAssist, "player", unit)
+    if not ok then return false, false end
+    if not isSecret(v) then return v == true, false end
+    if ask(UnitCanAttack, "player", unit) == true then return false, false end
+    if isGroup or ask(UnitIsFriend, "player", unit) == true then return true, false end
+    return false, true
 end
 
 local function canAssistPlayer(unit, hasKnownActive)
-    if unit == "player" then return true end
-    if isSecret(unit) or type(unit) ~= "string" then return false end
-    local ok, v = pcall(UnitCanAssist, "player", unit)
-    if not ok then return false end
-    if not isSecret(v) then return v == true end
-    return ask(UnitCanAttack, "player", unit) ~= true
-        and (hasKnownActive == true
-            or ask(UnitIsFriend, "player", unit) == true
-            or unit:match("^party%d+$") ~= nil
-            or unit:match("^raid%d+$") ~= nil)
+    local ok, needActive = canAssistFast(unit, isGroupToken(unit))
+    if ok then return true end
+    return needActive and hasKnownActive == true
 end
 
 -- Resolve bare names against known friendlies; same-name players on different realms are ambiguous.
@@ -432,7 +472,12 @@ function Hots.OnSucceeded(castGUID, spellID)
     if entry.name then active[entry.name] = list end
     if entry.plateKey then active[entry.plateKey] = list end
     for u in pairs(auraCache) do dirtyAuras[u] = true end
+    if ns.MarkHotDirty then ns.MarkHotDirty() end
     if ns.afterRefresh then pcall(ns.afterRefresh) end
+end
+
+function Hots.HasAnyActive()
+    return next(active) ~= nil
 end
 
 local function dropActiveList(list)
@@ -444,11 +489,41 @@ end
 
 -- The unit's running effects, from its readable own buffs, else the last known ones; nil when there are none.
 local function listFor(unit)
-    if unit ~= "player" and ask(UnitIsUnit, unit, "player") == true then unit = "player" end
+    if isSecret(unit) or type(unit) ~= "string" then return nil end
+    local isPlate = isPlateToken(unit)
+    local isGroup = not isPlate and isGroupToken(unit)
+    local assistOk, needActive = canAssistFast(unit, isGroup)
+    if not assistOk and not needActive then return nil end
+    if unit ~= "player" and not isPlate and ask(UnitIsUnit, unit, "player") == true then
+        unit = "player"
+        isGroup = false
+    end
+    local hasActive = next(active) ~= nil
+    if not hasActive then
+        if needActive then return nil end
+        local scanned = auraHots(unit)
+        if scanned == nil or next(scanned) == nil then return nil end
+        local key, name, plateKey = unitIdentity(unit)
+        local existing = {}
+        for family, s in pairs(scanned) do
+            existing[family] = {
+                total = s.total,
+                duration = s.duration,
+                mana = s.mana,
+                manaDuration = s.manaDuration,
+                consumable = s.consumable,
+                expiresAt = s.expiresAt,
+                castAt = nil,
+                seenInAura = true,
+                seenOnPlate = isPlate,
+            }
+        end
+        if key then active[key] = existing end
+        if name then active[name] = existing end
+        if plateKey then active[plateKey] = existing end
+        return existing, unit
+    end
     local key, name, plateKey = unitIdentity(unit)
-    local isPlate = not isSecret(unit) and type(unit) == "string" and unit:match("^nameplate%d+$") ~= nil
-    local isGroup = not isSecret(unit) and type(unit) == "string"
-        and (unit:match("^party%d+$") ~= nil or unit:match("^raid%d+$") ~= nil)
     local existing = (key and active[key]) or (name and active[name]) or (plateKey and active[plateKey])
         or (isGroup and active["group:" .. unit]) or nil
     if not existing and isPlate and type(UnitIsUnit) == "function" then
@@ -462,7 +537,7 @@ local function listFor(unit)
             end
         end
     end
-    if not canAssistPlayer(unit, existing ~= nil) then return nil end
+    if needActive and existing == nil then return nil end
     local scanned = auraHots(unit)
     if scanned == nil then return existing, unit end
     local now = GetTime()
@@ -472,17 +547,28 @@ local function listFor(unit)
     if existing then
         for family, s in pairs(scanned) do
             local prev = existing[family]
-            existing[family] = {
-                total = s.total,
-                duration = s.duration,
-                mana = s.mana,
-                manaDuration = s.manaDuration,
-                consumable = s.consumable,
-                expiresAt = s.expiresAt,
-                castAt = prev and prev.castAt or nil,
-                seenInAura = true,
-                seenOnPlate = (prev and prev.seenOnPlate) or isPlate,
-            }
+            if prev then
+                prev.total = s.total
+                prev.duration = s.duration
+                prev.mana = s.mana
+                prev.manaDuration = s.manaDuration
+                prev.consumable = s.consumable
+                prev.expiresAt = s.expiresAt
+                prev.seenInAura = true
+                prev.seenOnPlate = prev.seenOnPlate or isPlate
+            else
+                existing[family] = {
+                    total = s.total,
+                    duration = s.duration,
+                    mana = s.mana,
+                    manaDuration = s.manaDuration,
+                    consumable = s.consumable,
+                    expiresAt = s.expiresAt,
+                    castAt = nil,
+                    seenInAura = true,
+                    seenOnPlate = isPlate,
+                }
+            end
         end
         for family, old in pairs(existing) do
             if scanned[family] == nil then
@@ -612,7 +698,14 @@ end
 
 local frame = CreateFrame("Frame")
 for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
-    "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
+    "UNIT_SPELLCAST_INTERRUPTED" }) do
+    if type(frame.RegisterUnitEvent) == "function" then
+        pcall(frame.RegisterUnitEvent, frame, event, "player")
+    else
+        pcall(frame.RegisterEvent, frame, event)
+    end
+end
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
     "SPELL_TEXT_UPDATE", "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
     pcall(frame.RegisterEvent, frame, event)
@@ -626,7 +719,7 @@ end
 frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     if event == "UNIT_AURA" then
         if not isSecret(unit) and type(unit) == "string" then
-            dirtyAuras[unit] = true
+            if auraCache[unit] then dirtyAuras[unit] = true end
             if unit == "player" then
                 clearEstimateMemo()
                 local db = settings()
@@ -680,6 +773,9 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
         or event == "PLAYER_REGEN_ENABLED" then
         clearEstimateMemo()
+        if event == "PLAYER_REGEN_ENABLED" then
+            for u in pairs(auraCache) do dirtyAuras[u] = true end
+        end
         local db = settings()
         local module = spellData()
         if not ns.off and db and db.showHots ~= false and module and module.RefreshHealingBonus then

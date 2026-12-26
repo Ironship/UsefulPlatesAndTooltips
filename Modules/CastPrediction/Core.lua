@@ -1210,12 +1210,23 @@ end
 -- sits in the predicted band is this cast landing; it calibrates the estimate. Crits match the
 -- band too (their ratio is inside the tolerated one) but never teach it.
 local function onUnitCombat(unit, action, flag, amount, school)
-    if isSecret(action) then return end
+    if isSecret(action) or isSecret(unit) or type(unit) ~= "string" then return end
     if not castInProgress and settings.castOnly then return end
+    -- Filter out friendly raid/party/pet unit tokens BEFORE unitKey(unit) to avoid secret-GUID scans
+    -- and per-avoid table churn on tank dodges/parries/misses in raid boss fights.
+    if unit ~= "target" and unit ~= "focus" and unit ~= "softenemy" and unit ~= "mouseover" then
+        local visible = BIT.Plate and BIT.Plate.VisibleUnits
+        if not (visible and visible[unit]) and unit:sub(1, 9) ~= "nameplate" then return end
+    end
     if AVOIDS[action] then
         local key = unitKey(unit)
         if not key then return end
-        local avoid = { key = key, action = action, school = school, at = GetTime() }
+        local avoid = ns._avoidScratch
+        if not avoid then
+            avoid = {}
+            ns._avoidScratch = avoid
+        end
+        avoid.key, avoid.action, avoid.school, avoid.at = key, action, school, GetTime()
         local cast = castInProgress
         if cast and cast.succeededAt and not cast.landedAt and avoidEndsCast(cast, avoid) then
             dropCast(action)
@@ -2949,7 +2960,10 @@ frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 pcall(frame.RegisterUnitEvent, frame, "UNIT_POWER_UPDATE", "player")
-for _, event in ipairs({ "UNIT_AURA", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED",
+if not pcall(frame.RegisterUnitEvent, frame, "UNIT_AURA", "player", "target") then
+    pcall(frame.RegisterEvent, frame, "UNIT_AURA")
+end
+for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED",
     "SPELL_TEXT_UPDATE", "SPELL_DATA_LOAD_RESULT", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED",
     "ACTIONBAR_SLOT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }) do
     pcall(frame.RegisterEvent, frame, event)

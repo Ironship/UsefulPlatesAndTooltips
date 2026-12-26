@@ -600,6 +600,12 @@ local function currentStyle()
   return cfg().style == "border" and "border" or "blizzard"
 end
 
+-- One update pass asks the client about the target, about combat and about the target's health once, however many
+-- buttons carry a spell (ClassicConsoleGamepadUI's bars and the mirrored native bars make it a dozen or more).
+-- Also stores sizeGen (bumped on rescan/scale/apply) so styleGlow skips GetWidth/GetHeight pcalls on every combat tick.
+local passBuf = { alphaHas = {}, alphaVal = {}, usableRead = {}, usableVal = {}, usableNoPower = {}, sizeGen = 0 }
+local passReady = false
+
 local function buttonSize(button)
   local w, h = readNumber(button, "GetWidth"), readNumber(button, "GetHeight")
   if not w or w < 8 then w = 45 end
@@ -656,19 +662,20 @@ local function createGlow(button, kind)
   return f
 end
 
--- Size and tint, applied when the glow is shown and whenever a setting changed. `place` (the lethal glow's own placing)
--- is called as place(glow, width, height, detector, button).
+-- Size and tint, applied when the glow is shown and whenever a setting or button size generation changed.
+-- `place` (the lethal glow's own placing) is called as place(glow, width, height, detector, button).
 local function styleGlow(f, button, groupId, place, detector)
+  if f.styleKey and f.styleGroup == groupId and f.sizeGen == passBuf.sizeGen then return end
   local w, h = buttonSize(button)
-  if f.styleKey and f.styleGroup == groupId and f.sw == w and f.sh == h then return end
   local scale = clampNumber(cfg().size, 100, 250, 140) / 100
   local rgb = groupId and colorOf(groupId)
   local cr, cg, cb = rgb and rgb[1] or -1, rgb and rgb[2] or -1, rgb and rgb[3] or -1
   if f.styleKey and f.sw == w and f.sh == h and f.ss == scale and f.sr == cr and f.sg == cg and f.sb == cb then
     f.styleGroup = groupId
+    f.sizeGen = passBuf.sizeGen
     return
   end
-  f.styleKey, f.styleGroup = true, groupId
+  f.styleKey, f.styleGroup, f.sizeGen = true, groupId, passBuf.sizeGen
   f.sw, f.sh, f.ss, f.sr, f.sg, f.sb = w, h, scale, cr, cg, cb
   local gw, gh = w * scale, h * scale
   if f.glowKind ~= "blizzard" then gw, gh = gw * 1.35, gh * 1.35 end
@@ -708,6 +715,7 @@ end
 local function hideGlow(f)
   if not f.on then return end
   f.on = false
+  f.lastAlpha = nil
   if f.ProcStartAnim then f.ProcStartAnim:Stop() end
   if f.ProcLoop then f.ProcLoop:Stop() end
   if f.pulse then f.pulse:Stop() end
@@ -736,6 +744,7 @@ function ns.SampleGlow(frame, groupId, on, alpha)
   local f = glowFor(frame, sampleGlows)
   if not f then return end
   f.styleKey = nil
+  f.lastAlpha = nil
   styleGlow(f, frame, groupId)
   if on then
     showGlow(f)
@@ -773,26 +782,31 @@ local function curveFor(pct, level)
 end
 
 local function usableNow(spellID)
+  if passReady and spellID ~= nil and passBuf.usableRead[spellID] then
+    return passBuf.usableVal[spellID], passBuf.usableNoPower[spellID]
+  end
+  local resUsable, resNoPower
   if type(C_Spell) == "table" and type(C_Spell.IsSpellUsable) == "function" then
     local ok, usable, noPower = pcall(C_Spell.IsSpellUsable, spellID)
     if ok and not isSecret(usable) and usable ~= nil then
-      return usable and true or false, (not isSecret(noPower) and noPower) and true or false
+      resUsable = usable and true or false
+      resNoPower = (not isSecret(noPower) and noPower) and true or false
     end
-    return nil
-  end
-  if type(IsUsableSpell) == "function" then
+  elseif type(IsUsableSpell) == "function" then
     local ok, usable, noPower = pcall(IsUsableSpell, spellID)
     if ok and not isSecret(usable) and usable ~= nil then
-      return usable and true or false, (not isSecret(noPower) and noPower) and true or false
+      resUsable = usable and true or false
+      resNoPower = (not isSecret(noPower) and noPower) and true or false
     end
   end
-  return nil
+  if passReady and spellID ~= nil then
+    passBuf.usableRead[spellID] = true
+    passBuf.usableVal[spellID] = resUsable
+    passBuf.usableNoPower[spellID] = resNoPower
+  end
+  return resUsable, resNoPower
 end
 
--- One update pass asks the client about the target, about combat and about the target's health once, however many
--- buttons carry a spell (ClassicConsoleGamepadUI's bars and the mirrored native bars make it a dozen or more).
-local passBuf = { alphaHas = {}, alphaVal = {} }
-local passReady = false
 local function resetPass()
   passReady = true
   passBuf.exists, passBuf.dead, passBuf.canAttack, passBuf.canAssist, passBuf.isSelf = nil, nil, nil, nil, nil
@@ -800,6 +814,9 @@ local function resetPass()
   passBuf.healthRead, passBuf.healthOk, passBuf.health = nil, nil, nil
   for k in pairs(passBuf.alphaHas) do passBuf.alphaHas[k] = nil end
   for k in pairs(passBuf.alphaVal) do passBuf.alphaVal[k] = nil end
+  for k in pairs(passBuf.usableRead) do passBuf.usableRead[k] = nil end
+  for k in pairs(passBuf.usableVal) do passBuf.usableVal[k] = nil end
+  for k in pairs(passBuf.usableNoPower) do passBuf.usableNoPower[k] = nil end
 end
 local function passState()
   if not passReady then resetPass() end
@@ -1191,7 +1208,13 @@ local function updateKill(entry, testing)
     showGlow(g, true)
     d.on = true
   end
-  g:SetAlpha(alpha)
+  if isSecret(alpha) then
+    g.lastAlpha = nil
+    g:SetAlpha(alpha)
+  elseif g.lastAlpha ~= alpha then
+    g.lastAlpha = alpha
+    g:SetAlpha(alpha)
+  end
   if not testing and not lastKill[button] then
     lastKill[button] = true
     trace(string.format("kill detector armed on %s (damage %d)", entry.name, math.floor(damage + 0.5)))
@@ -1450,16 +1473,37 @@ local function releaseDispel(button)
 end
 
 local function updateEntry(entry, testing)
+  local button = entry.button
+  if not testing and ask(button.IsVisible, button) == false then
+    local set = glows[button]
+    if set then
+      for _, gf in pairs(set) do if gf.on then hideGlow(gf) end end
+    end
+    local d = detectors[button]
+    if d and d.on then hideDetector(d) end
+    if entry.rule and entry.rule.dispel then
+      local bank = dispelBank[button]
+      if bank then showSide(bank, "friend", false); showSide(bank, "enemy", false) end
+    end
+    lastState[button] = nil
+    lastKill[button] = nil
+    return
+  end
   local on, alpha
   if testing then on, alpha = entry.rule and true or false, opacity() else on, alpha = windowFor(entry) end
-  local button = entry.button
   local f = glows[button] and glows[button][currentStyle()]
   if on then
     f = glowFor(button)
     if f then
       styleGlow(f, button, entry.group)
       showGlow(f)
-      f:SetAlpha(alpha)
+      if isSecret(alpha) then
+        f.lastAlpha = nil
+        f:SetAlpha(alpha)
+      elseif f.lastAlpha ~= alpha then
+        f.lastAlpha = alpha
+        f:SetAlpha(alpha)
+      end
     end
   elseif f and f.on then
     hideGlow(f)
@@ -1489,6 +1533,7 @@ local COLLECT_EVERY = 60
 local hasReactive = false
 
 local function rescan()
+  passBuf.sizeGen = passBuf.sizeGen + 1
   local now = GetTime and GetTime() or 0
   if collectDue or now - lastCollect >= COLLECT_EVERY then
     collectDue, lastCollect = false, now
@@ -1586,9 +1631,9 @@ local sinceUpdate, sinceScan = 0, 0
 local UPDATE_EVERY, IDLE_UPDATE_EVERY, SCAN_EVERY = 0.1, 0.3, 30
 local targetExists, playerInCombat = false, false
 -- A pass that an event asked for (the target's health, a usable change, a shapeshift, ...) waits until this long after the last
--- pass, capping event-driven passes at 20 a second (as ShieldsInfo's EVENT_GAP does); the glows still follow within a
--- twentieth of a second, and at once when no pass ran in the last 50 ms.
-local EVENT_GAP = 0.05
+-- pass, capping event-driven passes at 10 a second (as ShieldsInfo's EVENT_GAP does); the glows still follow within a
+-- tenth of a second, and at once when no pass ran in the last 100 ms.
+local EVENT_GAP = 0.10
 
 scheduleRescan = function() dirtyScan, collectDue = true, true end
 scheduleContentScan = function() dirtyScan = true end
@@ -1660,6 +1705,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     prepareSettings()
     for _, e in ipairs(EVENTS) do register(e) end
     for _, e in ipairs(UPDATE_EVENTS) do register(e) end
+    register("UI_SCALE_CHANGED")
+    register("DISPLAY_SIZE_CHANGED")
     register("PLAYER_LOGOUT")
     -- the target's health: only the target's, not every unit's
     if not pcall(self.RegisterUnitEvent, self, "UNIT_HEALTH", "target") then register("UNIT_HEALTH") end
@@ -1685,6 +1732,11 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     for k in pairs(lastSpell) do lastSpell[k] = nil end
   end
   if SPELL_CACHE_EVENTS[event] then clearSpellIdCache() end
+  if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+    passBuf.sizeGen = passBuf.sizeGen + 1
+    dirtyUpdate = true
+    return
+  end
   if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
     targetStamp = targetStamp + 1
     healthGen = healthGen + 1
@@ -1715,6 +1767,7 @@ ns._defaults = function() return DEFAULTS end
 
 -- A setting changed: styles, curves and glows are drawn again.
 function ns.Apply()
+  passBuf.sizeGen = passBuf.sizeGen + 1
   for k in pairs(curves) do curves[k] = nil end
   healthGen = healthGen + 1
   for _, store in ipairs({ glows, sampleGlows }) do
