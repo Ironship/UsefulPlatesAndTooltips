@@ -63,10 +63,6 @@ local menu -- the shared dropdown list
 local scene -- the live preview's mock frame
 local refreshPreview -- built with the preview; repaints it from the settings and the style
 
-local function setBackdrop(frame, shade, alpha)
-  BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 local function refreshControls()
   for i = 1, #controls do
     local row = controls[i]
@@ -544,22 +540,7 @@ local function buildContent(parent)
   presetLabel:SetText(BIT.L("Shields"))
   BIT.UI.TabSummary(parent, BIT.L("The remaining absorb of a shield on your frames and nameplates."), presetLabel)
 
-  local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-  pane:SetPoint("BOTTOMLEFT", 10, 10)
-  pane:SetWidth(PREVIEW_WIDTH)
-  setBackdrop(pane, 0.09)
-
-  local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-  area:SetPoint("BOTTOMRIGHT", -10, 10)
-  setBackdrop(area, 0.09)
-
-  local divider = area:CreateTexture(nil, "ARTWORK")
-  divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-  divider:SetHeight(1)
-  divider:SetPoint("TOPLEFT", 8, -34)
-  divider:SetPoint("TOPRIGHT", -8, -34)
+  local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH)
 
   buildLivePreview(pane)
   buildTabs(area)

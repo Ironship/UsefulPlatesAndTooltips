@@ -422,21 +422,9 @@ if BIT.RegisterTab then
       controls = {}
       BIT.UI.TabSummary(parent, BIT.L("Glows the button of a spell while it is the right moment to use it. The target's health "
         .. "may be hidden in a fight; the client's own comparison is used then."))
-      local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-      pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-      pane:SetPoint("BOTTOMLEFT", 10, 10)
-      pane:SetWidth(PREVIEW_WIDTH)
+      local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH, { paneBackdrop = false })
       buildPreview(pane)
       panel = pane
-      local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-      area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-      area:SetPoint("BOTTOMRIGHT", -10, 10)
-      BIT.UI.Backdrop(area, 0.09)
-      local divider = area:CreateTexture(nil, "ARTWORK")
-      divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-      divider:SetHeight(1)
-      divider:SetPoint("TOPLEFT", 8, -34)
-      divider:SetPoint("TOPRIGHT", -8, -34)
       local column = BIT.UI.ScrollColumn(area)
       column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
       column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)

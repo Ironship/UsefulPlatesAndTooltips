@@ -132,10 +132,6 @@ end
 -- greyed-out dependents; every row refreshes itself after any change.
 ----------------------------------------------------------------------------------------------
 
-local function setBackdrop(frame, shade, alpha)
-    BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 local function pushButton(parent, text, width, onClick)
     return BIT.UI.Button(parent, text, width, onClick)
 end
@@ -447,24 +443,10 @@ local function build(parent)
             .. "hunter alt; the preview and the appearance editor need no hunter and no target."), presetLabel)
     parent.hunterNote = note
 
-    local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-    pane:SetPoint("BOTTOMLEFT", 10, 10)
-    pane:SetWidth(PREVIEW_WIDTH)
-    setBackdrop(pane, 0.09)
+    local pane
+    pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH)
     parent.hunterPane = pane
-
-    area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-    area:SetPoint("BOTTOMRIGHT", -10, 10)
-    setBackdrop(area, 0.09)
     parent.hunterArea = area
-
-    local divider = area:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-    divider:SetHeight(1)
-    divider:SetPoint("TOPLEFT", 8, -34)
-    divider:SetPoint("TOPRIGHT", -8, -34)
 
     buildLivePreview(pane)
     parent.hunterSample = sample

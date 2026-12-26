@@ -115,10 +115,6 @@ local function findEntry(list, id)
   end
 end
 
-local function setBackdrop(frame, shade, alpha)
-  BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 ---------------------------------------------------------------------------------------------
 -- Preview
 ---------------------------------------------------------------------------------------------
@@ -445,17 +441,8 @@ end
 -- The preview and the settings, in window: the addon's own window, below its title bar, or
 -- inside UsefulPlatesAndTooltips the tab it is built into.
 local function buildContent(top)
-  local pane = CreateFrame("Frame", nil, window, "BackdropTemplate")
-  pane:SetPoint("TOPLEFT", 10, -top)
-  pane:SetPoint("BOTTOMLEFT", 10, 10)
-  pane:SetWidth(PREVIEW_WIDTH)
-  setBackdrop(pane, 0.09)
+  local pane, area = BIT.UI.SplitPane(window, PREVIEW_WIDTH, { top = top, divider = false })
   buildPreview(pane)
-
-  local area = CreateFrame("Frame", nil, window, "BackdropTemplate")
-  area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-  area:SetPoint("BOTTOMRIGHT", -10, 10)
-  setBackdrop(area, 0.09)
   local settingsTitle = BIT.UI.PreviewHeader(area, "Settings", 12)
   localizedText(settingsTitle, "OPT_SETTINGS")
   local column = BIT.UI.ScrollColumn(area)

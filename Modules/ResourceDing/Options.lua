@@ -24,10 +24,6 @@ local function clampNumber(value, low, high, fallback)
   return value
 end
 
-local function setBackdrop(frame, shade, alpha)
-  BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 local function previewIsShards()
   return activeTab and activeTab.name == "Shards"
 end
@@ -524,23 +520,8 @@ function Addon.CreateSettingsPanel(parent)
   local resourceText = BIT.UI.TabSummary(panel, "")
   panel.resourceText = resourceText
 
-  local pane = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-  pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-  pane:SetPoint("BOTTOMLEFT", 10, 10)
-  pane:SetWidth(PANE_WIDTH)
-  setBackdrop(pane, 0.09)
-
-  local area = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-  area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-  area:SetPoint("BOTTOMRIGHT", -10, 10)
-  setBackdrop(area, 0.09)
+  local pane, area = BIT.UI.SplitPane(panel, PANE_WIDTH)
   panel.settingsArea = area
-
-  local divider = area:CreateTexture(nil, "ARTWORK")
-  divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-  divider:SetHeight(1)
-  divider:SetPoint("TOPLEFT", 8, -34)
-  divider:SetPoint("TOPRIGHT", -8, -34)
 
   buildLivePreview(pane)
   settingsArea = area

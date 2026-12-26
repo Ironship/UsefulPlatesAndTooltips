@@ -643,6 +643,36 @@ function UI.PlaceNote(parent, y, text, width)
   return UI.PlaceRow(note, y + 4, note:GetHeight() + 10)
 end
 
+-- Standard two-column module settings layout: left preview `pane` + right settings `area`
+-- (with tooltip backdrops unless `opts.paneBackdrop == false`) and a gold `divider` under
+-- the right-hand sub-tab strip (set `opts.divider = false` to omit).
+function UI.SplitPane(parent, previewWidth, opts)
+  opts = opts or {}
+  local top = opts.top or UI.TAB_TOP or 44
+  local tmpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+  local pane = CreateFrame("Frame", nil, parent, tmpl)
+  pane:SetPoint("TOPLEFT", 10, -top)
+  pane:SetPoint("BOTTOMLEFT", 10, 10)
+  pane:SetWidth(previewWidth)
+  if opts.paneBackdrop ~= false then UI.Backdrop(pane, 0.09) end
+
+  local area = CreateFrame("Frame", nil, parent, tmpl)
+  area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
+  area:SetPoint("BOTTOMRIGHT", -10, 10)
+  UI.Backdrop(area, 0.09)
+
+  local divider
+  if opts.divider ~= false then
+    local y = opts.dividerY or -34
+    divider = area:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(unpack(UI.COLOR.divider))
+    divider:SetHeight(1)
+    divider:SetPoint("TOPLEFT", 8, y)
+    divider:SetPoint("TOPRIGHT", -8, y)
+  end
+  return pane, area, divider
+end
+
 -- Shared sub-tab strip + scroll columns inside a module's right-hand settings area.
 -- opts: { topInset, bottomInset, tabHeight, perRow, list, onSelect, getResetButton }
 -- Returns a host:

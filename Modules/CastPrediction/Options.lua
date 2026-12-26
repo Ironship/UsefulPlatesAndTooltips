@@ -725,22 +725,9 @@ if BIT.RegisterTab then
                 or "The marker shows what the description gives (it already includes your stats on Retail); hits seen in combat tune it. Crits, procs and resists stay unpredictable."
             BIT.UI.TabSummary(parent, BIT.L(summaryText), presetLabel)
 
-            local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-            pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-            pane:SetPoint("BOTTOMLEFT", 10, 10)
-            pane:SetWidth(PREVIEW_WIDTH)
+            local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH, { paneBackdrop = false })
             buildPreview(pane)
             panel = pane
-
-            local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-            area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-            area:SetPoint("BOTTOMRIGHT", -10, 10)
-            BIT.UI.Backdrop(area, 0.09)
-            local divider = area:CreateTexture(nil, "ARTWORK")
-            divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-            divider:SetHeight(1)
-            divider:SetPoint("TOPLEFT", 8, -34)
-            divider:SetPoint("TOPRIGHT", -8, -34)
             buildTabs(parent, area)
 
             refreshControls()

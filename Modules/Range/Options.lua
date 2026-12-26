@@ -34,10 +34,6 @@ local controls = {} -- every settings and preview row, refreshed after each chan
 local tabs, activeTab = {}, nil
 local preview = { out = false, noPlate = false } -- preview state, never a setting
 
-local function setBackdrop(frame, shade, alpha)
-  BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 local function refreshControls()
   for _, control in ipairs(controls) do control:Refresh() end
 end
@@ -273,7 +269,7 @@ local function buildLivePreview(pane)
   local barCard = CreateFrame("Frame", nil, pane, "BackdropTemplate")
   barCard:SetSize(CARD_WIDTH, 56)
   barCard:SetPoint("TOPLEFT", simulate, "BOTTOMLEFT", 0, -8)
-  setBackdrop(barCard, 0.07)
+  BIT.UI.Backdrop(barCard, 0.07)
   local button = CreateFrame("Frame", nil, barCard, "BackdropTemplate")
   button:SetSize(36, 36)
   button:SetPoint("LEFT", barCard, "LEFT", 12, 0)
@@ -348,24 +344,9 @@ local function buildContent(top, anchor)
   presetLabel:SetText(BIT.L("Range"))
   BIT.UI.TabSummary(window, BIT.L("A red X over your target while it is out of range, a green checkmark while it is in range."), presetLabel)
 
-  local pane = CreateFrame("Frame", nil, window, "BackdropTemplate")
-  pane:SetPoint("TOPLEFT", 10, -top)
-  pane:SetPoint("BOTTOMLEFT", 10, 10)
-  pane:SetWidth(PREVIEW_WIDTH)
-  setBackdrop(pane, 0.09)
+  local pane, area = BIT.UI.SplitPane(window, PREVIEW_WIDTH, { top = top })
   buildLivePreview(pane)
-
-  local area = CreateFrame("Frame", nil, window, "BackdropTemplate")
-  area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-  area:SetPoint("BOTTOMRIGHT", -10, 10)
-  setBackdrop(area, 0.09)
   window.settingsArea = area
-
-  local divider = area:CreateTexture(nil, "ARTWORK")
-  divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-  divider:SetHeight(1)
-  divider:SetPoint("TOPLEFT", 8, -34)
-  divider:SetPoint("TOPRIGHT", -8, -34)
 
   buildTabs()
   local reset = BIT.Looks.ResetButton(area, function() resetTab(activeTab) end)

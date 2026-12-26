@@ -476,16 +476,9 @@ if BIT.RegisterTab then
             controls = {}
             BIT.UI.TabSummary(parent, BIT.L("The client already knows how much healing is coming (UnitGetIncomingHeals). "
                 .. "This module redraws direct heals and adds estimates for your own heals over time."))
-            local pane = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-            pane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
-            pane:SetPoint("BOTTOMLEFT", 10, 10)
-            pane:SetWidth(PREVIEW_WIDTH)
+            local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH, { paneBackdrop = false, divider = false })
             buildPreview(pane)
             panel = pane
-            local area = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-            area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-            area:SetPoint("BOTTOMRIGHT", -10, 10)
-            BIT.UI.Backdrop(area, 0.09)
             BIT.UI.PreviewHeader(area, "Settings", 12)
             local column = BIT.UI.ScrollColumn(area)
             column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)

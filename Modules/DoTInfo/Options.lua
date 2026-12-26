@@ -133,10 +133,6 @@ local function findEntry(list, id)
     end
 end
 
-local function setBackdrop(frame, shade, alpha)
-    BIT.UI.Backdrop(frame, shade, alpha)
-end
-
 ---------------------------------------------------------------------------
 -- Preview
 ---------------------------------------------------------------------------
@@ -871,24 +867,12 @@ local function buildContent(top, anchor, withSummary)
             .. "with a kill icon when they will finish it."), presetLabel)
     end
 
-    local pane = CreateFrame("Frame", nil, window, "BackdropTemplate")
-    pane:SetPoint("TOPLEFT", 10, -top)
-    pane:SetPoint("BOTTOMLEFT", 10, 10)
-    pane:SetWidth(PREVIEW_WIDTH)
-    setBackdrop(pane, 0.09)
+    local pane, area = BIT.UI.SplitPane(window, PREVIEW_WIDTH, {
+        top = top,
+        dividerY = -34 - (TAB_ROWS - 1) * TAB_HEIGHT,
+    })
     buildPreview(pane)
-
-    local area = CreateFrame("Frame", nil, window, "BackdropTemplate")
-    area:SetPoint("TOPLEFT", pane, "TOPRIGHT", 10, 0)
-    area:SetPoint("BOTTOMRIGHT", -10, 10)
-    setBackdrop(area, 0.09)
     window.settingsArea = area
-
-    local divider = area:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(unpack(BIT.UI.COLOR.divider))
-    divider:SetHeight(1)
-    divider:SetPoint("TOPLEFT", 8, -34 - (TAB_ROWS - 1) * TAB_HEIGHT)
-    divider:SetPoint("TOPRIGHT", -8, -34 - (TAB_ROWS - 1) * TAB_HEIGHT)
 
     buildTabs()
     local reset = BIT.Looks.ResetButton(area, function() resetTab(activeTab) end)
