@@ -35,11 +35,11 @@ local DURATION_FIRST = {
 -- Where it stands after: "75 Schattenschaden im Verlauf von 3 Sek.", "39 Punkt(e) zusätzlichen Schaden über 9 Sek."
 -- Captures: start, amount, words before "schaden", seconds.
 local DURATION_AFTER = {
-    "()(%d+)([^%d%.\n]-)[Ss]chaden%s+im Verlauf von (%d+%.?%d*) Sek",
-    "()(%d+)([^%d%.\n]-)[Ss]chaden%s+über (%d+%.?%d*) Sek",
+    "()(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden%s+im Verlauf von (%d+%.?%d*) Sek",
+    "()(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden%s+über (%d+%.?%d*) Sek",
     -- Forever's German client leaves some texts English but with the German unit: "bleed for 119 damage over
     -- 21 Sek.." (Lacerate ranks 1-3). The empty capture reads as physical.
-    "()(%d+)( ?)damage over (%d+%.?%d*) Sek",
+    "()(%d+%.?%d*)( ?)damage over (%d+%.?%d*) Sek",
 }
 
 -- Finisher lines between the amount and the seconds: "1 Punkt: 40 Schaden über 8 Sekunden." (Rupture),
@@ -105,9 +105,7 @@ end
 
 -- German number formats to Lua's: "1.132" -> "1132", "7,1" -> "7.1".
 local function plainNumbers(desc)
-    local text, count = desc, 1
-    while count > 0 do text, count = text:gsub("(%d)%.(%d%d%d)%f[%D]", "%1%2") end
-    return (text:gsub("(%d),(%d)", "%1.%2"))
+    return ns.locale.plainNumbers(desc, "european")
 end
 
 -- The school of "<amount><words>schaden", or nil if `words` holds more than fillers and a school word.
@@ -120,7 +118,7 @@ end
 
 -- The first "<amount> ...schaden" in `clause`: amount, school, and where it starts.
 local function firstDamage(clause)
-    for start, amount, words in clause:gmatch("()(%d+)([^%d]-)[Ss]chaden") do
+    for start, amount, words in clause:gmatch("()(%d+%.?%d*)([^%d]-)[Ss]chaden") do
         local school = schoolFromGerman(words)
         if school then return tonumber(amount), school, start end
     end
@@ -129,7 +127,7 @@ end
 -- Same shape as parseFinisher in Core.lua.
 local function parseFinisher(text, comboPoints)
     local byPoints, highest = {}, 0
-    for pointsText, amount, words, secs in text:gmatch("(%d+) Punkte?%s*:%s*(%d+)%s+([^%d\n]-)(%d+%.?%d*) Sek") do
+    for pointsText, amount, words, secs in text:gmatch("(%d+) Punkte?%s*:%s*(%d+%.?%d*)%s+([^%d\n]-)(%d+%.?%d*) Sek") do
         if FINISHER_LINE_WORDS[words:match("^(.-)%s*$")] then
             local points = tonumber(pointsText)
             byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
@@ -161,8 +159,8 @@ local function germanParseDot(desc, comboPoints)
     local best, total, school, duration
     for _, pattern in ipairs(DURATION_FIRST) do
         for start, secs, after in text:gmatch(pattern) do
-            -- The amount follows in the same clause.
-            local clause = text:sub(after):match("^[^%.\n]*")
+            -- The amount follows in the same clause; protect decimal points inside numbers from sentence splitting.
+            local clause = text:sub(after):gsub("(%d)%.(%d)", "%1\1%2"):match("^[^%.\n]*"):gsub("\1", ".")
             local amount, amountSchool, at = firstDamage(clause)
             -- Words between the duration and the amount that make it the duration of something else: per second
             -- (a channel), or a percentage (Thunder Clap: "erhöht die Zeit zwischen ihren Angriffen 30 Sek. lang um
@@ -191,17 +189,17 @@ local function germanParseDot(desc, comboPoints)
     end
     -- Black Arrow: "verursacht 150 Schattenschaden und zieht 30 Sek. lang 150 Mana ab."
     if not total then
-        local drained, words, secs = text:match("(%d+)([^%d%.\n]-)[Ss]chaden und zieht (%d+%.?%d*) Sek%a*%.? lang %d+ Mana ab")
+        local drained, words, secs = text:match("(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden und zieht (%d+%.?%d*) Sek%a*%.? lang %d+%.?%d* Mana ab")
         local drainSchool = drained and schoolFromGerman(words)
         if drainSchool then total, school, duration = tonumber(drained), drainSchool, tonumber(secs) end
     end
     if total and duration > 0 then return total, school, duration end
 
     -- "alle 1 Sek. 72 Naturschaden ... Hält 10 Sek. lang an."
-    local every, amount, words = text:match("alle (%d+%.?%d*) Sek%a*%.?%s*(%d+)([^%d%.\n]-)[Ss]chaden")
+    local every, amount, words = text:match("alle (%d+%.?%d*) Sek%a*%.?%s*(%d+%.?%d*)([^%d%.\n]-)[Ss]chaden")
     school = words and schoolFromGerman(words)
     if not school then
-        every, amount, words = text:match("alle (%d+%.?%d*) Sek%a*%.?%s*(%d+)([^%d%.\n]-)Gesundheit")
+        every, amount, words = text:match("alle (%d+%.?%d*) Sek%a*%.?%s*(%d+%.?%d*)([^%d%.\n]-)Gesundheit")
         school = words and schoolFromGerman(words) and PHYSICAL
     end
     local lasts = text:match("Hält (%d+%.?%d*) Sek")

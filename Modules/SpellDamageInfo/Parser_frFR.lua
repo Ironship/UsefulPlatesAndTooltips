@@ -56,20 +56,16 @@ end
 
 -- Numbers as the English readers take them: "1 290" -> "1290", "1,2" -> "1.2".
 local function englishNumbers(t)
-  local prev
-  repeat prev = t; t = gsub(t, "%f[0-9]([0-9][0-9]?[0-9]?) ([0-9][0-9][0-9])%f[^0-9]", "%1%2") until t == prev
-  return (gsub(t, "([0-9]),([0-9])", "%1.%2"))
+  return U.plainNumbers(t, "european")
 end
 
 local function toEnglish(text)
-  text = gsub(text, "\226\128\175", " ")
-  return englishNumbers(gsub(text, "\194\160", " "))
+  return englishNumbers(text)
 end
 
 -- "1 290" (thousands, after the no-break space went), "1,2", a typographic apostrophe, a bare "s" or
 -- "m" as a unit ("toutes les 5 s", "à moins de 20 m"), a narrow no-break space.
 local function normaliseNumbers(t)
-  t = gsub(t, "\226\128\175", " ")
   t = gsub(t, "\226\128\153", "'")
   t = englishNumbers(t)
   t = gsub(t, "([0-9]) s%f[^a-z\128-\255]", "%1 sec")

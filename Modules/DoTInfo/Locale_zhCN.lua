@@ -78,8 +78,8 @@ local NAMES = {
 }
 
 local function normalize(desc)
-    desc = desc:gsub("[\192-\255][\128-\191]*", TRADITIONAL)
-    return (desc:gsub("([0-9]),([0-9][0-9][0-9])", "%1%2"))
+    desc = ns.locale.plainNumbers(desc, "comma")
+    return (desc:gsub("[\192-\255][\128-\191]*", TRADITIONAL))
 end
 
 local function isFinisher(desc)
@@ -99,8 +99,8 @@ local function parseFinisher(desc, comboPoints)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
     end
-    for pts, secs, amount in desc:gmatch("([0-9]+)点 *: *([0-9]+%.?[0-9]*)秒内([0-9]+)点") do add(pts, amount, secs) end
-    for pts, amount, secs in desc:gmatch("([0-9]+)点 *: *([0-9]+)点伤害[^0-9]-持续([0-9]+%.?[0-9]*)秒") do
+    for pts, secs, amount in desc:gmatch("([0-9]+)点 *: *([0-9]+%.?[0-9]*)秒内([0-9]+%.?[0-9]*)点") do add(pts, amount, secs) end
+    for pts, amount, secs in desc:gmatch("([0-9]+)点 *: *([0-9]+%.?[0-9]*)点伤害[^0-9]-持续([0-9]+%.?[0-9]*)秒") do
         add(pts, amount, secs)
     end
     if highest == 0 then return nil end
@@ -122,7 +122,7 @@ local function parseDot(desc, comboPoints)
     -- The last "N秒内 ... X点[school]伤害" clause, so a direct hit first (Immolate, Moonfire, Flame Shock) yields the
     -- periodic part. Heals ("恢复总计45点生命值") have no "伤害".
     local total, school, duration
-    for secs, before, amount, words in desc:gmatch("([0-9]+%.?[0-9]*)秒内([^0-9]-)([0-9]+)点([^0-9]-)伤害") do
+    for secs, before, amount, words in desc:gmatch("([0-9]+%.?[0-9]*)秒内([^0-9]-)([0-9]+%.?[0-9]*)点([^0-9]-)伤害") do
         if oneClause(before) and oneClause(words) then
             total, school, duration = tonumber(amount), schoolFromWords(words), tonumber(secs)
         end
@@ -131,7 +131,7 @@ local function parseDot(desc, comboPoints)
 
     -- A drain stated as a rate: "每3秒将目标的11点生命值转移给施法者，持续30秒" (Siphon Life; its school comes from
     -- SCHOOL_BY_NAME). Drain Life reads the same way but is ignored by name.
-    local every, amount = desc:match("每([0-9]+%.?[0-9]*)秒[^0-9]-([0-9]+)点生命值")
+    local every, amount = desc:match("每([0-9]+%.?[0-9]*)秒[^0-9]-([0-9]+%.?[0-9]*)点生命值")
     local lasts = desc:match("持续([0-9]+%.?[0-9]*)秒")
     if every and amount and lasts then
         every, lasts = tonumber(every), tonumber(lasts)

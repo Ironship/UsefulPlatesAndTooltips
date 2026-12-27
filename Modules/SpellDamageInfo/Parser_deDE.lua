@@ -56,9 +56,7 @@ end
 -- "Cannibalize 1.290 of your own Health over 15 Sek.", "suffer 175 bis 189 Holy damage". They are
 -- put the English way, so the English readers take them as they are meant.
 local function toEnglish(text)
-  local t, prev = text, nil
-  repeat prev = t; t = gsub(t, "([0-9])%.([0-9][0-9][0-9])", "%1%2") until t == prev
-  t = gsub(t, "([0-9]),([0-9])", "%1.%2")
+  local t = U.plainNumbers(text, "european")
   t = gsub(t, "([0-9]) bis ([0-9])", "%1 to %2")
   t = gsub(t, "([0-9]) [Ss]ek%.", "%1 sec")
   t = gsub(t, "([0-9]) [Mm]in%.", "%1 min")
@@ -66,10 +64,7 @@ local function toEnglish(text)
 end
 
 local function normaliseNumbers(t)
-  local prev
-  repeat prev = t; t = gsub(t, "([0-9])%.([0-9][0-9][0-9])", "%1%2") until t == prev
-  t = gsub(t, "([0-9]),([0-9])", "%1.%2")
-  return t
+  return U.plainNumbers(t, "european")
 end
 
 -- "der zwischen 42 und 63 Schimärenschaden zufügt": the range the usual "42 bis 63" way, only where the

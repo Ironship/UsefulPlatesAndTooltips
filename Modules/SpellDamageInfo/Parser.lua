@@ -242,8 +242,37 @@ local function stripFillers(s, fillers)
   return s
 end
 
+local function stripNbsp(t)
+  t = gsub(t, "\194\160", " ")
+  return (gsub(t, "\226\128\175", " "))
+end
+
+-- Normalise thousands separators and decimal commas to plain Lua numbers:
+--   "comma":    1,100 / 1,100,000 -> 1100 / 1100000 (en, ko, zh)
+--   "european": 1.100 / 1,100 / 1 100 / 1.100.000 -> 1100 / 1100000, then 1,5 -> 1.5
+--               (de, es/esMX, fr, pt, ru). Anchoring on [1-9][0-9]* preserves 0.125/0,125
+--               and allows 4+ digit prefixes after the first pass (millions/billions).
+local function plainNumbers(t, mode)
+  t = stripNbsp(t)
+  local prev
+  if mode == "european" then
+    repeat
+      prev = t
+      t = gsub(t, "%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+      t = gsub(t, "%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+      t = gsub(t, "%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    until t == prev
+    return (gsub(t, "([0-9]),([0-9])", "%1.%2"))
+  end
+  repeat
+    prev = t
+    t = gsub(t, "%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+  until t == prev
+  return t
+end
+
 Parser.util = { NUM = NUM, WORD = WORD, num = num, D = D, amountOf = amountOf, hasAny = hasAny,
-  unitSeconds = unitSeconds, stripFillers = stripFillers }
+  unitSeconds = unitSeconds, stripFillers = stripFillers, stripNbsp = stripNbsp, plainNumbers = plainNumbers }
 
 -- Take "lasts N sec" / "Hält N Sek. lang an" out of the text: it is the duration of the whole
 -- effect, used by "every N sec" amounts anywhere in the description.
@@ -360,10 +389,10 @@ end
 -- and the language.
 local function prepare(text, lang)
   local t = gsub(text, "[\r\n\t]+", " ")
-  t = gsub(t, "\194\160", " ") -- no-break space
+  t = stripNbsp(t)
   t = gsub(t, "|c[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]", "")
+  t = gsub(t, "|cn[A-Za-z0-9_]+:", "")
   t = gsub(t, "|r", "")
-  t = replaceFormulas(t)
   t = gsub(t, "[A-Z]", ASCII_LOWER)
   if find(t, "[\128-\255]") then
     for _, code in ipairs(order) do
@@ -373,13 +402,19 @@ local function prepare(text, lang)
   if not packs[lang] then lang = detectLanguage(t) end
   local pack = packs[lang]
   t = pack.normaliseNumbers(t)
+  t = replaceFormulas(t)
   t = pack.rewrite(t)
   return t, lang
 end
 
+-- Unmistakable English words that prevent non-English sniffing from claiming mixed-language
+-- Forever descriptions (such as an English spell that keeps a German "15 Sek." unit).
+local STRONG_EN = { "damage", "health", "restores", "heals", "absorbs", "attack power", "weapon", " the ", " of ", " over " }
+
 -- A German client still shows some texts in English: Forever's does for spells Forever changed
 -- ("Converts 52 Health into 52 Mana for you."). TextLanguage(text, lang) gives the base language
--- ("en") for a text with base words and not one word of lang's own, and lang otherwise.
+-- ("en") for a text with base words and not one word of lang's own, detects non-English text
+-- when lang fell back to "en" (e.g. Forever reporting GetLocale() == "enUS"), and returns lang otherwise.
 function Parser.TextLanguage(text, lang)
   if type(text) == "string" then
     for _, code in ipairs(order) do
@@ -388,8 +423,20 @@ function Parser.TextLanguage(text, lang)
     end
   end
   local pack = packs[lang]
-  if not pack or lang == BASE or type(text) ~= "string" then return lang end
+  if not pack or type(text) ~= "string" then return lang end
   local t = " " .. gsub(gsub(text, "[\r\n]+", " "), "[A-Z]", ASCII_LOWER) .. " "
+  if lang == BASE then
+    if not hasAny(t, STRONG_EN) then
+      if find(t, "[\128-\255]") then
+        for _, code in ipairs(order) do
+          if packs[code].lower then t = packs[code].lower(t) end
+        end
+      end
+      local detected = detectLanguage(t)
+      if detected ~= BASE then return detected end
+    end
+    return lang
+  end
   if hasAny(t, packs[BASE].words) and not hasAny(t, pack.words) then return BASE end
   return lang
 end

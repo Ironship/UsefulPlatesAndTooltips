@@ -35,6 +35,7 @@ local SCHOOLS = {
 -- Words that may sit between an amount and its damage word.
 local FILLERS_ES = {
   "p de ", "p ", "puntos de ", "punto de ", "puntos ", "punto ", "m" .. A .. "s de ", "m" .. A .. "s ",
+  "extras de ", "extra de ", "extras ", "extra ",
   "adicionales de ", "adicionales ", "de ",
 }
 
@@ -52,26 +53,22 @@ local function detect(t)
   return find(t, DANO, 1, true) or find(t, " p. de ", 1, true)
 end
 
--- Numbers as the English readers take them: "1.742" -> "1742", "1 290" -> "1290", "1,2" -> "1.2".
+-- Numbers as the English readers take them: "1.742" / "1,742" / "1 290" -> "1742"/"1290", "1,2" -> "1.2".
 local function englishNumbers(t)
-  local prev
-  repeat
-    prev = t
-    t = gsub(t, "%f[0-9]([0-9][0-9]?[0-9]?) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
-    t = gsub(t, "%f[0-9]([0-9][0-9]?[0-9]?)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
-  until t == prev
-  return (gsub(t, "([0-9]),([0-9])", "%1.%2"))
+  return U.plainNumbers(t, "european")
 end
 
 local function toEnglish(text)
-  text = englishNumbers(gsub(text, "\194\160", " "))
+  text = englishNumbers(text)
+  text = gsub(text, "([0-9]) seg%.?%f[^a-z\128-\255]", "%1 sec")
   return (gsub(text, "([0-9]) s%f[^a-z\128-\255]", "%1 sec"))
 end
 
--- "1.742", "1,2", a bare "s" as a unit ("durante 12 s", "cada 2 s").
+-- "1.742", "1,742" (esMX), "1,2", a bare "s" or "seg." as a unit ("durante 12 s", "durante 18 seg.", "cada 2 s").
 local function normaliseNumbers(t)
   t = englishNumbers(t)
   t = gsub(t, "([0-9]) s%f[^a-z\128-\255]", "%1 sec")
+  t = gsub(t, "([0-9]) seg%.?%f[^a-z\128-\255]", "%1 sec")
   t = gsub(t, "([0-9]) h%f[^a-z\128-\255]", "%1 hora")
   t = gsub(t, "([0-9]) segundos?%f[^a-z\128-\255]", "%1 sec")
   t = gsub(t, "([0-9]) minutos?%f[^a-z\128-\255]", "%1 min")
@@ -490,7 +487,7 @@ Parser.RegisterPack("es", {
   sealEnergy = "desatar la energ" .. I .. "a de este sello",
   judgementSpell = "desata la energ" .. I .. "a de un hechizo de sello",
   words = SPANISH_WORDS,
-  units = { sec = 1, segundo = 1, min = 60, hora = 3600 },
+  units = { sec = 1, seg = 1, segundo = 1, min = 60, hora = 3600 },
   distanceWords = { m = true, metros = true, metro = true },
   hp5 = "(" .. NUM .. ") p la regeneraci" .. O .. "n de salud cada (" .. NUM .. ") sec",
   tickTails = { "^ *cada ", "^ *por segundo" },

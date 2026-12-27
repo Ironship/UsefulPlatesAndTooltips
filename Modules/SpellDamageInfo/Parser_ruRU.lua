@@ -30,9 +30,7 @@ local function lower(t)
 end
 
 local function normaliseNumbers(t)
-  local prev
-  repeat prev = t; t = gsub(t, "([0-9]) ([0-9][0-9][0-9])%f[^0-9]", "%1%2") until prev == t
-  return (gsub(t, "([0-9]),([0-9])", "%1.%2"))
+  return U.plainNumbers(t, "european")
 end
 
 local function rewrite(t)
@@ -52,6 +50,7 @@ end
 
 -- Forever leaves some spells in English on a Russian client ("Wounds the target causing them to bleed for 119 damage over 21 сек.")
 local function toEnglish(text)
+  text = U.plainNumbers(text, "european")
   text = gsub(text, "([0-9]) сек%.?", "%1 sec")
   return (gsub(text, "([0-9]) мин%.?", "%1 min"))
 end

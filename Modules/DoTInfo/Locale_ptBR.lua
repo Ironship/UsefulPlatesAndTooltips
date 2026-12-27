@@ -61,9 +61,9 @@ local NAMES = {
     ["Explosive Trap"] = { "Armadilha Explosiva" },
 }
 
--- Thousands separators ("1.132" -> "1132") and decimal commas ("1,5 s" -> "1.5 s").
+-- Thousands separators ("1.132" / "1,132" / "1 132") and decimal commas ("1,5 s" -> "1.5 s").
 local function normalize(desc)
-    return (desc:gsub("(%d)%.(%d%d%d)", "%1%2"):gsub("(%d),(%d)", "%1.%2"))
+    return ns.locale.plainNumbers(desc, "european")
 end
 
 local function isFinisher(desc)
@@ -78,7 +78,7 @@ end
 -- "1 ponto: 44 de dano ao longo de 12 s." per combo point count (Rip, Rupture).
 local function parseFinisher(desc, comboPoints)
     local byPoints, highest = {}, 0
-    for pts, amount, secs in desc:gmatch("(%d+) pontos? *: *(%d+) de dano ao longo de (%d+%.?%d*) s") do
+    for pts, amount, secs in desc:gmatch("(%d+) pontos? *: *(%d+%.?%d*) de dano ao longo de (%d+%.?%d*) s") do
         local points = tonumber(pts)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
@@ -97,14 +97,14 @@ local function parseDot(desc, comboPoints)
     -- The last "X de dano [school] ao longo de N s" clause, so a direct hit first (Immolate, Moonfire, Rake) yields
     -- the periodic part. Between "dano" and "ao longo" there are no digits or sentence ends.
     local total, school, duration
-    for amount, words, secs in desc:gmatch("(%d+) de dano([^%d%.]-) ao longo de (%d+%.?%d*) s") do
+    for amount, words, secs in desc:gmatch("(%d+%.?%d*) de dano([^%d%.]-) ao longo de (%d+%.?%d*) s") do
         total, school, duration = tonumber(amount), schoolFromWords(words), tonumber(secs)
     end
     if total and duration and duration > 0 then return total, school, duration end
 
     -- A drain stated as a rate: "Transfere 11 pontos de vida do alvo para o lançador a cada 3 s. Dura 30 s." (Siphon
     -- Life; its school comes from SCHOOL_BY_NAME). Drain Life reads the same way but is ignored by name.
-    local amount, every = desc:match("Transfere (%d+) pontos de vida.-a cada (%d+%.?%d*) s")
+    local amount, every = desc:match("Transfere (%d+%.?%d*) pontos de vida.-a cada (%d+%.?%d*) s")
     local lasts = desc:match("Dura (%d+%.?%d*) s")
     if amount and every and lasts then
         every, lasts = tonumber(every), tonumber(lasts)

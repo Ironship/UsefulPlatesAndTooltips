@@ -112,6 +112,31 @@ end
 -- The registry
 ---------------------------------------------------------------------------
 
+-- Normalise tooltip colour escapes, NBSP/NNBSP, thousands separators and decimal commas to plain Lua numbers:
+--   "comma":    1,100 / 1,100,000 -> 1100 / 1100000 (en, ko, zh)
+--   "european": 1.100 / 1,100 / 1 100 / 1.100.000 -> 1100 / 1100000, then 1,5 -> 1.5
+--               (de, es/esMX, fr, pt, ru, and language-agnostic callers).
+function L.plainNumbers(desc, mode)
+    if type(desc) ~= "string" then return desc end
+    local t = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[A-Za-z0-9_]+:", ""):gsub("|r", "")
+    t = t:gsub("\194\160", " "):gsub("\226\128\175", " ")
+    local prev
+    if mode == "european" then
+        repeat
+            prev = t
+            t = t:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+            t = t:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+            t = t:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        until t == prev
+        return (t:gsub("([0-9]),([0-9])", "%1.%2"))
+    end
+    repeat
+        prev = t
+        t = t:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    until t == prev
+    return t
+end
+
 -- The first registered language that reads `desc` as a DoT: total damage, school mask, duration, stated tick
 -- interval (the returns of parseDot in Core.lua).
 function L.parseDot(desc, comboPoints)

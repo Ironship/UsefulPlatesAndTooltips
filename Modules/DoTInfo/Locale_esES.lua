@@ -61,9 +61,9 @@ local NAMES = {
     ["Scorpid Poison"] = { "Veneno de escórpido" },
 }
 
--- Thousands separator and decimal comma: "1.314" -> "1314", "1,5 s" -> "1.5 s".
+-- Thousands separator ("1.314" / "1,314" / "1 314") and decimal comma ("1,5 s" -> "1.5 s").
 local function normalize(desc)
-    return (desc:gsub("(%d)%.(%d%d%d)", "%1%2"):gsub("(%d),(%d)", "%1.%2"))
+    return ns.locale.plainNumbers(desc, "european")
 end
 
 -- "Remate que inflige daño en el tiempo...: 1 punto: 44 de daño durante 12 s." (Destripar)
@@ -80,7 +80,7 @@ end
 -- "1 punto: 25 p. de daño durante 8 s" (Ruptura).
 local function parseFinisher(desc, comboPoints)
     local byPoints, highest = {}, 0
-    for pointsText, amount, secs in desc:gmatch("(%d+) puntos?%s*:%s*(%d+)%D-durante (%d+%.?%d*) s") do
+    for pointsText, amount, secs in desc:gmatch("(%d+) puntos?%s*:%s*(%d+%.?%d*)%D-durante (%d+%.?%d*) s") do
         local points = tonumber(pointsText)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
@@ -102,7 +102,7 @@ local function parseDot(desc, comboPoints)
     -- The amount is the last number before "durante", and must read as an amount ("p." or "de daño" after it,
     -- not "40% durante" as in Seccionar) of damage. Takes the last such clause, like the English parser.
     local total, school, duration
-    for pos, amount, words, secs in desc:gmatch("()(%d+)(%D-)durante (%d+%.?%d*) s") do
+    for pos, amount, words, secs in desc:gmatch("()(%d+%.?%d*)(%D-)durante (%d+%.?%d*) s") do
         local isAmount = words:find("^%s*p%.") or words:find("^%s*de daño")
         local isDamage = words:find("daño") or desc:sub(math.max(1, pos - 20), pos - 1):find("daño")
         if isAmount and isDamage then
@@ -112,7 +112,7 @@ local function parseDot(desc, comboPoints)
     if total and duration > 0 then return total, school, duration end
 
     -- "Transfiere 11 p. de salud del objetivo al taumaturgo cada 3 s. Dura 30 s." (Succionar vida)
-    local amount, words, every = desc:match("(%d+)(%D-)cada (%d+%.?%d*) s")
+    local amount, words, every = desc:match("(%d+%.?%d*)(%D-)cada (%d+%.?%d*) s")
     local lasts = desc:match("[Dd]ura (%d+%.?%d*) s")
     if amount and every and lasts and (words:find("daño") or words:find("salud")) then
         every, lasts = tonumber(every), tonumber(lasts)

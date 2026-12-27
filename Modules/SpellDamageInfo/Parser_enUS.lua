@@ -30,9 +30,7 @@ local ENGLISH_WORDS = { " the ", " a ", " you", " for ", " and ", " of ", " to "
   " by ", "damage", " sec", "health", "restores", "heals" }
 
 local function normaliseNumbers(t)
-  local prev
-  repeat prev = t; t = gsub(t, "([0-9]),([0-9][0-9][0-9])", "%1%2") until t == prev
-  return t
+  return U.plainNumbers(t, "comma")
 end
 
 -- Living Bomb: "After 12 sec or when the spell is dispelled, the target explodes dealing 26 ...":

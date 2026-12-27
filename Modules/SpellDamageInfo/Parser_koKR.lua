@@ -36,12 +36,11 @@ local function detect(t)
 end
 
 local function normaliseNumbers(t)
-  local prev
-  repeat prev = t; t = gsub(t, "([0-9]),([0-9][0-9][0-9])%f[^0-9]", "%1%2") until t == prev
-  return t
+  return U.plainNumbers(t, "comma")
 end
 
 local function toEnglish(text)
+  text = U.plainNumbers(text, "comma")
   text = gsub(text, "([0-9]) ?초", "%1 sec")
   return (gsub(text, "([0-9]) ?분", "%1 min"))
 end

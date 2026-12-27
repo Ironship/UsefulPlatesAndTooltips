@@ -311,7 +311,7 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         or (integer(spellID, 1) and R.poisonSpells[spellID] and spellID)
     if not spellID or secret(desc) or type(desc) ~= "string" then return end
     local config = auraConfig or R.spells[spellID] or R.poisonSpells[spellID]
-    local text = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local text = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[A-Za-z0-9_]+:", ""):gsub("|r", "")
     text = text:gsub("\194\160", " "):gsub("\226\128\175", " ")
     -- Optional talent previews are not the current spell's amount; nested blocks are possible.
     local previous
@@ -319,14 +319,29 @@ function R.Parse(spellID, desc, comboPoints, parseLegacy, auraConfig)
         previous = text
         text = text:gsub("%b[]", " ")
     until text == previous
-    local locale = ask(GetLocale) or "enUS"
+    local textLocale = ask(C_CVar and C_CVar.GetCVar, "textLocale") or ask(GetCVar, "textLocale")
+    local locale = (type(textLocale) == "string" and textLocale ~= "") and textLocale or ask(GetLocale) or "enUS"
     local original = text
-    local count = 1
     if locale == "enUS" or locale == "enGB" then
-        while count > 0 do text, count = text:gsub("(%d),(%d)", "%1%2") end
+        if ns.locale and ns.locale.plainNumbers then
+            text = ns.locale.plainNumbers(text, "comma")
+        else
+            local prev
+            repeat prev = text; text = text:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2") until text == prev
+        end
     elseif locale == "deDE" then
-        while count > 0 do text, count = text:gsub("(%d)%.(%d%d%d)%f[%D]", "%1%2") end
-        text = text:gsub("(%d),(%d)", "%1.%2")
+        if ns.locale and ns.locale.plainNumbers then
+            text = ns.locale.plainNumbers(text, "european")
+        else
+            local prev
+            repeat
+                prev = text
+                text = text:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+                text = text:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+                text = text:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+            until text == prev
+            text = text:gsub("([0-9]),([0-9])", "%1.%2")
+        end
     end
     text = text:gsub("%d+%.?%d*%s*%%", "") -- AP/talent percentages are not flat damage amounts.
     local total, school, duration, interval, isPermanent

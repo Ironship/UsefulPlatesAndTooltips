@@ -55,12 +55,11 @@ end
 -- "1,742" -> "1742", full-width percent
 local function normaliseNumbers(t)
   t = gsub(t, "％", "%%")
-  local prev
-  repeat prev = t; t = gsub(t, "([0-9]),([0-9][0-9][0-9])%f[^0-9]", "%1%2") until t == prev
-  return t
+  return U.plainNumbers(t, "comma")
 end
 
 local function toEnglish(text)
+  text = U.plainNumbers(text, "comma")
   text = gsub(text, "([0-9]) ?秒", "%1 sec")
   text = gsub(text, "([0-9]) ?分钟", "%1 min")
   return text

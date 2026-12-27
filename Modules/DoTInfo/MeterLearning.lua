@@ -70,12 +70,22 @@ end
 -- largest as the tick and the middle as the duration. Falls back to the fixed 6 s when the text is unreadable.
 local function wrackDuration(desc)
   if type(desc) ~= "string" or BIT.IsSecret(desc) then return 6 end
-  for _, sep in ipairs({ ",", "%.", " ", "\194\160", "\226\128\175" }) do
-    desc = desc:gsub("(%d)" .. sep .. "(%d%d%d)%f[^%d]", "%1%2")
+  if ns.locale and ns.locale.plainNumbers then
+    desc = ns.locale.plainNumbers(desc, "european")
+  else
+    desc = desc:gsub("\194\160", " "):gsub("\226\128\175", " ")
+    local prev
+    repeat
+      prev = desc
+      for _, sep in ipairs({ ",", "%.", " " }) do
+        desc = desc:gsub("%f[0-9]([1-9][0-9]*)" .. sep .. "([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+      end
+    until desc == prev
+    desc = desc:gsub("([0-9]),([0-9])", "%1.%2")
   end
   local numbers = {}
-  for number, after in desc:gmatch("(%d+)([^%d]?[^%d]?[^%d]?[^%d]?)") do
-    local rest = after:gsub("^ ", ""):gsub("^\194\160", ""):gsub("^\226\128\175", "")
+  for number, after in desc:gmatch("(%d+%.?%d*)([^%d]?[^%d]?[^%d]?[^%d]?)") do
+    local rest = after:gsub("^ ", "")
     if not (rest:find("^%%") or rest:find("^\239\188\133")) then table.insert(numbers, tonumber(number)) end
     if #numbers == 3 then break end
   end

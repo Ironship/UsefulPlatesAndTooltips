@@ -198,11 +198,12 @@ local function numberAt(text, at)
   return t and t ~= "" and t or nil
 end
 
--- The words between two stat components of an enchant: a comma or the word "and"
--- ("und" in German), with the spaces around it; nil when other words stand there.
+-- The words between two stat components of an enchant: a comma or conjunction
+-- ("and"/"und"/"y"/"et"/"e"/"и"), with the spaces around it; nil when other words stand there.
 local function separatorAt(text, at)
   local rest = text:sub(at)
   local sep = rest:match("^%s*,%s*") or rest:match("^%s+and%s+") or rest:match("^%s+und%s+")
+    or rest:match("^%s+y%s+") or rest:match("^%s+et%s+") or rest:match("^%s+e%s+") or rest:match("^%s+и%s+")
   return sep and #sep or nil
 end
 
@@ -251,7 +252,20 @@ end
 -- or "Use: ...", a percent, a duration, a name without a number) makes the whole line
 -- prose, and the enchant adds nothing: only the stats this module knows are taken, and a
 -- missing enchant beats a wrong stat.
+local function normaliseEnchantNumbers(text)
+  local t = text:gsub("\194\160", " "):gsub("\226\128\175", " ")
+  local prev
+  repeat
+    prev = t
+    t = t:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    t = t:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    t = t:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+  until t == prev
+  return (t:gsub("([0-9]),([0-9])", "%1.%2"))
+end
+
 local function parseEnchantText(text)
+  text = normaliseEnchantNumbers(text)
   local out = take("parseOut") -- merged into tooltipEnchant's own table at once
   local names = enchantNames()
   local pos, len = 1, #text

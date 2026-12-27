@@ -593,7 +593,7 @@ end
 -- finisher has no per-point DoT (e.g. Eviscerate).
 local function parseFinisher(desc, comboPoints)
     local byPoints, highest = {}, 0
-    for pointsText, amount, secs in desc:gmatch("(%d+) points?%s*:%s*(%d+) damage over (%d+%.?%d*) sec") do
+    for pointsText, amount, secs in desc:gmatch("(%d+) points?%s*:%s*(%d+%.?%d*) damage over (%d+%.?%d*) sec") do
         local points = tonumber(pointsText)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
@@ -612,8 +612,7 @@ end
 local function parseDot(desc, comboPoints)
     if type(desc) ~= "string" or isSecret(desc) then return nil end
     -- Strip English thousands separators only for the English patterns; locales keep their original text.
-    local text, count = desc, 1
-    while count > 0 do text, count = text:gsub("(%d),(%d%d%d)%f[%D]", "%1%2") end
+    local text = ns.locale.plainNumbers(desc, "comma")
     if text:find("Finishing move") then return parseFinisher(text, comboPoints or 5) end
     -- Weapon enchants (rogue poisons) describe a proc DoT but aren't cast on the target. Match the enchant
     -- wording only: Lacerate's tooltip also mentions "weapon damage".
@@ -622,20 +621,20 @@ local function parseDot(desc, comboPoints)
     if text:find("^Heals") then return nil end
 
     local total, school, duration
-    for amount, words, secs in text:gmatch("(%d+)%s*([%a ]-)%s*damage over (%d+%.?%d*) sec") do
+    for amount, words, secs in text:gmatch("(%d+%.?%d*)%s*([%a ]-)%s*damage over (%d+%.?%d*) sec") do
         total, school, duration = tonumber(amount), schoolFromWords(words), tonumber(secs)
     end
     if total and duration > 0 then return total, school, duration end
 
     -- Black Arrow: "causing 150 Shadow damage and draining 150 mana over 30 sec" (the damage and the mana drain share the time).
-    local drained, drainWords, drainSecs = text:match("(%d+)%s*([%a ]-)%s*damage and draining %d+ mana over (%d+%.?%d*) sec")
+    local drained, drainWords, drainSecs = text:match("(%d+%.?%d*)%s*([%a ]-)%s*damage and draining %d+%.?%d* mana over (%d+%.?%d*) sec")
     if drained and tonumber(drainSecs) > 0 then
         return tonumber(drained), schoolFromWords(drainWords), tonumber(drainSecs)
     end
 
-    local amount, words, every = text:match("(%d+)%s*([%a ]-)%s*damage every (%d+%.?%d*) sec")
+    local amount, words, every = text:match("(%d+%.?%d*)%s*([%a ]-)%s*damage every (%d+%.?%d*) sec")
     if not amount then
-        amount, every = text:match("(%d+) health.-every (%d+%.?%d*) sec")
+        amount, every = text:match("(%d+%.?%d*) health.-every (%d+%.?%d*) sec")
         words = ""
     end
     -- Saber Slash states the time after the interval ("to bleed for 100 damage every 2 sec for 12 sec"),

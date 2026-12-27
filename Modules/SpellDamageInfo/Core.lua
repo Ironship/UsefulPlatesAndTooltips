@@ -1219,7 +1219,13 @@ end
 -- become an item number through this path.
 -- The stems are case-proof and stray-capital-proof ("Überzieht eine Waffe"): the leading
 -- umlaut and the following noun's capital never sit inside the stem.
-local COATING_WORDS = { "oats a weapon", "oats your weapon", "berzieht eine ", "berzieht eure " }
+local COATING_WORDS = {
+  "oats a weapon", "oats your weapon", "berzieht eine ", "berzieht eure ",
+  "ubre un arma", "ubre tu arma", "ubre tus armas",
+  "nduit une arme", "nduit votre arme", "nduit vos armes",
+  "obre a arma", "obre uma arma", "obre sua arma", "obre suas armas",
+  "мазать оружие", "독을 바릅니다", "武器浸毒", "武器塗毒",
+}
 
 local function coatingText(t)
   if type(t) ~= "string" then return nil end

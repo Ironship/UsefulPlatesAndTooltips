@@ -37,7 +37,7 @@ end
 -- it (seen in-game: Immolation and Plaie d'agonie logged NOT READ, while Corruption, which uses an ordinary
 -- space, worked). Immolation also reorders to "points supplémentaires de dégâts". Fix both before matching.
 local function normalize(desc)
-    desc = desc:gsub("\194\160", " "):gsub("\226\128\175", " ")
+    desc = ns.locale.plainNumbers(desc, "european")
     desc = desc:gsub("points supplémentaires de dégâts", "points de dégâts supplémentaires")
     return desc
 end
@@ -104,7 +104,7 @@ end
 -- "1 point : 25 points de dégâts en 8 s" (Rupture).
 local function parseFinisher(desc, comboPoints)
     local byPoints, highest = {}, 0
-    for pts, amount, secs in desc:gmatch("(%d+)%s*points?%s*:%s*(%d+)%s*points de dégâts en%s+(%d+%.?%d*)") do
+    for pts, amount, secs in desc:gmatch("(%d+)%s*points?%s*:%s*(%d+%.?%d*)%s*points de dégâts en%s+(%d+%.?%d*)") do
         local points = tonumber(pts)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
@@ -126,18 +126,18 @@ local function parseDot(desc, comboPoints)
     -- lunaire, Boule de feu) yields the periodic part. The middle can't hold digits or dots, so it can't reach
     -- across to another clause.
     local total, school, duration
-    for amount, mid, secs in desc:gmatch("(%d+)%s*points de dégâts([^%d.]*)en%s+(%d+%.?%d*)%s*s") do
+    for amount, mid, secs in desc:gmatch("(%d+%.?%d*)%s*points de dégâts([^%d.]*)en%s+(%d+%.?%d*)%s*s") do
         total, school, duration = tonumber(amount), schoolOf(mid), tonumber(secs)
     end
     if total and duration and duration > 0 then return total, school, duration end
 
     -- A bleed stated as health lost: "... saigne et perd 15 points de vie en 9 sec" (Pourfendre).
-    local amount, secs = desc:match("perd%s+(%d+)%s*points de vie en%s+(%d+%.?%d*)%s*s")
+    local amount, secs = desc:match("perd%s+(%d+%.?%d*)%s*points de vie en%s+(%d+%.?%d*)%s*s")
     if amount and secs then return tonumber(amount), PHYSICAL, tonumber(secs) end
 
     -- A drain stated as a rate: "Transfère 11 points de vie ... toutes les 3 s. Dure 30 sec" (Siphon de vie; its
     -- school comes from SCHOOL_BY_NAME).
-    local hp, every = desc:match("Transfère%s+(%d+)%s*points de vie.-toutes les%s+(%d+%.?%d*)%s*s")
+    local hp, every = desc:match("Transfère%s+(%d+%.?%d*)%s*points de vie.-toutes les%s+(%d+%.?%d*)%s*s")
     local lasts = desc:match("[Dd]ure%s+(%d+%.?%d*)%s*s")
     if hp and every and lasts then
         every, lasts = tonumber(every), tonumber(lasts)

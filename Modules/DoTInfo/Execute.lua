@@ -153,15 +153,21 @@ local function updateAbility()
     trace(string.format("EXEC watching %s (%d); ranks known, low end at 5 points: %s", ability.name, id, why))
 end
 
--- Strip thousands separators ("1,020", "1.020", "1 020", "1\194\160020") while leaving decimals ("2.0") intact.
+-- Strip thousands separators ("1,020", "1.020", "1 020", NBSP/NNBSP) and normalise decimal commas.
 local function plainNumbers(desc)
-    for _ = 1, 2 do
-        desc = desc:gsub("(%d),(%d%d%d)%f[^%d]", "%1%2")
-        desc = desc:gsub("(%d)%.(%d%d%d)%f[^%d]", "%1%2")
-        desc = desc:gsub("(%d)\194\160(%d%d%d)%f[^%d]", "%1%2")
-        desc = desc:gsub("(%d) (%d%d%d)%f[^%d]", "%1%2")
+    if ns.locale and ns.locale.plainNumbers then
+        return ns.locale.plainNumbers(desc, "european")
     end
-    return desc
+    local t = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[A-Za-z0-9_]+:", ""):gsub("|r", "")
+    t = t:gsub("\194\160", " "):gsub("\226\128\175", " ")
+    local prev
+    repeat
+        prev = t
+        t = t:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        t = t:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        t = t:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    until t == prev
+    return (t:gsub("([0-9]),([0-9])", "%1.%2"))
 end
 
 function parseHit(desc, points)
@@ -170,10 +176,13 @@ function parseHit(desc, points)
     local perPower = desc:match("each extra point of %a+ into (%d+%.?%d*)")
     local rows, highest = {}, 0
     for line in desc:gmatch("[^\n]+") do
-        local n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s*%-%s*(%d+)")
-        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s+to%s+(%d+)") end
-        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+)%s+bis%s+(%d+)") end
-        if not n then n, rowLow = line:match("(%d+)[^%d\n]-:%s*(%d+)"); rowHigh = rowLow end
+        local n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s*%-%s*(%d+%.?%d*)")
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s+to%s+(%d+%.?%d*)") end
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s+bis%s+(%d+%.?%d*)") end
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s+a%s+(%d+%.?%d*)") end
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s+à%s+(%d+%.?%d*)") end
+        if not n then n, rowLow, rowHigh = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)%s+до%s+(%d+%.?%d*)") end
+        if not n then n, rowLow = line:match("(%d+)[^%d\n]-:%s*(%d+%.?%d*)"); rowHigh = rowLow end
         n = tonumber(n)
         if n and rowLow then
             rows[n] = { tonumber(rowLow), tonumber(rowHigh) }
@@ -184,18 +193,21 @@ function parseHit(desc, points)
         local row = rows[math.max(1, math.min(points or 1, highest))] or rows[1] or rows[highest]
         return row[1], row[2], tonumber(perPower) or 0
     end
-    local low, high = desc:match("(%d+) to (%d+)")
-    if not low then low, high = desc:match("(%d+) bis (%d+)") end
+    local low, high = desc:match("(%d+%.?%d*) to (%d+%.?%d*)")
+    if not low then low, high = desc:match("(%d+%.?%d*) bis (%d+%.?%d*)") end
     if not low then
-        low = desc:match("(%d+)%s+%a+%s+damage") or desc:match("(%d+)%s+damage")
-            or desc:match("(%d+)%s+[%a\195\164\182\188\132\150\156]*[Ss]chaden")
+        low = desc:match("(%d+%.?%d*)%s+%a+%s+damage") or desc:match("(%d+%.?%d*)%s+damage")
+            or desc:match("(%d+%.?%d*)%s+[%a\195\164\182\188\132\150\156]*[Ss]chaden")
     end
     if not low then
-        local plain = desc:gsub("%d+%s*%%", "")
-        low, high = plain:match("(%d+)[^%d]-(%d+)")
-        local between = low and plain:match(low .. "([^%d]-)" .. high)
-        if not between or #between > 8 then
-            low, high = plain:match("(%d+)"), nil
+        local plain = desc:gsub("%d+%.?%d*%s*%%", "")
+        local _, firstEnd, firstNum = plain:find("(%d+%.?%d*)")
+        if firstNum then
+            low = firstNum
+            local between, secondNum = plain:match("^([^%d%.]+)(%d+%.?%d*)", firstEnd + 1)
+            if between and #between <= 8 then
+                high = secondNum
+            end
         end
     end
     low = tonumber(low)

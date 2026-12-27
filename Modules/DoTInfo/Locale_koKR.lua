@@ -67,7 +67,7 @@ local NAMES = {
 -- Thousands separators ("1,132" -> "1132"), and the words that may sit around a DoT's amount, so one pattern reads
 -- every clause: "12초에 걸쳐 추가로 총 28의 화염 피해" -> "12초에 걸쳐 28의 화염 피해".
 local function normalize(desc)
-    desc = desc:gsub("([0-9]),([0-9][0-9][0-9])", "%1%2")
+    desc = ns.locale.plainNumbers(desc, "comma")
     desc = desc:gsub("초에 걸쳐 추가로 총 ", "초에 걸쳐 "):gsub("초에 걸쳐 추가로 ", "초에 걸쳐 ")
     desc = desc:gsub("초에 걸쳐 총 ", "초에 걸쳐 ")
     return desc
@@ -85,7 +85,7 @@ end
 -- "연계 점수 1점: 12초에 걸쳐 44의 피해" per combo point count (Rip, Rupture).
 local function parseFinisher(desc, comboPoints)
     local byPoints, highest = {}, 0
-    for pts, secs, amount in desc:gmatch("연계 점수 ([0-9]+)점 *: *([0-9]+%.?[0-9]*)초에 걸쳐 ([0-9]+)의") do
+    for pts, secs, amount in desc:gmatch("연계 점수 ([0-9]+)점 *: *([0-9]+%.?[0-9]*)초에 걸쳐 ([0-9]+%.?[0-9]*)의") do
         local points = tonumber(pts)
         byPoints[points] = { total = tonumber(amount), duration = tonumber(secs) }
         highest = math.max(highest, points)
@@ -105,14 +105,14 @@ local function parseDot(desc, comboPoints)
     -- periodic part. Between the amount and "피해" there are no digits or sentence ends, so heals ("32의 생명력을
     -- 회복시킵니다.") don't match.
     local total, school, duration
-    for secs, amount, words in desc:gmatch("([0-9]+%.?[0-9]*)초에 걸쳐 ([0-9]+)의 ([^0-9%.]-)피해") do
+    for secs, amount, words in desc:gmatch("([0-9]+%.?[0-9]*)초에 걸쳐 ([0-9]+%.?[0-9]*)의 ([^0-9%.]-)피해") do
         total, school, duration = tonumber(amount), schoolFromWords(words), tonumber(secs)
     end
     if total and duration and duration > 0 then return total, school, duration end
 
     -- A drain stated as a rate: "3초마다 11의 생명력을 흡수합니다. 30초 동안 지속됩니다." (Siphon Life; its school
     -- comes from SCHOOL_BY_NAME). Drain Life and Drain Mana read the same way but are ignored by name.
-    local every, amount = desc:match("([0-9]+%.?[0-9]*)초마다 ([0-9]+)의 생명력을 흡수")
+    local every, amount = desc:match("([0-9]+%.?[0-9]*)초마다 ([0-9]+%.?[0-9]*)의 생명력을 흡수")
     local lasts = desc:match("([0-9]+%.?[0-9]*)초 동안 지속")
     if every and amount and lasts then
         every, lasts = tonumber(every), tonumber(lasts)

@@ -79,15 +79,20 @@ local function hostile(unit)
 end
 
 local function normalize(text)
-    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-        :gsub("\194\160", " "):gsub("\226\128\175", " ")
-    local german = text:find("Sek") ~= nil
-    local count = 1
-    while count > 0 do
-        if german then text, count = text:gsub("(%d)%.(%d%d%d)%f[%D]", "%1%2")
-        else text, count = text:gsub("(%d),(%d)", "%1%2") end
+    if ns.locale and ns.locale.plainNumbers then
+        text = ns.locale.plainNumbers(text, "european")
+    else
+        text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[A-Za-z0-9_]+:", ""):gsub("|r", "")
+            :gsub("\194\160", " "):gsub("\226\128\175", " ")
+        local prev
+        repeat
+            prev = text
+            text = text:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+            text = text:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+            text = text:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        until text == prev
+        text = text:gsub("([0-9]),([0-9])", "%1.%2")
     end
-    if german then text = text:gsub("(%d),(%d)", "%1.%2") end
     return (text:gsub("%d+%.?%d*%s*%%", "")) -- A percentage is not a damage amount.
 end
 
@@ -117,6 +122,21 @@ local function periodic(text, duration)
     end
     if not amount then
         amount, interval = text:match("(%d+%.?%d*)[^%d\n]-[Ss]chaden%s+alle%s+(%d+%.?%d*)%s*Sek")
+    end
+    if not amount then
+        amount, interval = text:match("(%d+%.?%d*)[^%d\n]-daño[^%d\n]-cada%s+(%d+%.?%d*)%s*s")
+    end
+    if not amount then
+        amount, interval = text:match("(%d+%.?%d*)[^%d\n]-dégâts[^%d\n]-toutes les%s+(%d+%.?%d*)%s*s")
+    end
+    if not amount then
+        amount, interval = text:match("(%d+%.?%d*)[^%d\n]-dano[^%d\n]-a cada%s+(%d+%.?%d*)%s*s")
+    end
+    if not amount then
+        amount, interval = text:match("(%d+%.?%d*)[^%d\n]-урона[^%d\n]-раз в%s+(%d+%.?%d*)%s*сек")
+    end
+    if not amount then
+        amount, interval = text:match("(%d+%.?%d*)[^%d\n]-урона[^%d\n]-каждые%s+(%d+%.?%d*)%s*сек")
     end
     amount, interval = tonumber(amount), tonumber(interval)
     if positive(amount) and positive(interval) then return amount * duration / interval, interval end

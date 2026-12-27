@@ -64,17 +64,11 @@ end
 
 -- Numbers as the English readers take them: "1.742" -> "1742", "1 290" -> "1290", "1,2" -> "1.2".
 local function englishNumbers(t)
-  local prev
-  repeat
-    prev = t
-    t = gsub(t, "%f[0-9]([0-9][0-9]?[0-9]?) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
-    t = gsub(t, "%f[0-9]([0-9][0-9]?[0-9]?)%.([0-9][0-9][0-9])%f[^0-9.]", "%1%2")
-  until t == prev
-  return (gsub(t, "([0-9]),([0-9])", "%1.%2"))
+  return U.plainNumbers(t, "european")
 end
 
 local function toEnglish(text)
-  text = englishNumbers(gsub(text, "\194\160", " "))
+  text = englishNumbers(text)
   return (gsub(text, "([0-9]) s%f[^a-z\128-\255]", "%1 sec"))
 end
 
