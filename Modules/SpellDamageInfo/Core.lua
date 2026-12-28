@@ -1075,14 +1075,33 @@ function ns.DescriptionTotals(spellID)
 end
 
 -- HealPrediction consumes this independently of action-button options or the module's event loop.
-function ns.ComputeHot(spellID)
+-- allowSelf / allowPet opt into self-only HoTs (Frenzied Regeneration, Crimson Vial) and pet HoTs
+-- (Mend Pet), returning a third value ("self" / "pet") so HealPrediction routes them to that unit
+-- without misclassifying them as consumables.
+function ns.ComputeHot(spellID, allowSelf, allowPet)
   local entry = getEntry(spellID)
+  if not entry then return nil end
   -- Lifebloom's wording ("...expires") is classed stack-or-expiration instead of target;
   -- its base over-time heal still starts on the friendly, only the expiry burst is excluded.
-  if not entry or not (entry.healing.target or entry.healing.reason == "stack-or-expiration") then return nil end
+  local recipient
+  if entry.healing.target or entry.healing.reason == "stack-or-expiration" then
+    recipient = nil
+  elseif allowSelf and entry.healing.reason == "self" then
+    recipient = "self"
+  elseif allowPet and entry.healing.reason == "pet" then
+    recipient = "pet"
+  else
+    return nil
+  end
   local parsed = entry.show == "special" and entry.special or (entry.show == "parsed" and entry.parsed)
-  if not parsed or not parsed.hot or parsed.direct or parsed.dot or parsed.transfer or parsed.petHeal
+  if not parsed or parsed.direct or parsed.dot or parsed.transfer or parsed.petHeal
     or parsed.hits or parsed.every or entry.proc then return nil end
+  if parsed.healPercent then
+    if recipient ~= "self" or parsed.manaPercent or not parsed.duration then return nil end
+    local pv = percentHealView(parsed)
+    return pv and pv.hot, spellName(spellID), recipient
+  end
+  if not parsed.hot then return nil end
   readHealingBonus()
   local coef = spellCoefficients(spellID)
   local view
@@ -1092,7 +1111,7 @@ function ns.ComputeHot(spellID)
     view = Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
   end
   if view then view = applyTalents(view, spellID, false) end
-  return view and view.hot, spellName(spellID)
+  return view and view.hot, spellName(spellID), recipient
 end
 
 -- The use-effect spell of an item (a potion's "Use:" spell), or nil when the item

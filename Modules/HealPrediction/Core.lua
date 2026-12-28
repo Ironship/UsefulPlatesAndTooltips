@@ -888,11 +888,11 @@ end
 local function memberUnit(frame)
     -- A compact frame can display a member's vehicle instead: displayedUnit wins when
     -- present (ShieldsInfo's memberUnit does the same); a present-but-secret token does
-    -- not fall back to a different unit.
+    -- not fall back to a different unit. CompactPartyFrame uses "player" for the player's own slot.
     local unit = frame and frame.displayedUnit
     if unit == nil and frame then unit = frame.unit or ask(frame.GetAttribute, frame, "unit") end
     if isSecret(unit) or type(unit) ~= "string" then return nil end
-    if unit:match("^party%d+$") or unit:match("^raid%d+$") then return unit end
+    if unit == "player" or unit:match("^party%d+$") or unit:match("^raid%d+$") then return unit end
     return nil
 end
 
@@ -940,11 +940,7 @@ local function poolFrames(pool, bars, compact)
     local members = pool.unitFrames or pool.activeFrames
     if type(members) == "table" then
         for _, frame in pairs(members) do
-            local unit = memberUnit(frame)
-            if unit then
-                local bar = frame.HealthBar or frame.healthBar
-                if type(bar) == "table" then pushGroupEntry(bars, unit, bar, compact) end
-            end
+            collectMember(frame, bars, compact)
         end
     end
 end
@@ -970,6 +966,13 @@ local function groupBars(useCached)
     local cpf = _G.CompactPartyFrame
     if type(cpf) == "table" and type(cpf.memberUnitFrames) == "table" then
         for _, frame in pairs(cpf.memberUnitFrames) do collectMember(frame, bars, true) end
+    else
+        for i = 1, 5 do
+            local frame = _G["CompactPartyFrameMember" .. i]
+            if type(frame) == "table" and plainAsk(frame.IsVisible, frame) ~= false then
+                collectMember(frame, bars, true)
+            end
+        end
     end
     local crc = _G.CompactRaidFrameContainer
     if type(crc) == "table" then
@@ -1255,15 +1258,17 @@ local function updateAll(incremental)
         local gBars = groupBars(not full)
         for i = 1, #gBars do
             local entry = gBars[i]
-            local isRaid = entry.kind == "raid" or (entry.kind == nil and entry.unit:sub(1, 4) == "raid")
-            local wanted = isRaid and settings.raid or settings.party
-            if full then
-                if type(entry.bar) == "table" then seen[entry.bar] = true end
-                updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
-            else
-                local o = overlays[entry.bar]
-                if dirtyUnits[entry.unit] or (o and o.hadHot) then
+            if entry.bar ~= pBar then
+                local isRaid = entry.kind == "raid" or (entry.kind == nil and entry.unit:sub(1, 4) == "raid")
+                local wanted = isRaid and settings.raid or settings.party
+                if full then
+                    if type(entry.bar) == "table" then seen[entry.bar] = true end
                     updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
+                else
+                    local o = overlays[entry.bar]
+                    if dirtyUnits[entry.unit] or (o and o.hadHot) then
+                        updateBar(entry.unit, entry.bar, wanted, nil, entry.compact)
+                    end
                 end
             end
         end

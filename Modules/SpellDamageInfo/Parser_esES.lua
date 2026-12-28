@@ -516,7 +516,11 @@ Parser.RegisterPack("es", {
   healAmountOK = healAmountOK,
   ignoredClause = ignoredClause,
   perPointTable = perPointTable,
-  healthPercent = function() end,
+  healthPercent = function(t)
+    local p, d = match(t, "te sana un? (" .. NUM .. ")%s*%% de tu salud m" .. A .. "xima durante (" .. NUM .. ") sec")
+    if not p then p, d = match(t, "restaura un? (" .. NUM .. ")%s*%% de tu salud m" .. A .. "xima durante (" .. NUM .. ") sec") end
+    return p, d
+  end,
   instantPercent = function() end,
   extraPercent = function() end,
   itemHeal = itemHeal, itemDrink = itemDrink,

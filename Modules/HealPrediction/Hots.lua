@@ -106,7 +106,8 @@ local function unitIdentity(unit)
         end
     end
     local plateKey = plateToken and ("plate:" .. plateToken) or nil
-    return guid or playerName or plateKey, playerName, plateKey
+    local fallbackKey = (unit == "player" or unit == "pet") and unit or nil
+    return guid or playerName or plateKey or fallbackKey, playerName, plateKey
 end
 
 local function debugValue(value)
@@ -174,7 +175,7 @@ local function consumable(module, spellID)
 end
 
 local NOT_HOT = {}
-local estimateMemo, consumableMemo = {}, {}
+local estimateMemo, consumableMemo, petMemo, castMemo = {}, {}, {}, {}
 local auraCache, dirtyAuras = {}, {}
 local AURA_CACHE_TTL = 1.0
 
@@ -185,25 +186,33 @@ end
 local function clearEstimateMemo()
     clearMap(estimateMemo)
     clearMap(consumableMemo)
+    clearMap(petMemo)
+    clearMap(castMemo)
 end
 
--- allowSelf: the player's own buffs and casts, where a consumable's effect counts too. Returns a
--- read-only memoized template (total, duration, consumable, mana, manaDuration), its family and whether consumable.
-local function estimate(spellID, allowSelf)
-    local memo = allowSelf and consumableMemo or estimateMemo
+-- allowSelf: the player's own buffs and casts (self-only HoTs + consumables).
+-- allowPet: the pet's own buffs and casts (Mend Pet).
+-- Returns a read-only memoized template (total, duration, consumable, mana, manaDuration),
+-- its family, whether consumable, and fixed recipient ("self" | "pet" | nil).
+local function estimate(spellID, allowSelf, allowPet)
+    local memo = (allowSelf and allowPet and castMemo)
+        or (allowSelf and consumableMemo)
+        or (allowPet and petMemo)
+        or estimateMemo
     local hit = memo[spellID]
     if hit ~= nil then
         if hit == NOT_HOT then return nil end
-        return hit[1], hit[2], hit[3]
+        return hit[1], hit[2], hit[3], hit[4]
     end
     local module = spellData()
     if not module then return end
-    local ok, hot, family = pcall(module.ComputeHot, spellID)
+    local ok, hot, family, recipient = pcall(module.ComputeHot, spellID, allowSelf, allowPet)
     if not ok then report("HoT estimate failed for spell " .. spellID .. ": " .. tostring(hot)) return end
-    local entry, resolvedFamily, isCons
+    local entry, resolvedFamily, isCons, fixedRecipient
     if type(hot) ~= "table" then
         if allowSelf then
             entry, resolvedFamily, isCons = consumable(module, spellID)
+            if entry then fixedRecipient = "self" end
         end
     else
         if isSecret(hot.total) or isSecret(hot.duration) then return end
@@ -215,14 +224,14 @@ local function estimate(spellID, allowSelf)
             return
         end
         if isSecret(family) or type(family) ~= "string" or family == "" then family = spellID end
-        entry, resolvedFamily, isCons = { total = total, duration = duration }, family, false
+        entry, resolvedFamily, isCons, fixedRecipient = { total = total, duration = duration }, family, false, recipient
     end
     if not entry then
         memo[spellID] = NOT_HOT
         return nil
     end
-    memo[spellID] = { entry, resolvedFamily, isCons }
-    return entry, resolvedFamily, isCons
+    memo[spellID] = { entry, resolvedFamily, isCons, fixedRecipient }
+    return entry, resolvedFamily, isCons, fixedRecipient
 end
 
 local function cacheUnreadableAura(unit, cached, list, now)
@@ -295,7 +304,7 @@ local function auraHots(unit)
         end
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true
             or (source == nil and fromPlayer ~= false)) then
-            local tmpl, family = estimate(id, unit == "player")
+            local tmpl, family = estimate(id, unit == "player", unit == "pet")
             if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
                 if isSecret(duration) or isSecret(expires)
@@ -392,8 +401,11 @@ local function recipientKey(targetName)
     -- ponytail: an unnamed cast uses the game's default target/self assumption, not a macro parser.
     if ask(UnitExists, "target") == true then
         local ok, assist = pcall(UnitCanAssist, "player", "target")
-        if ok and isSecret(assist) then return nil end
-        if ok and assist == true then return unitIdentity("target") end
+        if ok and isSecret(assist) then
+            if ask(UnitCanAttack, "player", "target") ~= true then return nil end
+        elseif ok and assist == true then
+            return unitIdentity("target")
+        end
     end
     return unitIdentity("player")
 end
@@ -435,12 +447,16 @@ function Hots.OnSucceeded(castGUID, spellID)
     if key then sent[key] = nil end
     local db = settings()
     if ns.off or not db or not anyOn(db) or isSecret(spellID) or type(spellID) ~= "number" then return end
-    local hot, family, own = estimate(spellID, true)
+    local hot, family, own, fixedRecipient = estimate(spellID, true, true)
     local now = GetTime()
-    if hot and own then
-        -- an item's effect is the player's own, whoever is selected
+    if hot and (own or fixedRecipient == "self") then
+        -- A consumable or self-only HoT (Frenzied Regeneration, Crimson Vial) is always the player's own.
         local ownKey, ownName, ownPlateKey = unitIdentity("player")
         entry = { key = ownKey, name = ownName, plateKey = ownPlateKey, at = now }
+    elseif hot and fixedRecipient == "pet" then
+        -- A pet-only HoT (Mend Pet) always belongs to the pet, whoever is targeted.
+        local petKey, petName, petPlateKey = unitIdentity("pet")
+        entry = { key = petKey or "pet", name = petName, plateKey = petPlateKey, at = now }
     elseif not entry or entry.ambiguous or now - entry.at > MAX_PENDING_SECONDS then
         lastCast = spellID .. ": no matching SENT (key " .. tostring(key) .. ")"
         return
@@ -672,7 +688,7 @@ function Hots.Debug(unit)
         else
             break
         end
-        local hot = (not isSecret(id) and type(id) == "number") and estimate(id, unit == "player") or nil
+        local hot = (not isSecret(id) and type(id) == "number") and estimate(id, unit == "player", unit == "pet") or nil
         local remaining = s(exp)
         if not isSecret(exp) and type(exp) == "number" then
             remaining = string.format("%.1f", exp - GetTime())

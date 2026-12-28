@@ -170,6 +170,9 @@ local function healthPercent(t)
   local percent, duration, interval, manaPercent
   duration, percent = match(t, "euch im verlauf von (" .. NUM .. ") sek%.? um (" .. NUM .. ")%s*%% eurer maximalen gesundheit heilt")
   if not percent then
+    duration, percent = match(t, "heilt euch im verlauf von (" .. NUM .. ") sek%.? um (" .. NUM .. ")%s*%% eurer maximalen gesundheit")
+  end
+  if not percent then
     duration, percent, manaPercent = match(t, "stellt im verlauf von (" .. NUM .. ") sek%.? (" .. NUM
       .. ")%% gesundheit und (" .. NUM .. ")%% mana wieder her")
   end

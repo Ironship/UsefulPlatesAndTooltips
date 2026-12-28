@@ -87,10 +87,12 @@ end
 local function healAmountOK(before, after)
   -- A count, not an amount: "Heals 3 total targets."
   local word = match(after, "^ *([a-z]+)")
-  if word == "total" or word == "target" or word == "targets" or word == "times" or word == "charges" then
+  if word == "total" or word == "target" or word == "targets" or word == "times" or word == "charges"
+    or word == "allies" or word == "ally" or word == "members" or word == "players" or word == "yards" or word == "yard" then
     return false
   end
-  if find(before, " for $") or find(before, " of $") or find(before, " another $") or find(before, "heals $") then
+  if find(before, " for $") or find(before, " of $") or find(before, " another $") or find(before, " additional $")
+    or find(before, " then $") or find(before, "heals $") then
     return true
   end
   local s = stripFillers(after, FILLERS_EN)
@@ -405,6 +407,9 @@ local function specialEN(t)
   if not find(t, "remain seated", 1, true) and not find(t, "while eating", 1, true)
     and not find(t, "mana", 1, true) and not find(t, "stone", 1, true)
     and not find(t, "your ", 1, true) then
+    local h0
+    h0, n, dur = match(t, "restores? (" .. NUM .. ") health to [a-z ]-target[^%.]-another (" .. NUM .. ") [a-z ]-over (" .. NUM .. ") sec")
+    if h0 then return { heal = D(h0), hot = { total = num(n), duration = num(dur) } } end
     n, dur = match(t, "restores? (" .. NUM .. ") health over (" .. NUM .. ") sec")
     if not n then
       n, dur = match(t, "restores? (" .. NUM .. ") health to [a-z ]-target over (" .. NUM .. ") sec")
@@ -459,7 +464,12 @@ local function specialEN(t)
     or match(t, "absorbs (" .. NUM .. ")%% of [^%.]-maximum health")
   if n then return { absorbPercent = num(n) } end
   n = match(t, "absorbing (" .. NUM .. ") damage") or match(t, "absorbs (" .. NUM .. ") [a-z]* ?damage")
-  if n then return { absorb = num(n) } end
+  if n then
+    local r = { absorb = num(n) }
+    local total, seconds = match(t, "heals? [a-z ]-for (" .. NUM .. ") [a-z ]-over (" .. NUM .. ") sec")
+    if total then r.hot = { total = num(total), duration = num(seconds) } end
+    return r
+  end
   -- Life Tap: "Converts 58 Health into 58 Mana for you."
   local hc, mg = match(t, "converts (" .. NUM .. ") health into (" .. NUM .. ") mana")
   if hc then return { healthCost = num(hc), manaGain = num(mg) } end
@@ -524,10 +534,10 @@ Parser.RegisterPack("en", {
     selfOnly = { "heals you ", "healing you ", "your own health", "your health", "of your maximum health",
       "remain seated", "while eating", "first aid" },
     pet = { "your pet" },
-    target = { "heals the target", "heals a friendly target", "heals the friendly target", "heal your target",
-      "heals all friendly", "heals all party", "friendly target, healing", "the target with ", "wraps the target",
-      "surrounds the target", "an ally's injuries", "injured allies within", "health to the target",
-      "health to a friendly target", "^restores " },
+    target = { "heals the target", "heals a friendly target", "heal a friendly target", "heals the friendly target",
+      "heal your target", "heals all friendly", "heals all party", "friendly target, healing", "the target with ",
+      "wraps the target", "surrounds the target", "an ally's injuries", "injured allies", "heals them for",
+      "health to the target", "health to a friendly target", "^restores " },
   },
   normaliseNumbers = normaliseNumbers,
   rewrite = rewrite,

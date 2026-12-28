@@ -673,7 +673,7 @@ local function compactGroup(frame)
   if isSecret(frame) or type(frame) ~= "table" or isSecret(frame.unit) or type(frame.unit) ~= "string" then return false end
   if plainAsk(frame.IsForbidden, frame) == true then return false end
   if plainAsk(frame.IsVisible, frame) == false then return false end
-  return frame.unit:match("^party%d+$") or frame.unit:match("^raid%d+$") or frame.unit:match("^arena%d+$")
+  return frame.unit == "player" or frame.unit:match("^party%d+$") or frame.unit:match("^raid%d+$") or frame.unit:match("^arena%d+$")
 end
 
 local function groupEnabled(unit, kind)

@@ -1176,15 +1176,28 @@ local function anyPack(t, kind)
   return false
 end
 
+-- Consumable (food/drink/bandage) markers: these belong to ComputeConsumable (showFood /
+-- showDrink), never to spell HoTs (ComputeHot / showHots).
+local CONSUMABLE_WORDS = {
+  "remain seated", "while eating", "while drinking", "first aid",
+  "sitzen bleiben", "erste hilfe",
+  "permanecer sentado", "rester assis",
+  "действует только пока вы сидите",
+  "앉아 있어야", "保持坐姿",
+}
+
 -- A readable amount is not proof that casting the spell starts a HoT on the selected friendly.
 local function healingInfoPrepared(t)
   local info = {}
   if anyPack(t, "targets") then
     info.targets = 2
   end
-  local selfOnly = not info.targets and anyPack(t, "selfOnly")
+  local isConsumable = hasAny(t, CONSUMABLE_WORDS)
+  local selfOnly = not info.targets and not isConsumable and anyPack(t, "selfOnly")
   if anyPack(t, "channel") then
     info.reason = "channel"
+  elseif isConsumable then
+    info.reason = "consumable"
   elseif anyPack(t, "trigger") then
     info.reason = "trigger"
   elseif selfOnly then
