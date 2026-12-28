@@ -83,7 +83,7 @@ local active = false -- the badge part is running (module on, setting on AND the
 local scheduleRefresh, requestBaganatorRefresh
 local pendingBump, pendingBaganator = false, false
 -- /upt bagprobe reads these while it is defined before them, same capture rule.
-local widgetProbes, baganatorRegistered, padBagRegistered, moduleOn
+local widgetProbes, baganatorRegistered, padBagRegistered, padBankRegistered, moduleOn
 
 local safeBound
 local function safeStatBound()
@@ -564,11 +564,12 @@ end
 function M.BagProbe(link)
   local function say(m) if BIT.Say then BIT.Say("bagprobe: " .. tostring(m)) end end
   -- the wiring itself first: a gate here means no badge can ever draw, whatever the item
-  say(string.format("wiring: active=%s running=%s switch=%s setting=%s baganator=%s padbag=%s",
+  say(string.format("wiring: active=%s running=%s switch=%s setting=%s baganator=%s padbag=%s padbank=%s",
     tostring(active), tostring(BIT.IsRunning("StatsInfo")), tostring(moduleOn()),
     tostring(M.settings and M.settings.bagMarkers),
     (baganatorRegistered and "widget registered" or "NO WIDGET (Baganator missing at load)"),
-    (padBagRegistered and "overlay registered" or "not loaded")))
+    (padBagRegistered and "overlay registered" or "not loaded"),
+    (padBankRegistered and "overlay registered" or "not loaded")))
   if type(link) ~= "string" or link == "" then
     say("shift-click an item after the command, e.g. /upt bagprobe [Sword]")
     return
@@ -1333,10 +1334,12 @@ local function unregisterEUI()
   end
 end
 
--- PadBag public item overlay hook (PadBagAPI.RegisterItemOverlay): zero-taint, lives on PadBag's
--- dedicated non-interactive pbOverlayHost above slot icons/borders and honors every arrow setting.
+-- Shared zero-taint overlay painter for PadBag (PadBagAPI.RegisterItemOverlay) and PadBank
+-- (PadBankAPI.RegisterItemOverlay): lives on each addon's dedicated non-interactive overlay host
+-- above slot icons/borders and honors every arrow setting (corner, offset, scale, spec icons).
 local padBagSlots = setmetatable({}, { __mode = "k" })
-local function paintPadBag(button, record)
+local padBankSlots = setmetatable({}, { __mode = "k" })
+local function paintOverlaySlot(button, record)
   local marker = record.marker
   if not (active and M.settings and M.settings.bagMarkers and BIT.IsSwitchedOn("StatsInfo")
       and type(record.link) == "string" and ask(button.IsVisible, button) == true) then
@@ -1344,11 +1347,18 @@ local function paintPadBag(button, record)
     record.refresh, record.paintedLink = nil, nil
     return
   end
-  local link, count = linkOf(record.bag, record.slot)
-  if link ~= record.link or count == 0 then
-    if marker then M.PaintVerdictMarker(marker, nil) end
-    record.refresh, record.paintedLink = nil, nil
-    return
+  local link
+  if record.offline then
+    -- PadBank offline snapshot of the current character's own bank (no live container exists).
+    link = record.link
+  else
+    local liveLink, count = linkOf(record.bag, record.slot)
+    if liveLink ~= record.link or count == 0 then
+      if marker then M.PaintVerdictMarker(marker, nil) end
+      record.refresh, record.paintedLink = nil, nil
+      return
+    end
+    link = liveLink
   end
   if record.refresh == refreshCounter and record.paintedLink == link then return end
   local state, answer = M.BagVerdictState(link)
@@ -1393,9 +1403,9 @@ local function padBagOnUpdate(button, data)
     record = nil
   end
   record = record or { host = host }
-  record.bag, record.slot, record.link = data.bag, data.slot, data.itemLink
+  record.bag, record.slot, record.link, record.offline = data.bag, data.slot, data.itemLink, false
   padBagSlots[button] = record
-  paintPadBag(button, record)
+  paintOverlaySlot(button, record)
 end
 
 local function padBagJunkGuard(rec)
@@ -1429,6 +1439,68 @@ local function unregisterPadBag()
   end
   for _, record in pairs(padBagSlots) do
     if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    clearSlotMemo(record)
+  end
+end
+
+-- PadBank public item overlay hook (PadBankAPI.RegisterItemOverlay): covers Vault, Deposit,
+-- and Withdraw grids. Character bank (live and current-character offline snapshot) and live
+-- player bags in Deposit are marked; shared Warband bank slots stay unmarked (same rule as ownSlot).
+local function padBankOnUpdate(button, data)
+  if isSecret(button) or type(button) ~= "table" or isSecret(data) then return end
+  local record = padBankSlots[button]
+  if type(data) ~= "table" then
+    if record and record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    if record then clearSlotMemo(record) end
+    return
+  end
+  local offline = not isSecret(data.offline) and data.offline == true
+  local isWarband = not isSecret(data.isWarband) and data.isWarband == true
+  local hasCoords = not isSecret(data.bag) and not isSecret(data.slot)
+      and type(data.bag) == "number" and type(data.slot) == "number" and data.slot >= 1
+  local sharedBag = type(data.bag) == "number" and not isSecret(data.bag)
+      and not ownSlot({ bagID = data.bag })
+  if isWarband or sharedBag or (not offline and not hasCoords)
+      or isSecret(data.itemLink) or type(data.itemLink) ~= "string"
+      or isSecret(data.host) or type(data.host) ~= "table" then
+    if record and record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    if record then clearSlotMemo(record) end
+    return
+  end
+  local host = data.host
+  if record and record.host ~= host then
+    if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    record = nil
+  end
+  record = record or { host = host }
+  record.bag = hasCoords and data.bag or nil
+  record.slot = hasCoords and data.slot or nil
+  record.link, record.offline = data.itemLink, offline
+  padBankSlots[button] = record
+  paintOverlaySlot(button, record)
+end
+
+local function registerPadBank()
+  local api = _G.PadBankAPI
+  if not active or padBankRegistered == api or type(api) ~= "table"
+      or type(api.RegisterItemOverlay) ~= "function" then return end
+  local ok = pcall(api.RegisterItemOverlay, WIDGET_ID, padBankOnUpdate)
+  if not ok then return end
+  padBankRegistered = api
+  if type(api.IsShown) == "function" and ask(api.IsShown) == true
+      and type(api.RefreshItemOverlays) == "function" then
+    ask(api.RefreshItemOverlays)
+  end
+end
+
+local function unregisterPadBank()
+  if padBankRegistered then
+    ask(padBankRegistered.UnregisterItemOverlay, WIDGET_ID)
+    padBankRegistered = nil
+  end
+  for _, record in pairs(padBankSlots) do
+    if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    clearSlotMemo(record)
   end
 end
 
@@ -1482,7 +1554,8 @@ moduleOn = function() return BIT.IsSwitchedOn("StatsInfo") end
 
 local function refreshVisible()
   for button, record in pairs(euiSlots) do paintEUI(button, record) end
-  for button, record in pairs(padBagSlots) do paintPadBag(button, record) end
+  for button, record in pairs(padBagSlots) do paintOverlaySlot(button, record) end
+  for button, record in pairs(padBankSlots) do paintOverlaySlot(button, record) end
   -- `active` first: DisableBagMarkers must stop the drawing at once even when the setting
   -- itself is still on (the live module switch), or the very refresh it calls repaints.
   if not active or not (M.settings and M.settings.bagMarkers)
@@ -1620,7 +1693,10 @@ local REFRESH_EVENTS = {
 local function ensureEvents()
   if not active then return end
   for _, e in ipairs(REFRESH_EVENTS) do loader:RegisterEvent(e) end
-  loader:RegisterEvent("ADDON_LOADED")           -- a LATE Baganator load still registers
+  for _, e in ipairs({ "PLAYERBANKSLOTS_CHANGED", "PLAYERREAGENTBANKSLOTS_CHANGED" }) do
+    pcall(loader.RegisterEvent, loader, e)
+  end
+  loader:RegisterEvent("ADDON_LOADED")           -- a LATE Baganator / PadBag / PadBank load still registers
   -- A new spec or a talent change moves "Specs to rate: Automatic"; every name is tried alone,
   -- a client that does not know one raises on it (see the note on ITEM_DATA_LOADED above).
   if type(GetSpecialization) == "function" or type(C_SpecializationInfo) == "table" then
@@ -1672,6 +1748,7 @@ function M.EnableBagMarkers()
     active = false
     unregisterEUI()
     unregisterPadBag()
+    unregisterPadBank()
     clearEvents()
     hideAll()
     return
@@ -1682,6 +1759,7 @@ function M.EnableBagMarkers()
   registerBaganator()
   registerEUI()
   registerPadBag()
+  registerPadBank()
   M.RefreshBags(true)
 end
 
@@ -1690,6 +1768,7 @@ function M.DisableBagMarkers()
   pendingBump, pendingBaganator = false, false
   unregisterEUI()
   unregisterPadBag()
+  unregisterPadBank()
   clearEvents()
   for k in pairs(pendingCreate) do pendingCreate[k] = nil end
   for _, map in ipairs({ wanted, outstanding, arrived, waits }) do
@@ -1704,6 +1783,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == "EllesmereUIBags" then registerEUI(); return end
     if arg1 == "PadBag" then registerPadBag(); return end
+    if arg1 == "PadBank" then registerPadBank(); return end
     if arg1 == "Baganator" then
       -- the user enabled Baganator later; Baganator owns the bag grid now
       registerBaganator()
@@ -1722,6 +1802,7 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     registerBaganator()
     registerEUI()
     registerPadBag()
+    registerPadBank()
     return
   end
   if not active then return end
