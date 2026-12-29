@@ -105,11 +105,18 @@ local function rowOpts(opts)
     register = function(row) controls[#controls + 1] = row end }
 end
 
+local function applyLiveSwitch()
+  if type(M.Update) == "function" and (not BIT.IsRunning or BIT.IsRunning("ShieldsInfo")) then
+    pcall(M.Update)
+  end
+end
+
 -- The check box, slider and drop-down are the shared rows (Core/LookRows.lua): every module's options look the same.
 local function checkbox(parent, key, labelText, opts)
   return BIT.Looks.Rows.Check(parent, labelText, function() return M.settings[key] end, function(value)
     M.settings[key] = value
     changed()
+    applyLiveSwitch()
   end, rowOpts(opts))
 end
 
@@ -240,6 +247,7 @@ local function resetTab(tab)
   end
   if tab.resetExtra then pcall(tab.resetExtra) end
   styleChanged()
+  applyLiveSwitch()
 end
 
 ---------------------------------------------------------------------------------------------

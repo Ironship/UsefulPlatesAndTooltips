@@ -39,8 +39,8 @@ local DEFAULTS = {
   target = true,      -- the target frame
   focus = true,       -- the focus frame
   targettarget = true, -- the target-of-target frame (segment only, no number)
-  party = true,       -- party frames
-  raid = true,        -- raid frames
+  party = false,      -- off by default so Blizzard's own party absorb bar is not doubled
+  raid = false,       -- off by default so Blizzard's own raid absorb bar is not doubled
   nameplates = true,  -- every accessible nameplate
   overlayAlpha = 0.5, -- Juicy: half-opacity stripes, opposite to DoT damage
   showNumber = true,        -- the remaining absorb as a number on the player, target and focus bars
@@ -505,67 +505,230 @@ local function updateBar(unit, healthBar, enabled, plate)
   end
 end
 
+-- Blizzard's native absorb bars (CompactUnitFrame totalAbsorb/totalAbsorbOverlay/overAbsorbGlow,
+-- Player/Target/Focus/Party TotalAbsorbBar/TiledFillOverlay/OverAbsorbGlow, and classic
+-- totalAbsorbBar/totalAbsorbBarOverlay). Muted via SetAlpha(0) (combat-safe, no Hide/Show on
+-- secure frames) whenever ShieldsInfo is enabled for that Blizzard frame, and restored as soon
+-- as that switch is turned off or the frame leaves the active set.
+local BLIZZ_ABSORB_KEYS = {
+  "TotalAbsorbBar",
+  "TotalAbsorbBarOverlay",
+  "totalAbsorb",
+  "totalAbsorbOverlay",
+  "totalAbsorbBar",
+  "totalAbsorbBarOverlay",
+}
+local BLIZZ_GLOW_KEYS = {
+  "OverAbsorbGlow",
+  "overAbsorbGlow",
+}
+
+local mutedRegions = setmetatable({}, { __mode = "k" })
+local mutedActive = setmetatable({}, { __mode = "k" })
+local mutedGlow = setmetatable({}, { __mode = "k" })
+local mutedUnit = setmetatable({}, { __mode = "k" })
+local mutedOwner = setmetatable({}, { __mode = "k" })
+local mutedFrames = setmetatable({}, { __mode = "k" })
+local mutedFramesActive = setmetatable({}, { __mode = "k" })
+
+local function readField(tbl, key)
+  return tbl[key]
+end
+
+local function safeField(tbl, key)
+  if isSecret(tbl) or type(tbl) ~= "table" then return nil end
+  local ok, value = pcall(readField, tbl, key)
+  if ok and not isSecret(value) then return value end
+  return nil
+end
+
+local function validBlizzRegion(r)
+  if isSecret(r) or type(r) ~= "table" then return false end
+  if BIT.OwnOverlays and BIT.OwnOverlays[r] then return false end
+  if plainAsk(r.IsForbidden, r) == true then return false end
+  return type(r.SetAlpha) == "function"
+end
+
+local function muteRegion(region, isGlow, unit, owner)
+  if not validBlizzRegion(region) then return end
+  mutedRegions[region] = true
+  mutedActive[region] = true
+  mutedGlow[region] = isGlow
+  if unit ~= nil then mutedUnit[region] = unit end
+  mutedOwner[region] = owner
+  pcall(region.SetAlpha, region, 0)
+end
+
+local function muteContainer(obj, unit, owner)
+  if isSecret(obj) or type(obj) ~= "table" then return end
+  for i = 1, #BLIZZ_ABSORB_KEYS do
+    local r = safeField(obj, BLIZZ_ABSORB_KEYS[i])
+    if r then
+      muteRegion(r, false, unit, owner)
+      local tiled = safeField(r, "TiledFillOverlay")
+      if tiled then muteRegion(tiled, false, unit, owner) end
+    end
+  end
+  for i = 1, #BLIZZ_GLOW_KEYS do
+    local r = safeField(obj, BLIZZ_GLOW_KEYS[i])
+    if r then muteRegion(r, true, unit, owner) end
+  end
+end
+
+local function muteBlizzardShields(healthBar, blizzOwner, unit)
+  if type(blizzOwner) ~= "table" then return end
+  mutedFrames[blizzOwner] = type(healthBar) == "table" and healthBar or true
+  mutedFramesActive[blizzOwner] = true
+  if type(healthBar) == "table" then
+    muteContainer(healthBar, unit, blizzOwner)
+    local parent = ask(healthBar.GetParent, healthBar)
+    if type(parent) == "table" and parent ~= blizzOwner and parent ~= _G.UIParent then
+      muteContainer(parent, unit, blizzOwner)
+    end
+  end
+  muteContainer(blizzOwner, unit, blizzOwner)
+end
+
+-- In 12.x / Forever, Blizzard keeps overAbsorbGlow shown and toggles it via SetAlphaFromBoolean,
+-- so blindly restoring alpha to 1 would light up the glow on units with no overabsorb.
+local function restoredGlowAlpha(region, unit)
+  if type(region.SetAlphaFromBoolean) ~= "function" then return 1 end
+  if type(unit) == "string" and not isSecret(unit) then
+    local absorb = readAbsorb(unit)
+    local health = ask(UnitHealth, unit)
+    local maxHealth = ask(UnitHealthMax, unit)
+    if absorb ~= nil and not isSecret(absorb) and type(absorb) == "number"
+        and health ~= nil and not isSecret(health) and type(health) == "number"
+        and maxHealth ~= nil and not isSecret(maxHealth) and type(maxHealth) == "number"
+        and absorb > 0 and maxHealth > 0 and (health + absorb) >= maxHealth then
+      return 1
+    end
+  end
+  return 0
+end
+
+local function restoreRegion(region)
+  local alpha = mutedGlow[region] and restoredGlowAlpha(region, mutedUnit[region]) or 1
+  if validBlizzRegion(region) then
+    pcall(region.SetAlpha, region, alpha)
+  end
+  mutedRegions[region] = nil
+  mutedActive[region] = nil
+  mutedGlow[region] = nil
+  mutedUnit[region] = nil
+  mutedOwner[region] = nil
+end
+
+local function unmuteBlizzardFrame(owner)
+  mutedFrames[owner] = nil
+  mutedFramesActive[owner] = nil
+  for region, regOwner in pairs(mutedOwner) do
+    if regOwner == owner then
+      restoreRegion(region)
+    end
+  end
+end
+
+local function reclampBlizzardFrame(owner)
+  local bar = mutedFrames[owner]
+  if not bar then return end
+  muteBlizzardShields(type(bar) == "table" and bar or nil, owner, nil)
+end
+
+local function sweepMutedBlizzardShields()
+  for region in pairs(mutedRegions) do
+    if not mutedActive[region] then
+      restoreRegion(region)
+    end
+  end
+  for owner in pairs(mutedFrames) do
+    if not mutedFramesActive[owner] then
+      mutedFrames[owner] = nil
+    end
+  end
+end
+
 -- The real primary layout (PlayerFrame.Content...HealthBarsContainer.HealthBar; the primary
 -- frame XML nests the bar inside HealthBarsContainer, and PlayerFrameContainer is only a
 -- sibling layer), then the old direct child, then the classic .HealthBar (Era/beta
 -- parentKey="HealthBar"), then the legacy small key, then the global the vanilla
 -- client keeps instead of a frame field.
 local function playerBar()
-  if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("player")) end
   local pf = _G.PlayerFrame
+  if BIT.Plate and BIT.Plate.UnitFrame then
+    local host, bar = BIT.Plate.UnitFrame("player")
+    return bar, (type(pf) == "table" and host == pf) and pf or nil
+  end
   if type(pf) == "table" then
   if type(pf.PlayerFrameContent) == "table"
     and type(pf.PlayerFrameContent.PlayerFrameContentMain) == "table"
     and type(pf.PlayerFrameContent.PlayerFrameContentMain.HealthBarsContainer) == "table"
     and type(pf.PlayerFrameContent.PlayerFrameContentMain.HealthBarsContainer.HealthBar) == "table" then
-    return pf.PlayerFrameContent.PlayerFrameContentMain.HealthBarsContainer.HealthBar
+    return pf.PlayerFrameContent.PlayerFrameContentMain.HealthBarsContainer.HealthBar, pf
   end
   if type(pf.PlayerFrameContent) == "table"
     and type(pf.PlayerFrameContent.PlayerFrameContentMain) == "table"
     and type(pf.PlayerFrameContent.PlayerFrameContentMain.HealthBar) == "table" then
-    return pf.PlayerFrameContent.PlayerFrameContentMain.HealthBar
+    return pf.PlayerFrameContent.PlayerFrameContentMain.HealthBar, pf
   end
-  if type(pf.HealthBar) == "table" then return pf.HealthBar end
-  if type(pf.healthbar) == "table" then return pf.healthbar end
+  if type(pf.HealthBar) == "table" then return pf.HealthBar, pf end
+  if type(pf.healthbar) == "table" then return pf.healthbar, pf end
   end
-  if type(_G.PlayerFrameHealthBar) == "table" then return _G.PlayerFrameHealthBar end
-  return nil
+  if type(_G.PlayerFrameHealthBar) == "table" then
+    return _G.PlayerFrameHealthBar, type(pf) == "table" and pf or nil
+  end
+  return nil, nil
 end
 
 -- The Forever target layout, then the classic .HealthBar (Era parentKey="HealthBar"),
 -- then the legacy small key, then the global the vanilla client (no parentKey) keeps
 -- instead of a frame field.
 local function targetBar()
-  if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("target")) end
   local tf = _G.TargetFrame
+  if BIT.Plate and BIT.Plate.UnitFrame then
+    local host, bar = BIT.Plate.UnitFrame("target")
+    return bar, (type(tf) == "table" and host == tf) and tf or nil
+  end
   if type(tf) == "table" then
   if type(tf.TargetFrameContent) == "table"
     and type(tf.TargetFrameContent.TargetFrameContentMain) == "table"
     and type(tf.TargetFrameContent.TargetFrameContentMain.HealthBarsContainer) == "table"
     and type(tf.TargetFrameContent.TargetFrameContentMain.HealthBarsContainer.HealthBar) == "table" then
-    return tf.TargetFrameContent.TargetFrameContentMain.HealthBarsContainer.HealthBar
+    return tf.TargetFrameContent.TargetFrameContentMain.HealthBarsContainer.HealthBar, tf
   end
 
-  if type(tf.HealthBar) == "table" then return tf.HealthBar end
-  if type(tf.healthbar) == "table" then return tf.healthbar end
+  if type(tf.HealthBar) == "table" then return tf.HealthBar, tf end
+  if type(tf.healthbar) == "table" then return tf.healthbar, tf end
   end
-  if type(_G.TargetFrameHealthBar) == "table" then return _G.TargetFrameHealthBar end
-  return nil
+  if type(_G.TargetFrameHealthBar) == "table" then
+    return _G.TargetFrameHealthBar, type(tf) == "table" and tf or nil
+  end
+  return nil, nil
 end
 
 local function focusBar()
-  if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("focus")) end
-  return _G.FocusFrameHealthBar
+  local ff = _G.FocusFrame
+  if BIT.Plate and BIT.Plate.UnitFrame then
+    local host, bar = BIT.Plate.UnitFrame("focus")
+    return bar, (type(ff) == "table" and host == ff) and ff or nil
+  end
+  return _G.FocusFrameHealthBar, type(ff) == "table" and ff or nil
 end
 
 local function targetTargetBar()
-  if BIT.Plate and BIT.Plate.UnitFrame then return select(2, BIT.Plate.UnitFrame("targettarget")) end
   local frame = _G.TargetFrameToT or (type(_G.TargetFrame) == "table" and _G.TargetFrame.totFrame)
+  if BIT.Plate and BIT.Plate.UnitFrame then
+    local host, bar = BIT.Plate.UnitFrame("targettarget")
+    return bar, (type(frame) == "table" and host == frame) and frame or nil
+  end
   if type(frame) == "table" then
     local bar = frame.HealthBar or frame.healthbar or frame.healthBar
-    if type(bar) == "table" then return bar end
+    if type(bar) == "table" then return bar, frame end
   end
-  return type(_G.TargetFrameToTHealthBar) == "table" and _G.TargetFrameToTHealthBar or nil
+  if type(_G.TargetFrameToTHealthBar) == "table" then
+    return _G.TargetFrameToTHealthBar, type(frame) == "table" and frame or nil
+  end
+  return nil, nil
 end
 
 -- Retail nests its party bar inside HealthBarContainer. Older clients expose
@@ -612,14 +775,14 @@ end
 
 local partyPool, partyPoolUsed = {}, 0
 local partyBarsDirty = true
-local function pushPartyEntry(bars, unit, bar)
+local function pushPartyEntry(bars, unit, bar, owner)
   partyPoolUsed = partyPoolUsed + 1
   local entry = partyPool[partyPoolUsed]
   if not entry then
     entry = {}
     partyPool[partyPoolUsed] = entry
   end
-  entry.unit, entry.bar, entry.kind = unit, bar, nil
+  entry.unit, entry.bar, entry.kind, entry.owner = unit, bar, nil, owner
   bars[#bars + 1] = entry
 end
 
@@ -628,7 +791,7 @@ local function collectMember(f, bars)
   if type(f) == "table" then
     local unit = memberUnit(f)
     local bar = partyBarOf(f)
-    if unit and bar then pushPartyEntry(bars, unit, bar) end
+    if unit and bar then pushPartyEntry(bars, unit, bar, f) end
   end
 end
 
@@ -692,6 +855,13 @@ local function compactBars(bars)
     for _, f in pairs(cpf.memberUnitFrames) do
       collectMember(f, bars)
     end
+  else
+    for i = 1, 5 do
+      local f = _G["CompactPartyFrameMember" .. i]
+      if type(f) == "table" and plainAsk(f.IsVisible, f) ~= false then
+        collectMember(f, bars)
+      end
+    end
   end
   local crc = _G.CompactRaidFrameContainer
   if type(crc) == "table" then
@@ -719,6 +889,18 @@ local clearMap = BIT.ClearMap or function(t)
   for k in pairs(t) do t[k] = nil end
 end
 
+local function blizzardPlateOwner(plate, bar)
+  local uf = type(plate) == "table" and safeField(plate, "UnitFrame") or nil
+  if type(uf) ~= "table" then return nil end
+  if bar == safeField(uf, "healthBar") or bar == safeField(uf, "HealthBar") then return uf end
+  local container = safeField(uf, "HealthBarsContainer")
+  if type(container) == "table"
+      and (bar == safeField(container, "healthBar") or bar == safeField(container, "HealthBar")) then
+    return uf
+  end
+  return nil
+end
+
 local function pushPlateEntry(out, unit, bar, plate)
   platePoolUsed = platePoolUsed + 1
   local entry = platePool[platePoolUsed]
@@ -726,7 +908,7 @@ local function pushPlateEntry(out, unit, bar, plate)
     entry = {}
     platePool[platePoolUsed] = entry
   end
-  entry.unit, entry.bar, entry.plate = unit, bar, plate
+  entry.unit, entry.bar, entry.plate, entry.owner = unit, bar, plate, blizzardPlateOwner(plate, bar)
   out[#out + 1] = entry
 end
 
@@ -740,13 +922,14 @@ local function partyBars(useCached)
   local bars = partyBarsScratch
   for i = 1, 4 do
     local name = "PartyMemberFrame" .. i
-    local bar = partyBar(_G[name])
+    local frame = _G[name]
+    local bar = partyBar(frame)
     if type(bar) ~= "table" then
       local g = _G[name .. "HealthBar"]
       if type(g) == "table" then bar = g end
     end
     if type(bar) == "table" then
-      pushPartyEntry(bars, "party" .. i, bar)
+      pushPartyEntry(bars, "party" .. i, bar, type(frame) == "table" and frame or nil)
     end
   end
   local pf = _G.PartyFrame
@@ -844,16 +1027,28 @@ local function updateAll(incremental)
   if not (settings.player or settings.target or settings.focus or settings.targettarget
       or settings.party or settings.raid or settings.nameplates) then
     for _, o in pairs(overlays) do hideOverlay(o) end
+    clearMap(mutedActive)
+    clearMap(mutedFramesActive)
+    sweepMutedBlizzardShields()
     return
   end
   local full = not incremental
   if full then
     for _, o in pairs(overlays) do o.current = false end
+    clearMap(mutedActive)
+    clearMap(mutedFramesActive)
     partyBarsDirty = true
   end
-  local pBar, tBar, fBar, ttBar = playerBar(), targetBar(), focusBar(), targetTargetBar()
-  if full or dirtyUnits.player then updateBar("player", pBar, settings.player) end
+  local pBar, pOwner = playerBar()
+  local tBar, tOwner = targetBar()
+  local fBar, fOwner = focusBar()
+  local ttBar, ttOwner = targetTargetBar()
+  if full or dirtyUnits.player then
+    if settings.player and pOwner then muteBlizzardShields(pBar, pOwner, "player") end
+    updateBar("player", pBar, settings.player)
+  end
   if full or dirtyUnits.target then
+    if settings.target and tOwner then muteBlizzardShields(tBar, tOwner, "target") end
     updateBar("target", tBar, settings.target)
   elseif type(tBar) == "table" then
     local o = overlays[tBar]
@@ -863,6 +1058,7 @@ local function updateAll(incremental)
     end
   end
   if full or dirtyUnits.focus then
+    if settings.focus and fOwner then muteBlizzardShields(fBar, fOwner, "focus") end
     updateBar("focus", fBar, settings.focus)
   elseif type(fBar) == "table" then
     local o = overlays[fBar]
@@ -871,7 +1067,10 @@ local function updateAll(incremental)
       if edge ~= o.edge then pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL") end
     end
   end
-  if full or dirtyUnits.targettarget then updateBar("targettarget", ttBar, settings.targettarget) end
+  if full or dirtyUnits.targettarget then
+    if settings.targettarget and ttOwner then muteBlizzardShields(ttBar, ttOwner, "targettarget") end
+    updateBar("targettarget", ttBar, settings.targettarget)
+  end
   if full then
     if type(pBar) == "table" then local o = overlays[pBar]; if o then o.party = false end end
     if type(tBar) == "table" then local o = overlays[tBar]; if o then o.party = false end end
@@ -884,7 +1083,9 @@ local function updateAll(incremental)
     if full then
       for _, pb in ipairs(partyBars(false)) do
         partySeen[pb.bar] = true
-        updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
+        local enabled = groupEnabled(pb.unit, pb.kind)
+        if enabled and pb.owner then muteBlizzardShields(pb.bar, pb.owner, pb.unit) end
+        updateBar(pb.unit, pb.bar, enabled)
         local o = overlays[pb.bar]
         if o then o.party = true; o.plate = false end
       end
@@ -896,7 +1097,9 @@ local function updateAll(incremental)
             local unit = memberUnit(frame)
             local bar = partyBarOf(frame)
             if unit and bar then
-              updateBar(unit, bar, groupEnabled(unit, nil))
+              local enabled = groupEnabled(unit, nil)
+              if enabled then muteBlizzardShields(bar, frame, unit) end
+              updateBar(unit, bar, enabled)
               local o = overlays[bar]
               if o then o.party = true; o.plate = false end
               dirtyUnits[unit] = nil
@@ -908,7 +1111,9 @@ local function updateAll(incremental)
       if hasDirtyUnits then
         for _, pb in ipairs(partyBars(true)) do
           if dirtyUnits[pb.unit] then
-            updateBar(pb.unit, pb.bar, groupEnabled(pb.unit, pb.kind))
+            local enabled = groupEnabled(pb.unit, pb.kind)
+            if enabled and pb.owner then muteBlizzardShields(pb.bar, pb.owner, pb.unit) end
+            updateBar(pb.unit, pb.bar, enabled)
             local o = overlays[pb.bar]
             if o then o.party = true; o.plate = false end
           end
@@ -922,6 +1127,7 @@ local function updateAll(incremental)
     if full or plateDirty then
       for _, np in ipairs(nameplateBars()) do
         if full then seen[np.bar] = true end
+        if np.owner then muteBlizzardShields(np.bar, np.owner, np.unit) end
         updateBar(np.unit, np.bar, settings.nameplates, np.plate)
         local o = overlays[np.bar]
         if o then o.plate = true; o.party = false end
@@ -930,6 +1136,7 @@ local function updateAll(incremental)
     else
       for _, np in ipairs(nameplateBars()) do
         if dirtyUnits[np.unit] then
+          if np.owner then muteBlizzardShields(np.bar, np.owner, np.unit) end
           updateBar(np.unit, np.bar, settings.nameplates, np.plate)
           local o = overlays[np.bar]
           if o then o.plate = true; o.party = false end
@@ -961,6 +1168,7 @@ local function updateAll(incremental)
       if o.party and not partySeen[bar] then hideOverlay(o) end
       if not o.current then hideOverlay(o) end
     end
+    sweepMutedBlizzardShields()
   end
 end
 M.Update = function() updateAll(false) end
@@ -972,20 +1180,31 @@ M.Update = function() updateAll(false) end
 -- frame's overlay is cleared, never left stale.
 ---------------------------------------------------------------------------------------------
 
-local hookedUpdateAll, hookedHealPrediction = false, false
+local hookedUpdateAll, hookedHealPrediction, hookedUnitFrameHealPrediction = false, false, false
 local dirty = false
 
 local function compactUpdateInner(frame)
   if isSecret(frame) or type(frame) ~= "table" then return end
   if plainAsk(frame.IsForbidden, frame) == true then return end
-  if not compactGroup(frame) then return end
-  if not compactFrames[frame] then
-    compactFrames[frame] = true
-    partyBarsDirty = true
+  if compactGroup(frame) then
+    if not compactFrames[frame] then
+      compactFrames[frame] = true
+      partyBarsDirty = true
+    end
+    local unit = memberUnit(frame)
+    if settings and unit and groupEnabled(unit, nil) then
+      muteBlizzardShields(partyBarOf(frame), frame, unit)
+      dirtyCompactFrames[frame] = true
+      hasDirtyCompact = true
+      dirty = true
+    elseif mutedFrames[frame] then
+      unmuteBlizzardFrame(frame)
+    end
+    return
   end
-  dirtyCompactFrames[frame] = true
-  hasDirtyCompact = true
-  dirty = true
+  if mutedFrames[frame] then
+    reclampBlizzardFrame(frame)
+  end
 end
 
 local function compactUpdate(frame)
@@ -993,6 +1212,18 @@ local function compactUpdate(frame)
     local bar = partyBarOf(frame)
     if bar then hideOverlay(overlays[bar]) end
   end
+end
+
+local function unitFrameHealPredictionInner(frame)
+  if isSecret(frame) or type(frame) ~= "table" then return end
+  if plainAsk(frame.IsForbidden, frame) == true then return end
+  if mutedFrames[frame] then
+    reclampBlizzardFrame(frame)
+  end
+end
+
+local function unitFrameHealPrediction(frame)
+  pcall(unitFrameHealPredictionInner, frame)
 end
 
 local function attachCompactHooks()
@@ -1003,6 +1234,10 @@ local function attachCompactHooks()
   if not hookedHealPrediction and type(CompactUnitFrame_UpdateHealPrediction) == "function" and settings then
     local ok = pcall(function() hooksecurefunc("CompactUnitFrame_UpdateHealPrediction", compactUpdate) end)
     hookedHealPrediction = ok
+  end
+  if not hookedUnitFrameHealPrediction and type(UnitFrameHealPredictionBars_Update) == "function" and settings then
+    local ok = pcall(function() hooksecurefunc("UnitFrameHealPredictionBars_Update", unitFrameHealPrediction) end)
+    hookedUnitFrameHealPrediction = ok
   end
   return hookedUpdateAll, hookedHealPrediction
 end
@@ -1099,14 +1334,8 @@ local function start()
 end
 
 local function prepareShieldSettings()
-  local root = type(BIT.DB) == "function" and BIT.DB() or UsefulPlatesAndTooltipsDB
-  local savedModules = type(root) == "table" and root.modules
-  local saved = type(savedModules) == "table" and savedModules.ShieldsInfo
-  local previousGroupSwitch = type(saved) == "table" and saved.party
-  local hasRaidSwitch = type(saved) == "table" and type(saved.raid) == "boolean"
   settings = BIT.Settings("ShieldsInfo", DEFAULTS)
   M.settings = settings
-  if not hasRaidSwitch and type(previousGroupSwitch) == "boolean" then settings.raid = previousGroupSwitch end
   -- Defaults changed in 0.9.128: the absorb number is on, at the left end of the bar. A saved value that is still what the
   -- old defaults gave follows them once.
   if (settings.defaultsRev or 0) < 1 then
@@ -1114,11 +1343,12 @@ local function prepareShieldSettings()
     if settings.numberPosition == "right" then settings.numberPosition = "left" end
     settings.defaultsRev = 1
   end
-  -- Absorbs show on raid frames by default; the legacy group switch above wrote its old off value into raid for
-  -- profiles that predated the separate raid switch, so a saved false from that era follows the default once.
-  if (settings.defaultsRev or 0) < 2 then
-    if settings.raid == false then settings.raid = true end
-    settings.defaultsRev = 2
+  -- Party and raid frames default to off so Blizzard's own compact absorb bar is used unless opted in;
+  -- existing profiles that inherited the old on defaults follow the new default once.
+  if (settings.defaultsRev or 0) < 3 then
+    if settings.party == true then settings.party = false end
+    if settings.raid == true then settings.raid = false end
+    settings.defaultsRev = 3
   end
   M.settings = settings
 end
