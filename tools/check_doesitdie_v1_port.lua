@@ -149,6 +149,51 @@ do
 
     local probe = BIT.Plate.PlatynatorProbe(plateA, "nameplate1")
     assert(type(probe) == "string" and probe:find("onPlate=true", 1, true), "PlatynatorProbe output invalid: " .. tostring(probe))
+
+    -- Non-nameplate unit token ("target", e.g. from CastPrediction) must resolve plateUnit(plate)
+    -- instead of comparing "target" against display.unit ("nameplate3") and poisoning lookupCache.
+    local plateC = makeFrame("Frame")
+    plateC.namePlateUnitToken = "nameplate3"
+    local cBar1 = makeFrame("StatusBar")
+    local cDisp1 = makeFrame("Frame")
+    cDisp1._parent = plateC
+    cDisp1.unit = "nameplate3"
+    cDisp1:SetPoint("CENTER", plateC, "CENTER", 0, 0)
+    cDisp1.widgets = { { details = { kind = "health" }, statusBar = cBar1, IsShown = function() return true end } }
+    plateC._children = { cDisp1 }
+    local tBar, tPath = BIT.Plate.HealthBar(plateC, "target")
+    assert(tBar == cBar1 and tPath == "Platynator.widgets.health.statusBar",
+        "Platynator must resolve non-nameplate unit token ('target') via plateUnit, got: " .. tostring(tPath))
+
+    -- Swapping displays (Platynator UnitDesignChange hides old bar, shows new child display on plate)
+    -- must invalidate the hidden bar and discover the replacement immediately (< LOOKUP_TTL / PLATY_RESCAN_INTERVAL).
+    cBar1._visible = false
+    cDisp1._shown = false
+    local cBar2 = makeFrame("StatusBar")
+    local cDisp2 = makeFrame("Frame")
+    cDisp2._parent = plateC
+    cDisp2.unit = "nameplate3"
+    cDisp2:SetPoint("CENTER", plateC, "CENTER", 0, 0)
+    cDisp2.widgets = { { details = { kind = "health" }, statusBar = cBar2, IsShown = function() return true end } }
+    plateC._children = { cDisp1, cDisp2 }
+    now = now + 0.05
+    local swapBar = BIT.Plate.HealthBar(plateC, "nameplate3")
+    assert(swapBar == cBar2, "Platynator hidden cached bar must be invalidated immediately on display swap")
+
+    -- Initial nil race (plate queried before Platynator Install finishes) must recover on next beat (< 1.0s).
+    local plateD = makeFrame("Frame")
+    plateD.namePlateUnitToken = "nameplate4"
+    assert(BIT.Plate.HealthBar(plateD, "nameplate4") == nil, "Expected nil before Platynator attaches display")
+    local dBar = makeFrame("StatusBar")
+    local dDisp = makeFrame("Frame")
+    dDisp._parent = plateD
+    dDisp.unit = "nameplate4"
+    dDisp:SetPoint("CENTER", plateD, "CENTER", 0, 0)
+    dDisp.widgets = { { details = { kind = "health" }, statusBar = dBar, IsShown = function() return true end } }
+    plateD._children = { dDisp }
+    now = now + 0.06
+    assert(BIT.Plate.HealthBar(plateD, "nameplate4") == dBar, "Platynator plate must recover quickly after initial nil")
+
     _G.Platynator = nil
     _G.UIParent._children = {}
 end

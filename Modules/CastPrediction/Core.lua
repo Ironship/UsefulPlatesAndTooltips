@@ -2544,7 +2544,7 @@ local function refreshPlates(now, unit)
             local forbidden = read(plate.IsForbidden, plate)
             if not forbidden then
                 seenPlates[plate] = true
-                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate, unit)
+                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate)
                 local dotLethal = (BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
                     and BIT.Plate.DotKillDamage(unit, true) or 0
                 local state = ns._plateState

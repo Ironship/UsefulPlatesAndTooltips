@@ -730,7 +730,8 @@ local platyLastScan = -math.huge
 local PLATY_RESCAN_INTERVAL = 2
 
 local function addPlatyChildren(ok, ...)
-  if not ok then return end
+  if not ok then return false end
+  local added = false
   local n = select("#", ...)
   for i = 1, n do
     local child = select(i, ...)
@@ -738,13 +739,15 @@ local function addPlatyChildren(ok, ...)
         and read(child.IsForbidden, child) ~= true
         and type(readField(child, "widgets")) == "table" then
       platyDisplays[child] = true
+      added = true
     end
   end
+  return added
 end
 
 local function addPlatyDisplays(parent)
-  if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return end
-  addPlatyChildren(pcall(parent.GetChildren, parent))
+  if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return false end
+  return addPlatyChildren(pcall(parent.GetChildren, parent))
 end
 
 local function scanPlatyContainerChildren(ok, ...)
@@ -815,11 +818,18 @@ local function findPlatynatorBar(plate, unit)
   if type(Platynator) ~= "table" then return nil end
   local bar = platyBarFor(plate, unit)
   if bar then return bar end
+  if addPlatyDisplays(plate) then
+    bar = platyBarFor(plate, unit)
+    if bar then return bar end
+  end
   local now = GetTime()
   if now - platyLastScan < PLATY_RESCAN_INTERVAL then return nil end
   platyLastScan = now
-  scanPlatyDisplays(plate)
-  return platyBarFor(plate, unit)
+  local t0 = BIT.Perf and BIT.Perf.Begin()
+  local added = addPlatyDisplays(UIParent)
+  if BIT.Perf then BIT.Perf.End("PlateLayout.scanPlaty", t0) end
+  if added then return platyBarFor(plate, unit) end
+  return nil
 end
 
 local function isNameplateFrame(frame)
@@ -940,7 +950,9 @@ end
 local function resolveHealthBar(plate, unit)
   if isSecret(plate) or (type(plate) ~= "table" and type(plate) ~= "userdata") then return nil, "no nameplate" end
   if safeMethod(plate, "IsForbidden") == true then return nil, "forbidden nameplate" end
-  unit = unit or plateUnit(plate)
+  if type(unit) ~= "string" or isSecret(unit) or not unit:find("^nameplate%d+$") then
+    unit = plateUnit(plate)
+  end
   local Frames = BIT.Frames
   if Frames then
     local path = Frames.Get("plate")
@@ -999,12 +1011,22 @@ end
 function Plate.HealthBar(plate, unit)
   if isSecret(plate) or (type(plate) ~= "table" and type(plate) ~= "userdata") then return nil, "no nameplate" end
   local entry, now = lookupCache[plate], GetTime()
-  if entry and now - entry.at < LOOKUP_TTL then return entry.bar, entry.path end
-  local bar, path = resolveHealthBar(plate, unit)
   if entry then
-    entry.bar, entry.path, entry.at = bar, path, now
+    if entry.bar then
+      if now - entry.at < LOOKUP_TTL and visibleHealthBar(entry.bar) then
+        return entry.bar, entry.path
+      end
+    else
+      local wait = math.min(LOOKUP_TTL, 0.05 * 2 ^ math.min((entry.fails or 1) - 1, 5))
+      if now - entry.at < wait then return nil, entry.path end
+    end
+  end
+  local bar, path = resolveHealthBar(plate, unit)
+  local fails = bar and 0 or ((entry and entry.fails or 0) + 1)
+  if entry then
+    entry.bar, entry.path, entry.at, entry.fails = bar, path, now, fails
   else
-    lookupCache[plate] = { bar = bar, path = path, at = now }
+    lookupCache[plate] = { bar = bar, path = path, at = now, fails = fails }
   end
   return bar, path
 end
@@ -1029,10 +1051,18 @@ do
   local watcher = CreateFrame("Frame")
   watcher:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   watcher:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+  watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
   watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
   watcher:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_ENTERING_WORLD" then
       seedVisibleUnits()
+      platyLastScan = -math.huge
+      platyTargetLastScan = -math.huge
+      return
+    end
+    if event == "PLAYER_TARGET_CHANGED" then
+      local targetPlate = currentTargetPlate()
+      if type(targetPlate) == "table" then lookupCache[targetPlate] = nil end
       platyTargetLastScan = -math.huge
       return
     end

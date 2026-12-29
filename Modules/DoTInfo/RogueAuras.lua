@@ -1037,9 +1037,15 @@ local function updateNativeOffset(entry, unit, enabled, damage)
         local offset, total = 0, 0
         if item and item.damage > 0 then offset, total = item.offset, item.damage end
         if offset ~= damage.offset or total ~= damage.offsetTotal then
+            local wasIdle = not damage.total or damage.total <= 0
             damage.base:SetValue(offset)
             damage.scale:SetValue(damage.width and total or offset + total)
-            damage.offset, damage.offsetTotal, damage.total = offset, total, total
+            damage.offset, damage.offsetTotal = offset, total
+            damage.total = total > 0 and total or nil
+            if wasIdle and total > 0 then
+                damage.needsRefresh = true
+                entry.heavyAt = nil
+            end
         end
         return
     end
@@ -1179,7 +1185,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries, geom)
                 damage.offset, damage.offsetTotal = 0, 0
             end
             return
-        elseif prevTotal == nil then
+        elseif not prevTotal or prevTotal <= 0 then
             damage.needsRefresh = true
         end
     end
