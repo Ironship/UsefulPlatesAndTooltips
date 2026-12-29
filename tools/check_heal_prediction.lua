@@ -130,6 +130,10 @@ local coreFrame = frames[#frames]
 coreFrame.scripts.OnEvent(coreFrame, "ADDON_LOADED", "UsefulPlatesAndTooltips")
 assert(settings.player == true, "player-frame prediction must be enabled by default")
 assert(loadfile("Modules/HealPrediction/Hots.lua"))("UsefulPlatesAndTooltips", BIT)
+local hotsFrame = frames[#frames]
+local function fireUnitAura(unit)
+  hotsFrame.scripts.OnEvent(hotsFrame, "UNIT_AURA", unit)
+end
 
 ns.Hots.OnSent("Alistary", "cast-self", 774)
 ns.Hots.OnSucceeded("cast-self", 774)
@@ -161,7 +165,7 @@ assert(ns.Hots.AmountFor("focus", 3) == nil and ns.Hots.AmountFor("party2", 3) =
 local playerBar, partyBar = widget(), widget()
 ns.UpdateBar("player", playerBar, settings.player)
 ns.UpdateBar("party1", partyBar, settings.party)
-local expectedHot = totalHot * settings.hotHorizon / 12
+local expectedHot = settings.hotWhole ~= false and totalHot or (totalHot * settings.hotHorizon / 12)
 assert(playerBar.children[2].shown and playerBar.children[2].children[1].value == 50,
   "the player's direct incoming heal must draw on an enabled health bar")
 assert(playerBar.children[3].shown and math.abs(playerBar.children[3].children[1].value - expectedHot) < 0.001,
@@ -216,15 +220,17 @@ ns.UpdateBar("player", playerBar, true)
 local hotClip = playerBar.children[3]
 assert(ns.Hots.AmountFor("player", 12) == 32 * 11 / 12,
   "an existing own Rejuvenation must recover its remaining healing without a SENT event")
-assert(hotClip.shown and math.abs(hotClip.children[1].value - 32 * 4 / 12) < 0.001,
-  "a HoT alone on the 75%-HP player must show a nonzero horizon prediction")
+local expectedAuraHot = settings.hotWhole ~= false and (32 * 11 / 12) or (32 * 4 / 12)
+assert(hotClip.shown and math.abs(hotClip.children[1].value - expectedAuraHot) < 0.001,
+  "a HoT alone on the 75%-HP player must show a nonzero prediction")
 assert(hotClip.points.TOPLEFT[1] == playerBar:GetStatusBarTexture(),
   "without a direct heal the HoT must anchor to health, not the empty direct-heal texture")
-assert(playerBar.children[2].children[1].children[2].text == "~11",
+assert(playerBar.children[2].children[1].children[2].text == string.format("~%d", math.floor(expectedAuraHot + 0.5)),
   "Show a number must also display a HoT-only estimate")
 local secret = {}
 issecretvalue = function(value) return value == secret end
 aura.expirationTime = secret
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(hotClip.shown, "hidden aura timing must retain the last readable estimate")
 aura.expirationTime = now + 11
@@ -249,16 +255,20 @@ assert(math.abs(hotClip.children[1].value - 32 / 12) < 0.001,
   "the final second must shrink the displayed horizon to the remaining effect")
 now = now + 1
 aura = nil
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(ns.Hots.AmountFor("player", 12) == nil and not hotClip.shown,
   "expiry must clear the prediction and hide its overlay")
 aura = { spellId = 774, duration = 12, expirationTime = now + 12, sourceUnit = "party1" }
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(not hotClip.shown, "another healer's buff must not be counted as my HoT")
 aura.sourceUnit = "player"
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(hotClip.shown, "a refreshed own buff must reappear")
 aura = nil
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(not hotClip.shown, "a readable removal must hide the HoT before its predicted expiry")
 C_UnitAuras = nil
@@ -267,6 +277,7 @@ UnitBuff = function(unit, index)
     return "Verj\195\188ngung", 136081, 0, "Magic", 12, now + 12, "player", false, false, 774
   end
 end
+fireUnitAura("player")
 ns.UpdateBar("player", playerBar, true)
 assert(hotClip.shown and ns.Hots.AmountFor("player", 3) == 8,
   "the legacy UnitBuff tuple must also recover the same healing buff")
