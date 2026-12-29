@@ -1280,7 +1280,9 @@ local function create(parent, bar, onPlate)
                 maxFrameCount = 8,
                 layout = { elementWidth = SIZE, elementHeight = SIZE, elementSpacing = GAP },
             })
-            container:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 4)
+            if not pcall(container.SetPoint, container, "BOTTOMLEFT", bar, "TOPLEFT", 0, 4) then
+                container:SetPoint("TOPLEFT", parent, "TOPLEFT")
+            end
         else
             container:SetPoint("TOPLEFT", parent, "TOPLEFT")
         end

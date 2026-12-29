@@ -90,6 +90,14 @@ local findHealthBar = BIT.Plate.HealthBar
 ---------------------------------------------------------------------------
 
 local widgetsByPlate = setmetatable({}, { __mode = "k" }) -- Blizzard nameplate frame -> our widgets
+local refusedBars = setmetatable({}, { __mode = "k" })    -- bars that refused SetPoint/SetAllPoints
+
+local function noteAnchorRefusal(bar, err)
+    if not refusedBars[bar] and ns.trace then
+        ns.trace("PLATES anchor refused: " .. tostring(err))
+    end
+    refusedBars[bar] = true
+end
 
 local function coverSpan(texture, span)
     texture:SetPoint("TOPLEFT", span, "TOPLEFT")
@@ -116,9 +124,9 @@ local function fitMarker(w, force)
     local heightPct = db and db.plateMarkerHeight or 100
     local anchor = db and db.plateMarkerAnchor or "bottom"
     local now = type(GetTime) == "function" and GetTime() or nil
-    if not force and now and w.geometryBar == bar and w.fitHeightPct == heightPct and w.fitAnchor == anchor
+    if not force and not w.refused and now and w.geometryBar == bar and w.fitHeightPct == heightPct and w.fitAnchor == anchor
         and w.fitAt and (now - w.fitAt) < FIT_TTL then
-        return
+        return true
     end
     w.fitAt, w.fitHeightPct, w.fitAnchor = now, heightPct, anchor
     local ok, width, height = pcall(bar.GetSize, bar)
@@ -138,19 +146,33 @@ local function fitMarker(w, force)
         width, height = width * ratio, (height - top - bottom) * ratio
         local offset = -top * ratio
         if positiveGeometry(width) and positiveGeometry(height) then
-            if w.geometryBar ~= bar or w.geometryWidth ~= width or w.geometryHeight ~= height or w.geometryOffset ~= offset then
+            if w.refused or w.geometryBar ~= bar or w.geometryWidth ~= width or w.geometryHeight ~= height or w.geometryOffset ~= offset then
                 w.marker:ClearAllPoints()
-                w.marker:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, offset)
+                local okPt, errPt = pcall(w.marker.SetPoint, w.marker, "TOPLEFT", bar, "TOPLEFT", 0, offset)
+                if not okPt then
+                    w.refused = true
+                    w.geometryBar = nil
+                    noteAnchorRefusal(bar, errPt)
+                    return false
+                end
+                w.refused = false
                 w.marker:SetSize(width, height)
                 w.geometryBar, w.geometryWidth, w.geometryHeight, w.geometryOffset = bar, width, height, offset
             end
-            return
+            return true
         end
     end
     -- Hidden layout values stay in native anchors, never in arithmetic or a guessed size.
     w.geometryBar, w.geometryWidth, w.geometryHeight, w.geometryOffset = nil, nil, nil, nil
     w.marker:ClearAllPoints()
-    w.marker:SetAllPoints(bar)
+    local okAll, errAll = pcall(w.marker.SetAllPoints, w.marker, bar)
+    if not okAll then
+        w.refused = true
+        noteAnchorRefusal(bar, errAll)
+        return false
+    end
+    w.refused = false
+    return true
 end
 
 local function createWidgets(plate, healthBar)
@@ -347,18 +369,23 @@ local function applyStyle(w, db)
     w.icon:SetSize(size, size)
     w.icon:SetTexture(ns.findById(lists.icons, db.plateIcon).path)
     if w.swing then ns.SwingIcon.Style(w.swing, size, db.swingKill) end
-    w.iconWindow:ClearAllPoints()
     local x, y = db.plateIconOffsetX or 0, db.plateIconOffsetY or 0
-    if db.nameplateIconPosition == "left" then
-        w.iconWindow:SetPoint("RIGHT", w.healthBar, "LEFT", -4 + x, y)
-    elseif db.nameplateIconPosition == "above" then
-        w.iconWindow:SetPoint("BOTTOM", w.healthBar, "TOP", x, 4 + y)
-    elseif db.nameplateIconPosition == "below" then
-        w.iconWindow:SetPoint("TOP", w.healthBar, "BOTTOM", x, -4 + y)
-    else
-        local rightPad = (BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
-            and BIT.Plate.RightEdgeOffset(w.plate, w.healthBar) or 4
-        w.iconWindow:SetPoint("LEFT", w.healthBar, "RIGHT", rightPad + x, y)
+    local function anchorIcon(region)
+        w.iconWindow:ClearAllPoints()
+        if db.nameplateIconPosition == "left" then
+            w.iconWindow:SetPoint("RIGHT", region, "LEFT", -4 + x, y)
+        elseif db.nameplateIconPosition == "above" then
+            w.iconWindow:SetPoint("BOTTOM", region, "TOP", x, 4 + y)
+        elseif db.nameplateIconPosition == "below" then
+            w.iconWindow:SetPoint("TOP", region, "BOTTOM", x, -4 + y)
+        else
+            local rightPad = region == w.healthBar and (BIT.Plate and type(BIT.Plate.RightEdgeOffset) == "function")
+                and BIT.Plate.RightEdgeOffset(w.plate, w.healthBar) or 4
+            w.iconWindow:SetPoint("LEFT", region, "RIGHT", rightPad + x, y)
+        end
+    end
+    if not pcall(anchorIcon, w.healthBar) and w.plate and w.plate ~= w.healthBar then
+        pcall(anchorIcon, w.plate)
     end
 end
 
@@ -441,8 +468,16 @@ end
 -- Draws one plate's widgets. maxHealth and health may be secret (real plates) or plain (the options preview):
 -- they only ever go into StatusBar min/max, never into Lua math. Returns false if drawing failed.
 local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, daylightSkull)
+    if w.refused then
+        hideWidgets(w)
+        return false
+    end
     keepAbove(w)
     applyStyle(w, db)
+    if w.refused then
+        hideWidgets(w)
+        return false
+    end
     local perDot = db.plateDotColors ~= "single"
     local count = perDot and math.min(#entries, MAX_SEGMENTS) or 0
     local ok = pcall(drawPlateBody, w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
@@ -531,17 +566,27 @@ local function updatePlate(unit, plate, db)
         end
     end
     local healthBar = findHealthBar(plate, unit)
+    if healthBar and refusedBars[healthBar] then healthBar = nil end
     local iconOnly = not healthBar
     if iconOnly and db.nameplateMode ~= "markerIcon" then
         if w0 then hideWidgets(w0) end
         return
     end
-    -- Without a visible bar, seat only the native health-clipped kill icon beside the plate.
+    -- Without a visible bar (or on a bar that refused anchoring), seat only the kill icon beside the plate.
+    local w = widgetsFor(plate, healthBar or plate)
+    if w.refused and healthBar and healthBar ~= plate then
+        iconOnly = true
+        if db.nameplateMode ~= "markerIcon" then
+            hideWidgets(w)
+            return
+        end
+        w = widgetsFor(plate, plate)
+    end
     local daylightTint, daylightSkull = false, false
-    if healthBar and BIT.Plate.DaylightDotDisplay then
+    if not iconOnly and healthBar and BIT.Plate.DaylightDotDisplay then
         daylightTint, daylightSkull = BIT.Plate.DaylightDotDisplay("nameplate", unit, healthBar)
     end
-    drawPlate(widgetsFor(plate, healthBar or plate), entries, total,
+    drawPlate(w, entries, total,
         UnitHealthMax(unit), UnitHealth(unit), db, iconOnly, unit, daylightTint, daylightSkull)
 end
 
@@ -605,7 +650,7 @@ local function updatePlatyTarget(unit, plate, db)
         if ok and not isSecret(dead) and dead == true then return end
     end
     local ok, bar = pcall(BIT.Plate.TargetDisplayBar, plate, unit)
-    if not ok or type(bar) ~= "table" then return end
+    if not ok or type(bar) ~= "table" or refusedBars[bar] then return end
     local host = BIT.Plate.TargetDisplayHost and BIT.Plate.TargetDisplayHost()
     if not host then return end
     seenPlates[host] = true

@@ -195,8 +195,8 @@ local function clearArray(t)
 end
 
 -- Opts overlay frames into UntrustedLayoutScriptExecution when the client ships Blizzard's
--- template (Retail 12.x), so SetPoint/SetAllPoints/SetParent onto frames that carry that
--- aspect (e.g. Platynator/CustomAuraContainer health bars) is permitted without taint errors.
+-- template (Forever / Retail 12.x), so SetPoint/SetAllPoints/SetParent onto frames that carry
+-- that aspect (e.g. Platynator/CustomAuraContainer health bars) is permitted without errors.
 local LAYOUT_SAFE_TEMPLATE = "DisableUntrustedLayoutScriptsTemplate"
 local cachedLayoutTemplateFn, cachedLayoutTemplate = false, nil
 local function layoutSafeTemplate()
@@ -207,7 +207,7 @@ local function layoutSafeTemplate()
     local ok, info = pcall(getInfo, LAYOUT_SAFE_TEMPLATE)
     cachedLayoutTemplate = (ok and not isSecret(info) and type(info) == "table") and LAYOUT_SAFE_TEMPLATE or nil
   else
-    cachedLayoutTemplate = nil
+    cachedLayoutTemplate = LAYOUT_SAFE_TEMPLATE
   end
   return cachedLayoutTemplate
 end
@@ -215,12 +215,18 @@ end
 local function createOverlayFrame(frameType, name, parent, inherits)
   local tmpl = layoutSafeTemplate()
   if tmpl then
-    if type(inherits) == "string" and inherits ~= "" then
-      if not inherits:find(tmpl, 1, true) then
-        inherits = inherits .. ", " .. tmpl
+    local merged = inherits
+    if type(merged) == "string" and merged ~= "" then
+      if not merged:find(tmpl, 1, true) then
+        merged = merged .. ", " .. tmpl
       end
     else
-      inherits = tmpl
+      merged = tmpl
+    end
+    local ok, frame = pcall(CreateFrame, frameType, name, parent, merged)
+    if ok and frame then return frame end
+    if not (type(C_XMLUtil) == "table" and type(C_XMLUtil.GetTemplateInfo) == "function") then
+      cachedLayoutTemplate = nil
     end
   end
   return CreateFrame(frameType, name, parent, inherits)

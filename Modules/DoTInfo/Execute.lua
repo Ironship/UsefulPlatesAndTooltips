@@ -670,7 +670,10 @@ local function plateIconFor(host, plate, healthBar, pooled)
         p.icon:SetSize(size, size)
         p.icon:SetTexture(ability.icon)
         p.window:ClearAllPoints()
-        BIT.AnchorAroundBar(p.window, healthBar, pos, ox, oy, 4, 4, 4, rightPad)
+        if not pcall(BIT.AnchorAroundBar, p.window, healthBar, pos, ox, oy, 4, 4, 4, rightPad) then
+            p.window:ClearAllPoints()
+            pcall(BIT.AnchorAroundBar, p.window, host, pos, ox, oy, 4, 4, 4, 4)
+        end
     end
     return p
 end
