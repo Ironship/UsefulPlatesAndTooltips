@@ -232,6 +232,27 @@ local function createOverlayFrame(frameType, name, parent, inherits)
   return CreateFrame(frameType, name, parent, inherits)
 end
 
+-- Native C-side StatusBar interpolation (WoW 12.x / Forever): smooths even combat-secret
+-- values with zero per-frame Lua work. Falls back cleanly to plain SetValue on clients
+-- without Enum.StatusBarInterpolation (Classic Era, offline test harnesses).
+function BIT.HasSmoothBarInterpolation()
+  local interp = Enum and Enum.StatusBarInterpolation
+  return interp ~= nil and interp.ExponentialEaseOut ~= nil
+end
+
+function BIT.SetSmoothBarValue(bar, value, immediate)
+  local interp = Enum and Enum.StatusBarInterpolation
+  if interp and interp.ExponentialEaseOut then
+    if immediate then
+      if interp.Immediate ~= nil then bar:SetValue(value, interp.Immediate) else bar:SetValue(value) end
+    else
+      bar:SetValue(value, interp.ExponentialEaseOut)
+    end
+  else
+    bar:SetValue(value)
+  end
+end
+
 local function coverSpan(texture, span)
   texture:SetPoint("TOPLEFT", span, "TOPLEFT")
   texture:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT")

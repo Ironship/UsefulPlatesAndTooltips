@@ -29,6 +29,7 @@ local clearTable = BIT.ClearMap or function(t)
     for k in pairs(t) do t[k] = nil end
 end
 local started, events = false, nil
+local lateTry, lastPeriodicUpdate
 local REBUILD_DEBOUNCE = 0.4
 local activeSpecKeys, activeKeysSpecs, activeKeysGate, activeKeysCount = {}, nil, nil, -1
 
@@ -704,13 +705,13 @@ end
 
 local APPEARANCE_KEYS = {
     "fillTexture", "fillColor", "fillOpacity", "dotColors", "outlineStyle",
-    "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "segmentDividers",
+    "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "segmentDividers", "hideOverkill",
     "pulseOutline", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes", "labelSize", "labelColor",
 }
 local PLATE_SETTING_KEYS = {}
 for i = 1, #APPEARANCE_KEYS do
     local key = APPEARANCE_KEYS[i]
-    if key ~= "segmentDividers" and key ~= "labelSize" and key ~= "labelColor" then
+    if key ~= "segmentDividers" and key ~= "hideOverkill" and key ~= "labelSize" and key ~= "labelColor" then
         PLATE_SETTING_KEYS[i] = "plate" .. key:sub(1, 1):upper() .. key:sub(2)
     else
         PLATE_SETTING_KEYS[i] = key
@@ -927,9 +928,19 @@ local function createNativeDamage(entry, spec, config, signature)
                     local clip = CreateFrame("Frame", nil, button, "DisableUntrustedLayoutScriptsTemplate")
                     local padding = (config.glowSize or 0) + (config.outlineThickness or 1)
                     local frame = base
-                    clip:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, padding)
-                    clip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, -padding)
-                    clip:SetClipsChildren(true)
+                    local hpFill = config.hideOverkill and entry.bar and BIT.SafeMethod
+                        and BIT.SafeMethod(entry.bar, "GetStatusBarTexture")
+                    local clipped = false
+                    if type(hpFill) == "table" and ns._clipToHealth then
+                        local reverse = (not entry.onPlate) and ns._markerReversed and ns._markerReversed() or false
+                        clipped = pcall(ns._clipToHealth, clip, frame, entry.bar, true, reverse, padding, 0)
+                    end
+                    if not clipped then
+                        clip:ClearAllPoints()
+                        clip:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, padding)
+                        clip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, -padding)
+                        clip:SetClipsChildren(true)
+                    end
                     local timer = CreateFrame("StatusBar", nil, clip, "DisableUntrustedLayoutScriptsTemplate")
                     local stacks
                     if spec.stacked then
@@ -1027,7 +1038,7 @@ local function specPlanName(spec)
     return spec.luaName
 end
 
-local function updateNativeOffset(entry, unit, enabled, damage)
+local function updateNativeOffset(entry, unit, enabled, damage, maxHealth)
     if damage.failed then return end
     if damage.spec.gated and gateReplace() then
         local record = plans[entry.parent]
@@ -1038,6 +1049,21 @@ local function updateNativeOffset(entry, unit, enabled, damage)
         if item and item.damage > 0 then offset, total = item.offset, item.damage end
         if offset ~= damage.offset or total ~= damage.offsetTotal then
             local wasIdle = not damage.total or damage.total <= 0
+            if total > 0 then
+                if wasIdle or not damage.scaleSynced then
+                    -- Gated twins skip SetMinMaxValues while idle; sync maxHealth before SetValue so a
+                    -- freshly active or recycled plate never draws against (0, 1) or a previous mob's HP.
+                    local maximum = maxHealth
+                    if maximum == nil and unit then maximum = UnitHealthMax(unit) end
+                    if maximum ~= nil then
+                        damage.scale:SetMinMaxValues(0, maximum)
+                        damage.base:SetMinMaxValues(0, maximum)
+                        damage.scaleSynced = true
+                    end
+                end
+            else
+                damage.scaleSynced = nil
+            end
             damage.base:SetValue(offset)
             damage.scale:SetValue(damage.width and total or offset + total)
             damage.offset, damage.offsetTotal = offset, total
@@ -1045,6 +1071,7 @@ local function updateNativeOffset(entry, unit, enabled, damage)
             if wasIdle and total > 0 then
                 damage.needsRefresh = true
                 entry.heavyAt = nil
+                lastPeriodicUpdate = nil
             end
         end
         return
@@ -1057,12 +1084,12 @@ local function updateNativeOffset(entry, unit, enabled, damage)
     end
 end
 
-local function updatePoisonOffset(entry, unit, enabled)
+local function updatePoisonOffset(entry, unit, enabled, maxHealth)
     if not entry or not entry.natives or next(entry.natives) == nil then return end
     for _, damage in pairs(entry.natives) do
         -- Called from Core's frame update, outside any pcall of ours: an error here would reach the player's error
         -- window every frame. The segment is switched off for good instead and the reason kept for /upt native.
-        local ok, err = pcall(updateNativeOffset, entry, unit, enabled, damage)
+        local ok, err = pcall(updateNativeOffset, entry, unit, enabled, damage, maxHealth)
         if not ok then
             damage.failed = true
             pcall(damage.container.Hide, damage.container)
@@ -1179,6 +1206,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries, geom)
     end
     if spec.gated then
         if total == nil then
+            damage.scaleSynced = nil
             if damage.offset ~= 0 or damage.offsetTotal ~= 0 then
                 damage.base:SetValue(0)
                 damage.scale:SetValue(0)
@@ -1193,6 +1221,7 @@ local function updateNativeDamage(entry, unit, enabled, spec, entries, geom)
         local maximum = (geom and geom.maxHealth ~= nil) and geom.maxHealth or UnitHealthMax(unit)
         damage.scale:SetMinMaxValues(0, maximum)
         damage.base:SetMinMaxValues(0, maximum)
+        damage.scaleSynced = true
         if not damage.lane then
             -- The frame may not have been laid out when the segment was made, or markerHeight/markerAnchor changed.
             local top, bottom, ratio = barFit(entry, damage.base, geom)
@@ -1316,12 +1345,14 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
     if enabled and state.unit ~= unit then
         if not pcall(container.SetUnit, container, unit) then return end
         state.unit = unit
+        state.scaleSynced = nil
         unitChanged = true
     end
     local enabledNow = false
     if state.enabled ~= enabled then
         if not pcall(container.SetEnabled, container, enabled) then return end
         state.enabled = enabled
+        if not enabled then state.scaleSynced = nil end
         enabledNow = enabled
     end
     local now = GetTime()
@@ -1511,7 +1542,6 @@ local function update(refresh)
     end
 end
 
-local lateTry, lastPeriodicUpdate
 function R.UpdateRogueAuras()
     if not started and wantGeneric() then
         local now = GetTime()
@@ -1576,9 +1606,25 @@ function R.NoteCast(spellID, name, total, comboPoints)
 end
 
 -- Follow plain marker animation/ticks immediately, without resampling any native aura state.
-function R.UpdatePoisonOffset(parent)
+function R.UpdatePoisonOffset(parent, maxHealth)
     local entry = targetEntry and (parent == TargetFrame or parent == targetEntry.parent) and targetEntry or byPlate[parent]
-    if entry then updatePoisonOffset(entry, entry.unit, entry.enabled) end
+    if entry then updatePoisonOffset(entry, entry.unit, entry.enabled, maxHealth) end
+end
+
+-- Called right when Lua tracks/reveals a DoT on `unit`: bypasses HEAVY_INTERVAL for the affected
+-- target/plate entry so non-gated native segments step aside immediately instead of double-stacking.
+function R.InvalidateUnit(unit)
+    lastPeriodicUpdate = nil
+    if targetEntry then targetEntry.heavyAt = nil end
+    if type(unit) == "string" and not secret(unit) then
+        local plate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, unit)
+        local entry = plate and byPlate[plate]
+        if entry then entry.heavyAt = nil end
+        if unit == "target" then return end
+    end
+    local targetPlate = ask(C_NamePlate and C_NamePlate.GetNamePlateForUnit, "target")
+    local targetPlateEntry = targetPlate and byPlate[targetPlate]
+    if targetPlateEntry then targetPlateEntry.heavyAt = nil end
 end
 
 -- Nameplates.lua: where each plain DoT segment of this plate is, on the health scale, as it has just been drawn.
@@ -1593,10 +1639,14 @@ end
 
 -- Whether the plain segment of this DoT on this plate may stay hidden: only when its aura-gated twin exists, did not
 -- fail and is shown by the game right now. Until then (and whenever anything is off) the plain segment keeps drawing.
-function R.Covers(plate, name)
+function R.Covers(plate, name, reverse)
     if not gateReplace() or ns.db.nativeShowAll == true then return false end
-    local record = plans[plate]
-    if not record or record.reverse then return false end
+    if reverse ~= nil then
+        if reverse then return false end
+    else
+        local record = plans[plate]
+        if not record or record.reverse then return false end
+    end
     local entry = byPlate[plate]
     local damage = entry and entry.gated and entry.gated[name]
     return damage ~= nil and not damage.failed and damage.enabled == true and damage.shown == true

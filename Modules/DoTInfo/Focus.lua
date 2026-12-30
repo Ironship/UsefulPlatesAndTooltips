@@ -144,9 +144,13 @@ local function refresh()
     local db = ns.db
     if not db or not ns.barMarker then return end
     if db.focusMode == "off" then return hide() end
-    local frameHost, bar = prepare()
     local okExists, exists = pcall(UnitExists, "focus")
-    if not okExists or isSecret(exists) or not exists or dead() then return hide() end
+    if not okExists or isSecret(exists) or not exists or dead() then
+        -- Prepare focus widgets once out of combat so the first combat DoT on focus can draw without taint.
+        if not widgets and not InCombatLockdown() then prepare() end
+        return hide()
+    end
+    local frameHost, bar = prepare()
     if type(bar) ~= "table" or not shown(bar) then return hide() end
     if BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(frameHost or bar, topStrata) then

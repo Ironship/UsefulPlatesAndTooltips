@@ -191,8 +191,7 @@ local function buildSettings(parent)
         "The font size of the ~ heal number."), y, 40)
     y = place(checkRow(parent, "Show overheal outside the bar", "overheal",
         "Draws the part of the incoming heal that would go past full health outside the bar's far end, "
-        .. "in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: "
-        .. "it paints outside the bar, over neighbouring nameplates or raid cells."), y)
+        .. "in its own color, so wasted healing is visible instead of cropped at the edge."), y)
     y = place(choiceRow(parent, "Overheal color", "overColor", BIT.Looks.ColorList(),
         "The color of the overheal drawn past the bar's far end."), y)
     y = place(sliderRow(parent, "Overheal opacity", "overOpacity", 0, 100, 5, nil,

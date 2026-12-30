@@ -46,7 +46,7 @@ local DEFAULTS = {
     textPosition = "outside", -- "outside" | "left" | "right" | "above" | "center" | "segment"
     textColor = "green",      -- distinct from white health text (BIT.Looks palette id or "#rrggbb")
     textSize = 10,            -- font size in px (8..18)
-    overheal = false,  -- draw the part past full health outside the bar's far end, in its own color
+    overheal = true,   -- draw the part past full health outside the bar's far end, in its own color
     overColor = "cyan",
     overOpacity = 70,
     debug = false,
@@ -144,18 +144,45 @@ ns.ReadIncoming = readIncoming
 
 -- healthBar -> { clip = Frame, bar = StatusBar, label = FontString, unit = unit }
 local overlays = setmetatable({}, { __mode = "k" })
+local pendingSmooth = {}
+local pendingManaSmooth = false
+
+local function setBarValue(bar, value, immediate)
+    if BIT.SetSmoothBarValue then
+        BIT.SetSmoothBarValue(bar, value, immediate)
+    else
+        bar:SetValue(value)
+    end
+end
+
+local function hasNativeSmooth()
+    return BIT.HasSmoothBarInterpolation and BIT.HasSmoothBarInterpolation() or false
+end
+
+local function hideLayer(layer)
+    if not layer then return end
+    if layer.barShown then
+        layer.barShown = false
+        pcall(setBarValue, layer.bar, 0, true)
+    end
+    pcall(layer.clip.Hide, layer.clip)
+end
 
 local function hideOverlay(o)
-    if not o or not o.shown then return end
+    if not o then return end
+    if o.healthBar then pendingSmooth[o.healthBar] = nil end
+    if not o.shown then return end
     o.shown = false
+    o.barShown = false
     o.hadHot = false
     o.labelShown = false
     o.lblPlainAmt = nil
+    pcall(setBarValue, o.bar, 0, true)
     pcall(o.clip.Hide, o.clip)
-    if o.others then pcall(o.others.clip.Hide, o.others.clip) end
-    if o.hot then pcall(o.hot.clip.Hide, o.hot.clip) end
-    if o.overDirect then pcall(o.overDirect.clip.Hide, o.overDirect.clip) end
-    if o.overHot then pcall(o.overHot.clip.Hide, o.overHot.clip) end
+    hideLayer(o.others)
+    hideLayer(o.hot)
+    hideLayer(o.overDirect)
+    hideLayer(o.overHot)
     if o.labelHost then pcall(o.labelHost.Hide, o.labelHost) end
 end
 
@@ -197,6 +224,8 @@ local function newLayer(parent, healthBar, levelOffset, withLabel, noMask)
     clip:SetFrameLevel(plainLevel(healthBar) + levelOffset)
     local bar = createOverlayFrame("StatusBar", nil, clip)
     bar:SetStatusBarTexture(WHITE)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
     -- The frame's own HealthBarMask keeps the segment inside the visible bar; overheal bands
     -- sit past the bar's far end and must stay unmasked so the mask does not clip them to invisible.
     if not noMask and BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, true) end
@@ -612,16 +641,31 @@ local function paintOverlay(o)
 end
 
 -- Feeds one band: the value goes to the status bar untouched (it may be secret); a plain zero hides it.
-local function setLayer(layer, maxHealth, value)
+local function setLayer(layer, maxHealth, value, immediate, ownerOverlay)
     if not layer then return end
     if value == nil or (not isSecret(value) and (type(value) ~= "number" or value <= 0)) then
+        if layer.barShown then
+            layer.barShown = false
+            pcall(setBarValue, layer.bar, 0, true)
+        end
         layer.clip:Hide()
         return
     end
     layer.bar:SetMinMaxValues(0, maxHealth)
-    layer.bar:SetValue(value)
+    -- WoW's C++ StatusBar snaps when SetValue(..., ExponentialEaseOut) runs on a hidden frame.
+    -- Show freshly appearing bands at 0 on frame 0 and apply the target value on frame 1 so they glide in smoothly.
+    if not layer.barShown and not immediate and ownerOverlay and not ownerOverlay.sample and hasNativeSmooth() then
+        setBarValue(layer.bar, 0, true)
+        layer.bar:Show()
+        layer.clip:Show()
+        layer.barShown = true
+        ownerOverlay.needsSmooth = true
+        return
+    end
+    setBarValue(layer.bar, value, immediate)
     layer.bar:Show()
     layer.clip:Show()
+    layer.barShown = true
 end
 
 local function styleLabel(o)
@@ -672,6 +716,7 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
     if shown then
         styleLabel(o)
         local pos = db().textPosition or DEFAULTS.textPosition
+        local overOn = o.overReady == true
         local layTop = o.layTop or 0
         local layBot = o.layBot or 0
         local layH = o.layH or 20
@@ -681,7 +726,8 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
         local anchorTex = (pos == "segment") and anchorBar:GetStatusBarTexture() or healthBar
         if o.lblPos ~= pos or o.lblAnchor ~= anchorTex or o.lblVert ~= o.vertical
             or o.lblRev ~= o.reversed or o.lblCompact ~= o.compact or o.lblPlate ~= o.isPlate
-            or o.lblUnit ~= o.unit or o.lblTop ~= layTop or o.lblBot ~= layBot or o.lblH ~= layH then
+            or o.lblUnit ~= o.unit or o.lblTop ~= layTop or o.lblBot ~= layBot or o.lblH ~= layH
+            or o.lblOver ~= overOn then
             local yMid = (layBot - layTop) * 0.5
             o.label:ClearAllPoints()
             if pos == "segment" then
@@ -707,6 +753,9 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
             elseif o.vertical then
                 if o.compact then
                     o.label:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", -2, -2)
+                elseif overOn then
+                    -- Vertical overheal extends past the bar's far end (TOP/BOTTOM), so keep "outside" text beside it.
+                    o.label:SetPoint("LEFT", healthBar, "RIGHT", 4, 0)
                 elseif o.reversed then
                     o.label:SetPoint("TOP", healthBar, "BOTTOM", 0, -4)
                 else
@@ -719,13 +768,22 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
                     o.label:SetPoint("RIGHT", healthBar, "RIGHT", -3, yMid)
                 end
             elseif o.isPlate or o.unit == "target" or o.unit == "focus" or o.unit == "nameplates" then
-                o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
+                if overOn and o.reversed then
+                    o.label:SetPoint("BOTTOMLEFT", healthBar, "TOPLEFT", 0, 2 - layTop)
+                else
+                    o.label:SetPoint("RIGHT", healthBar, "LEFT", -6, yMid)
+                end
             else
-                o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
+                if overOn and not o.reversed then
+                    -- Overheal extends past the right end of player/pet/party bars; sit just above that edge to avoid overlap.
+                    o.label:SetPoint("BOTTOMRIGHT", healthBar, "TOPRIGHT", 0, 2 - layTop)
+                else
+                    o.label:SetPoint("LEFT", healthBar, "RIGHT", 6, yMid)
+                end
             end
             o.lblPos, o.lblAnchor, o.lblVert, o.lblRev = pos, anchorTex, o.vertical, o.reversed
             o.lblCompact, o.lblPlate, o.lblUnit = o.compact, o.isPlate, o.unit
-            o.lblTop, o.lblBot, o.lblH = layTop, layBot, layH
+            o.lblTop, o.lblBot, o.lblH, o.lblOver = layTop, layBot, layH, overOn
         end
         if secretAmount ~= nil then
             o.lblPlainAmt = nil
@@ -755,24 +813,32 @@ local function setLabel(o, healthBar, incoming, hot, everyone)
     end
 end
 
-local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
+local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyone, hot, immediate)
     keepPlateAbove(o, healthBar)
     paintOverlay(o)
     layoutOverlay(o, healthBar, not plainZero, everyone ~= nil)
+    o.healthBar = healthBar
+    o.needsSmooth = false
     -- Keep the direct band empty while only the other bands carry healing.
     if plainZero then
+        o.barShown = false
         o.bar:SetMinMaxValues(0, maxHealth)
-        o.bar:SetValue(0)
+        setBarValue(o.bar, 0, true)
         o.bar:Show()
         o.clip:Show()
     else
-        setLayer(o, maxHealth, incoming)
+        setLayer(o, maxHealth, incoming, immediate, o)
     end
-    setLayer(o.others, maxHealth, everyone)
-    setLayer(o.hot, maxHealth, hot)
+    setLayer(o.others, maxHealth, everyone, immediate, o)
+    setLayer(o.hot, maxHealth, hot, immediate, o)
     if o.overReady then
-        setLayer(o.overDirect, maxHealth, everyone or incoming)
-        setLayer(o.overHot, maxHealth, hot)
+        setLayer(o.overDirect, maxHealth, everyone or incoming, immediate, o)
+        setLayer(o.overHot, maxHealth, hot, immediate, o)
+    end
+    if o.needsSmooth then
+        pendingSmooth[healthBar] = o
+    else
+        pendingSmooth[healthBar] = nil
     end
     setLabel(o, healthBar, plainZero and 0 or incoming, hot, everyone)
     o.shown = true
@@ -789,17 +855,23 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
         o = overlayFor(healthBar, plate)
     end
     if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+        if o then o.snap = true end
         hideOverlay(o)
         return
     end
     if (unit == "target" or unit == "focus" or unit == "targettarget" or unit == "pet" or plate ~= nil)
         and type(UnitExists) == "function" and plainAsk(UnitExists, unit) == false then
+        if o then o.snap = true end
         hideOverlay(o)
         return
     end
     if type(UnitIsDeadOrGhost) == "function" then
         local ok, dead = pcall(UnitIsDeadOrGhost, unit)
-        if ok and not isSecret(dead) and dead == true then hideOverlay(o) return end
+        if ok and not isSecret(dead) and dead == true then
+            if o then o.snap = true end
+            hideOverlay(o)
+            return
+        end
     end
     local incoming = readIncoming(unit, db().allHealers)
     local plainZero = incoming == nil or (not isSecret(incoming) and (type(incoming) ~= "number" or incoming <= 0))
@@ -818,19 +890,31 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
         everyone = nil
     end
     local hot = ns.Hots and ns.Hots.AmountFor(unit, ns.HotHorizon()) or nil
-    if plainZero and everyone == nil and hot == nil then hideOverlay(o) return end
+    if plainZero and everyone == nil and hot == nil then
+        if o then o.unit = unit; o.snap = false end
+        hideOverlay(o)
+        return
+    end
     local maxHealth = ask(UnitHealthMax, unit)
-    if maxHealth == nil then hideOverlay(o) return end
-    if not o or (plate ~= nil and o.plate ~= plate) then
+    if maxHealth == nil then
+        if o then o.snap = true end
+        hideOverlay(o)
+        return
+    end
+    local plateChanged = plate ~= nil and o ~= nil and o.plate ~= plate
+    if not o or plateChanged then
         o = overlayFor(healthBar, plate)
         if not o then return end
         o.plate = plate
     end
+    local immediate = o.snap == true or o.unit ~= unit or plateChanged
     o.unit = unit
+    o.lastEnabled = enabled and true or false
     o.compact = compact and true or false
-    local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot)
+    local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot, immediate)
     if ok then
         o.hadHot = hot ~= nil
+        o.snap = false
     else
         o.layoutSignature, o.layW, o.lblPos, o.lblPlainAmt = nil, nil, nil, nil
         o.shown = true
@@ -1130,7 +1214,14 @@ local function playerManaBar()
 end
 
 local function hideMana()
-    if manaOverlay then manaOverlay.clip:Hide() end
+    pendingManaSmooth = false
+    if manaOverlay then
+        if manaOverlay.shown then
+            manaOverlay.shown = false
+            pcall(setBarValue, manaOverlay.bar, 0, true)
+        end
+        manaOverlay.clip:Hide()
+    end
 end
 
 local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed, vertical)
@@ -1164,7 +1255,15 @@ local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed,
         o.alpha = alpha
     end
     o.bar:SetMinMaxValues(0, maxMana)
-    o.bar:SetValue(amount)
+    if not o.shown and hasNativeSmooth() then
+        setBarValue(o.bar, 0, true)
+        o.clip:Show()
+        o.shown = true
+        pendingManaSmooth = true
+        return
+    end
+    setBarValue(o.bar, amount, not o.shown)
+    o.shown = true
 end
 
 local function updateMana()
@@ -1227,6 +1326,18 @@ function ns.MarkHotDirty()
     hotDirty = true
 end
 
+local function updatePrimaryUnit(unit, bar, enabled, full, hasHots, seen)
+    if full and type(bar) == "table" then seen[bar] = true end
+    if full or dirtyUnits[unit] or hasHots then
+        updateBar(unit, bar, enabled)
+        return
+    end
+    local o = type(bar) == "table" and overlays[bar] or nil
+    if o and (o.hadHot or o.shown) then
+        updateBar(unit, bar, enabled)
+    end
+end
+
 local function updateAll(incremental)
     if not settings then return end
     if not anySurfaceEnabled() then
@@ -1243,17 +1354,13 @@ local function updateAll(incremental)
         groupBarsDirty = true
     end
     local seen = seenScratch
+    local hasHots = ns.Hots and type(ns.Hots.HasAnyActive) == "function" and ns.Hots.HasAnyActive() or false
     local pBar, tBar, fBar, ttBar, petB = playerBar(), targetBar(), focusBar(), targetTargetBar(), petBar()
-    if full and type(pBar) == "table" then seen[pBar] = true end
-    updateBar("player", pBar, settings.player)
-    if full and type(tBar) == "table" then seen[tBar] = true end
-    updateBar("target", tBar, settings.target)
-    if full and type(fBar) == "table" then seen[fBar] = true end
-    updateBar("focus", fBar, settings.focus)
-    if full and type(ttBar) == "table" then seen[ttBar] = true end
-    updateBar("targettarget", ttBar, settings.targettarget)
-    if full and type(petB) == "table" then seen[petB] = true end
-    updateBar("pet", petB, settings.pet)
+    updatePrimaryUnit("player", pBar, settings.player, full, hasHots, seen)
+    updatePrimaryUnit("target", tBar, settings.target, full, hasHots, seen)
+    updatePrimaryUnit("focus", fBar, settings.focus, full, hasHots, seen)
+    updatePrimaryUnit("targettarget", ttBar, settings.targettarget, full, hasHots, seen)
+    updatePrimaryUnit("pet", petB, settings.pet, full, hasHots, seen)
     if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false) then
         local gBars = groupBars(not full)
         for i = 1, #gBars do
@@ -1304,10 +1411,12 @@ local function updateAll(incremental)
             if not seen[healthBar] and not o.sample then hideOverlay(o) end
         end
     end
-    local okMana, errMana = pcall(updateMana)
-    if not okMana then
-        hideMana()
-        trace("ERROR in mana update: " .. tostring(errMana))
+    if full or hasHots or (manaOverlay and manaOverlay.shown) then
+        local okMana, errMana = pcall(updateMana)
+        if not okMana then
+            hideMana()
+            trace("ERROR in mana update: " .. tostring(errMana))
+        end
     end
     if ns.afterRefresh then pcall(ns.afterRefresh) end
 end
@@ -1331,6 +1440,11 @@ local function migrateSettings(s)
     if s.textDefaultVersion ~= 1 then
         s.showText = true
         s.textDefaultVersion = 1
+    end
+    -- "Show overheal outside the bar" is on by default; saved values from when it was off follow once.
+    if s.overhealDefaultVersion ~= 1 then
+        if s.overheal == false then s.overheal = true end
+        s.overhealDefaultVersion = 1
     end
 end
 
@@ -1368,12 +1482,23 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             and not isSecret(arg1) and type(arg1) == "string" then
             local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
             local bar = nameplateHealthBar(plate)
-            if bar then hideOverlay(overlays[bar]) end
+            if bar then
+                local o = overlays[bar]
+                if o then o.snap = true; o.unit = nil end
+                hideOverlay(o)
+            end
         end
         if settings.nameplates then platesDirty = true; plateDirtySweep = true end
         return
     end
     if event == "NAME_PLATE_UNIT_ADDED" then
+        if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
+            and not isSecret(arg1) and type(arg1) == "string" then
+            local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
+            local bar = nameplateHealthBar(plate)
+            local o = bar and overlays[bar] or nil
+            if o then o.snap = true end
+        end
         if settings.nameplates then platesDirty = true; plateDirtySweep = true end
         return
     end
@@ -1387,8 +1512,17 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         end
         return
     end
-    if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+    if event == "PLAYER_TARGET_CHANGED" then
+        local tBar = targetBar()
+        if type(tBar) == "table" and overlays[tBar] then overlays[tBar].snap = true end
+        local ttBar = targetTargetBar()
+        if type(ttBar) == "table" and overlays[ttBar] then overlays[ttBar].snap = true end
+    elseif event == "PLAYER_FOCUS_CHANGED" then
+        local fBar = focusBar()
+        if type(fBar) == "table" and overlays[fBar] then overlays[fBar].snap = true end
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
         groupBarsDirty = true
+        for _, o in pairs(overlays) do o.snap = true end
     end
     -- World, group, target or focus changes.
     updateAll(false)
@@ -1398,6 +1532,18 @@ end)
 local sinceUpdate, sinceFull = 0, 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
+    if next(pendingSmooth) ~= nil then
+        for healthBar, o in pairs(pendingSmooth) do
+            pendingSmooth[healthBar] = nil
+            if o and o.shown and type(o.unit) == "string" then
+                updateBar(o.unit, healthBar, o.lastEnabled ~= false, o.plate, o.compact)
+            end
+        end
+    end
+    if pendingManaSmooth then
+        pendingManaSmooth = false
+        pcall(updateMana)
+    end
     sinceUpdate = sinceUpdate + elapsed
     sinceFull = sinceFull + elapsed
     if sinceUpdate < UPDATE_INTERVAL and not ((platesDirty or hasDirtyUnits) and sinceUpdate >= 0.05) then return end
@@ -1559,18 +1705,18 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
     local ok = pcall(function()
         paintOverlay(o)
         layoutOverlay(o, healthBar, hasDirect, hasOthers)
-        setLayer(o, maxHealth, incoming)
+        setLayer(o, maxHealth, incoming, true)
         if not hasDirect then
             o.bar:SetMinMaxValues(0, maxHealth)
-            o.bar:SetValue(0)
+            setBarValue(o.bar, 0, true)
             o.bar:Show()
             o.clip:Show()
         end
-        setLayer(o.others, maxHealth, everyone)
-        setLayer(o.hot, maxHealth, shownHot)
+        setLayer(o.others, maxHealth, everyone, true)
+        setLayer(o.hot, maxHealth, shownHot, true)
         if o.overReady then
-            setLayer(o.overDirect, maxHealth, everyone or incoming)
-            setLayer(o.overHot, maxHealth, shownHot)
+            setLayer(o.overDirect, maxHealth, everyone or incoming, true)
+            setLayer(o.overHot, maxHealth, shownHot, true)
         end
         o.unit = flag or "target"
         o.compact = false

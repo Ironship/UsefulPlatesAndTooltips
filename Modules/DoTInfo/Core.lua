@@ -194,7 +194,7 @@ local DEFAULTS = {
     markerAnchor = "bottom",
     dotColors = "each",
     segmentDividers = true,
-    hideOverkill = false, -- clip the DoT overlay at current health while preserving kill icon & numbers
+    hideOverkill = true, -- clip the DoT overlay at current health while preserving kill icon & numbers
     outlineStyle = "dashed",
     dashLength = 4,
     outlineThickness = 1,
@@ -233,7 +233,7 @@ local DEFAULTS = {
     waitFirstTick = "off",
     estimateDuringCast = true,
     countCrits = false, -- Forever: scale remaining-damage estimates by observed/sheet crit rate (Modifiers.lua)
-    swingKill = true, -- a weapon icon shows when the DoTs plus one average weapon hit (melee swing, wand or ranged shot) kill
+    swingKill = false, -- a weapon icon shows when the DoTs plus one average weapon hit (melee swing, wand or ranged shot) kill
     killMargin = 90, -- % of the estimate the kill icon trusts: heals, regen and estimate error eat the rest
     targetOverMouseover = false, -- a same-named mob under the mouse doesn't blank a target cast (_namedEnemyKey)
     -- Nameplates (Nameplates.lua): unified Juicy look + aligned side row (y=0, clears mob name & level badge).
@@ -257,10 +257,10 @@ local DEFAULTS = {
     plateOutlineColor = "gold",
     plateOutlineOpacity = 90,
     -- Party DoTs (Party.lua, DoesItDie PR #37 + #51)
-    partyDots = false,
+    partyDots = true,
     partyDotColor = "green",
     -- Execute / finisher kill icon (Execute.lua, DoesItDie PR #39 + #44 + #53)
-    execShow = true,
+    execShow = false,
     execPlates = true,
     execSize = 32,
     execPlateSize = 22,
@@ -2881,6 +2881,8 @@ plainSkull:SetAllPoints()
 local remainingBar = createOverlayFrame("StatusBar", "UsefulPlatesAndTooltips_DoTInfoRemaining", UIParent)
 remainingBar:SetStatusBarTexture(WHITE)
 remainingBar:SetStatusBarColor(0, 0, 0, 0)
+remainingBar:SetMinMaxValues(0, 1)
+remainingBar:SetValue(0)
 remainingBar:Hide()
 -- The modules that keep their marks above a unit frame (this one, CastPrediction) look at what is on that frame; a mark of
 -- ours that sits on the bar must not count as the frame's own, or the two would raise each other without end.
@@ -2907,6 +2909,8 @@ for i = 1, CFG.MAX_SEGMENTS do
     bar:SetAllPoints(remainingBar)
     bar:SetStatusBarTexture(WHITE)
     bar:SetStatusBarColor(0, 0, 0, 0)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
     local fillEnd = bar:GetStatusBarTexture()
 
     local texture = fillLayer:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -3285,7 +3289,7 @@ local function applyAppearance()
         end
         texture:SetShown(db.outlineStyle ~= "none")
     end
-    if db.pulseOutline then fx.outlinePulse:Play() else fx.outlinePulse:Stop() end
+    if db.pulseOutline and db.outlineStyle ~= "none" then fx.outlinePulse:Play() else fx.outlinePulse:Stop() end
 
     -- Glow (outline color, fading outward)
     local glowAlpha = a * 0.7
@@ -3395,6 +3399,7 @@ local function approach(shown, target, elapsed)
     if math.abs(target - shown) < math.max(0.05, math.abs(target) * 0.002) then return target end
     return shown
 end
+ns._approach = approach
 
 local function animateMarker(elapsed)
     if not remainingBar:IsShown() then return false end
@@ -3657,6 +3662,10 @@ local function updateLayering(now)
 end
 
 local function hideMarkers()
+    ns._markerReveal = nil
+    remainingBar:SetValue(0)
+    for _, segment in ipairs(segments) do segment.bar:SetValue(0) end
+    remainingBar:SetAlpha(1)
     remainingBar:Hide()
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
     ns._poisonOffsetPending = false
@@ -3672,7 +3681,13 @@ end
 -- The label lives on the marker bar, so the bar stays up if either is wanted.
 local function showMarkers(daylightTint)
     if (db.showMarkers and db.targetMarkers ~= false and not daylightTint) or db.showLabel then
-        remainingBar:Show()
+        if not remainingBar:IsShown() then
+            -- Lay out a hidden -> shown StatusBar invisibly for one frame so stale/unlaid-out
+            -- StatusBarTexture geometry never flashes at full/previous-mob width on DoT apply.
+            remainingBar:SetAlpha(0)
+            remainingBar:Show()
+            ns._markerReveal = true
+        end
     else
         hideMarkers()
     end
@@ -3963,7 +3978,7 @@ local function applyDefaults()
             db.skullIcon = BIT.Art.MapKillIcon(db.skullIcon, style)
             db.plateIcon = BIT.Art.MapKillIcon(db.plateIcon, style)
         end
-        db.defaultsRev = 2
+        db.defaultsRev = 5
         return
     end
     -- Defaults changed in 0.9.128: "Count one weapon hit" is on and the nameplate DoT colors are Rainbow. A saved value
@@ -3982,6 +3997,18 @@ local function applyDefaults()
     if (db.defaultsRev or 0) < 3 then
         db.nativeStacks = true
         db.defaultsRev = 3
+    end
+    -- Hide overkill damage is on by default; saved values from when it was off follow once.
+    if (db.defaultsRev or 0) < 4 then
+        if db.hideOverkill == false then db.hideOverkill = true end
+        db.defaultsRev = 4
+    end
+    -- Weapon-hit and execute/finisher kill icons default to off (less clutter); party DoT sharing defaults to on.
+    if (db.defaultsRev or 0) < 5 then
+        if db.swingKill == true then db.swingKill = false end
+        if db.execShow == true then db.execShow = false end
+        if db.partyDots == false then db.partyDots = true end
+        db.defaultsRev = 5
     end
 end
 
@@ -4132,7 +4159,7 @@ function ns.stylePoisonSegment(timer, health, config)
         edge:SetVertexColor(or_, og, ob, oa)
         edge:SetShown(config.outlineStyle ~= "none")
     end
-    if config.pulseOutline then
+    if config.pulseOutline and config.outlineStyle ~= "none" then
         local pulse = outline:CreateAnimationGroup()
         pulse:SetLooping("BOUNCE")
         local alpha = pulse:CreateAnimation("Alpha")
@@ -4386,6 +4413,15 @@ frame:RegisterEvent("PLAYER_LOGOUT")
 -- Plate tokens stand in for secret GUIDs (Forever's instances, see ns._plateTokenFor), and Retail keys by plate.
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+-- Forces the affected target/plate native aura entry to re-evaluate immediately on DoT cast/reveal,
+-- so non-gated native segments zero out before plain/gated markers draw instead of double-stacking.
+function ns._syncNativeForKey(key)
+    local rn = ns.Retail or ns.RogueNative
+    if rn and rn.InvalidateUnit then
+        rn.InvalidateUnit(key and ns._unitForKey and ns._unitForKey(key) or nil)
+    end
+end
+
 -- Hunter pet stacking DoTs (Scorpid Poison, DoesItDie PR #55). Inside a block to stay under Lua 5.1's 200-local limit.
 if not ns.Retail then
     do
@@ -4397,7 +4433,9 @@ if not ns.Retail then
             local appliedTo = ns._onPetCast(spellID)
             if appliedTo then
                 ns._invalidateBreakdown()
+                ns._syncNativeForKey(appliedTo)
                 safeRefresh()
+                if ns.refreshPlateForKey then ns.refreshPlateForKey(appliedTo) end
                 if appliedTo == unitKey("target") then playFlash() end
             end
             if ns._idle then ns._idle.check() end
@@ -4551,7 +4589,12 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local _, castGUID, spellID = ...
         if ns.Retail then spellID = eventSpellID(spellID, castGUID, "start") end
         ns._invalidateBreakdown()
-        if onCastStart(castGUID, spellID) then safeRefresh() end
+        local castKey = onCastStart(castGUID, spellID)
+        if castKey then
+            ns._syncNativeForKey(castKey)
+            safeRefresh()
+            if ns.refreshPlateForKey then ns.refreshPlateForKey(castKey) end
+        end
 
     elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED"
         or event == "UNIT_SPELLCAST_INTERRUPTED" then
@@ -4569,7 +4612,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local appliedTo, waiting, dirty = onPlayerCast(spellID, castGUID)
         if appliedTo or dirty then ns._invalidateBreakdown() end
         if appliedTo and ns.RogueEffects then ns.RogueEffects.AfterCast(appliedTo, spellID, unitKey) end
+        if appliedTo then ns._syncNativeForKey(appliedTo) end
         if appliedTo or dirty then safeRefresh() end
+        if appliedTo and ns.refreshPlateForKey then ns.refreshPlateForKey(appliedTo) end
         -- A DoT waiting for its first tick isn't drawn yet; it flashes when that tick lands instead.
         if appliedTo and not waiting and appliedTo == unitKey("target") then playFlash() end
 
@@ -4581,15 +4626,21 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_COMBAT" then
         local revealed = onUnitCombat(...)
-        if revealed and revealed == unitKey("target") then
+        if revealed then
+            ns._syncNativeForKey(revealed)
             safeRefresh()
-            playFlash()
+            if ns.refreshPlateForKey then ns.refreshPlateForKey(revealed) end
+            if revealed == unitKey("target") then playFlash() end
         end
     end
 end)
 
 local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
+    if ns._markerReveal then
+        ns._markerReveal = nil
+        if remainingBar:IsShown() then remainingBar:SetAlpha(1) end
+    end
     if db and ns._animating then
         if animateMarker(elapsed) then
             local rn = ns.Retail or ns.RogueNative

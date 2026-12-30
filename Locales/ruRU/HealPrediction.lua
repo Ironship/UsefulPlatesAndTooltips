@@ -106,8 +106,8 @@ BIT.RegisterLocale("ruRU", {
   ["The font size of the ~ heal number."] =
     "Размер шрифта числа исцеления с символом ~.",
   ["Show overheal outside the bar"] = "Показывать избыточное исцеление за пределами полосы",
-  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
-    "Отображает часть входящего исцеления сверх полного здоровья отдельным цветом за дальним краем полосы, чтобы избыточное исцеление было видно, а не обрезалось у края. По умолчанию выключено: полоса выходит за пределы рамки поверх соседних табличек или ячеек рейда.",
+  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge."] =
+    "Отображает часть входящего исцеления сверх полного здоровья отдельным цветом за дальним краем полосы, чтобы избыточное исцеление было видно, а не обрезалось у края.",
   ["Overheal color"] = "Цвет избыточного исцеления",
   ["The color of the overheal drawn past the bar's far end."] =
     "Цвет избыточного исцеления, отображаемого за дальним краем полосы.",

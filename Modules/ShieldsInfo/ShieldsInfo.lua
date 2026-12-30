@@ -39,12 +39,12 @@ local DEFAULTS = {
   target = true,      -- the target frame
   focus = true,       -- the focus frame
   targettarget = true, -- the target-of-target frame (segment only, no number)
-  party = false,      -- off by default so Blizzard's own party absorb bar is not doubled
-  raid = false,       -- off by default so Blizzard's own raid absorb bar is not doubled
+  party = true,       -- classic and compact party frames (Blizzard's own absorb bar is muted while enabled)
+  raid = true,        -- compact raid frames (Blizzard's own absorb bar is muted while enabled)
   nameplates = true,  -- every accessible nameplate
   overlayAlpha = 0.5, -- Juicy: half-opacity stripes, opposite to DoT damage
   showNumber = true,        -- the remaining absorb as a number on the player, target and focus bars
-  numberPosition = "left",  -- where on the bar: "left", "center" or "right"
+  numberPosition = "center", -- where on the bar: "left", "center" or "right" (center clears TargetFrame HP %)
   numberSize = 10,          -- its font size
   fillTexture = "stripes", -- the fill art the overlay wears (FILL_TEXTURES below)
 }
@@ -118,13 +118,29 @@ local plainAsk = BIT.SafeCall
 
 -- healthBar -> { bar = StatusBar, unit = unit, plate = bool, party = bool, current = bool }
 local overlays = setmetatable({}, { __mode = "k" })
+local pendingSmooth = {}
+
+local function setBarValue(bar, value, immediate)
+  if BIT.SetSmoothBarValue then
+    BIT.SetSmoothBarValue(bar, value, immediate)
+  else
+    bar:SetValue(value)
+  end
+end
+
+local function hasNativeSmooth()
+  return BIT.HasSmoothBarInterpolation and BIT.HasSmoothBarInterpolation() or false
+end
 
 -- Hide runs from the event handlers too, where the client refuses work on a protected
 -- frame in combat: wrapped, so a refusal never takes a handler down (the tick hides the
 -- overlay at the next pass anyway). Skip calling Hide (and creating closures) when already hidden.
 local function hideOverlay(overlay)
-  if not overlay or not overlay.shown then return end
+  if not overlay then return end
+  if overlay.healthBar then pendingSmooth[overlay.healthBar] = nil end
+  if not overlay.shown then return end
   overlay.shown = false
+  pcall(setBarValue, overlay.bar, 0, true)
   pcall(overlay.bar.Hide, overlay.bar)
 end
 
@@ -310,6 +326,8 @@ local function overlayFor(healthBar)
     local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
     local b = createOverlayFrame("StatusBar", nil, healthBar)
     b:SetAllPoints(healthBar)
+    b:SetMinMaxValues(0, 1)
+    b:SetValue(0)
     local level = ask(healthBar.GetFrameLevel, healthBar)
     -- type() cannot reveal a combat-secret number, so ask isSecret explicitly before + 1.
     if isSecret(level) or type(level) ~= "number" or level ~= level then level = 0 end
@@ -461,11 +479,26 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
   local edge = (dotOn == true) or (castOn == true)
   applyOverlayMode(o, edge, orientation == "VERTICAL")
   syncBarLayer(o, healthBar, isPlate, edge)
+  local plateRef = type(plate) == "table" and plate or nil
+  local immediate = o.snap == true or o.unit ~= unit or (plateRef ~= nil and o.plateRef ~= plateRef)
+  o.healthBar = healthBar
   o.bar:SetMinMaxValues(0, maxHealth)
-  o.bar:SetValue(absorb)
-  if not o.shown then
+  o.unit = unit
+  o.plateRef = plateRef
+  o.snap = false
+  -- Show freshly appearing shields at 0 on frame 0 and glide to absorb on frame 1 so C++ interpolates visibly.
+  if not o.shown and not immediate and hasNativeSmooth() then
+    setBarValue(o.bar, 0, true)
     o.bar:Show()
     o.shown = true
+    pendingSmooth[healthBar] = o
+  else
+    pendingSmooth[healthBar] = nil
+    setBarValue(o.bar, absorb, immediate)
+    if not o.shown then
+      o.bar:Show()
+      o.shown = true
+    end
   end
   paintNumber(o, o.bar, healthBar, absorb, (settings or DEFAULTS).showNumber and NUMBER_UNITS[unit] or false)
 end
@@ -477,26 +510,49 @@ local function updateBar(unit, healthBar, enabled, plate)
     o = overlayFor(healthBar)
   end
   if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+    if o then o.snap = true end
     hideOverlay(o)
     return
   end
   if (unit == "target" or unit == "focus" or unit == "targettarget") and type(UnitExists) == "function"
       and plainAsk(UnitExists, unit) == false then
+    if o then o.snap = true end
     hideOverlay(o)
     return
   end
   local absorb = readAbsorb(unit)
-  if type(absorb) == "nil" then hideOverlay(o) return end
+  if type(absorb) == "nil" then
+    if o then
+      o.unit = unit
+      o.plateRef = type(plate) == "table" and plate or nil
+      o.snap = false
+    end
+    hideOverlay(o)
+    return
+  end
   local plain = nil
   if not isSecret(absorb) then plain = absorb end
-  if plain ~= nil and (type(plain) ~= "number" or plain <= 0) then hideOverlay(o) return end
+  if plain ~= nil and (type(plain) ~= "number" or plain <= 0) then
+    if o then
+      o.unit = unit
+      o.plateRef = type(plate) == "table" and plate or nil
+      o.snap = false
+    end
+    hideOverlay(o)
+    return
+  end
   local maxHealth = ask(UnitHealthMax, unit)
-  if type(maxHealth) == "nil" then hideOverlay(o) return end
+  if type(maxHealth) == "nil" then
+    if o then o.snap = true end
+    hideOverlay(o)
+    return
+  end
   if not o then
     o = overlayFor(healthBar)
     if not o then return end
   end
   o.current = true
+  o.lastEnabled = enabled and true or false
   if type(plate) == "table" then o.plate = true end
   local ok = pcall(applyBar, o, unit, healthBar, absorb, maxHealth, plate)
   if not ok then
@@ -1268,6 +1324,15 @@ local function onEvent(_, event, arg1)
   if event == "PLAYER_LOGIN" then
     attachCompactHooks()
   elseif event == "NAME_PLATE_UNIT_ADDED" then
+    if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
+        and not isSecret(arg1) and type(arg1) == "string" then
+      local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, arg1)
+      if ok and not isSecret(plate) and type(plate) == "table" then
+        local bar = nameplateHealthBar(plate)
+        local o = type(bar) == "table" and overlays[bar] or nil
+        if o then o.snap = true end
+      end
+    end
     if settings and settings.nameplates then plateDirty = true; dirty = true end
     return
   elseif event == "NAME_PLATE_UNIT_REMOVED" then
@@ -1279,7 +1344,7 @@ local function onEvent(_, event, arg1)
       if ok and not isSecret(plate) and type(plate) == "table" then
         local bar = nameplateHealthBar(plate)
         local o = type(bar) == "table" and overlays[bar] or nil
-        if o then hideOverlay(o); cleared = true end
+        if o then o.snap = true; o.unit = nil; hideOverlay(o); cleared = true end
       end
     end
     if not cleared and settings and settings.nameplates then plateDirty = true; dirty = true end
@@ -1292,8 +1357,17 @@ local function onEvent(_, event, arg1)
     end
     return
   end
-  if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+  if event == "PLAYER_TARGET_CHANGED" then
+    local tBar = targetBar()
+    if type(tBar) == "table" and overlays[tBar] then overlays[tBar].snap = true end
+    local ttBar = targetTargetBar()
+    if type(ttBar) == "table" and overlays[ttBar] then overlays[ttBar].snap = true end
+  elseif event == "PLAYER_FOCUS_CHANGED" then
+    local fBar = focusBar()
+    if type(fBar) == "table" and overlays[fBar] then overlays[fBar].snap = true end
+  elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
     partyBarsDirty = true
+    for _, o in pairs(overlays) do o.snap = true end
   end
   updateAll(false)
 end
@@ -1318,6 +1392,14 @@ local function start()
   driver:SetScript("OnEvent", onEvent)
   local since, sinceFull = 0, 0
   driver:SetScript("OnUpdate", function(_, elapsed)
+    if next(pendingSmooth) ~= nil then
+      for healthBar, o in pairs(pendingSmooth) do
+        pendingSmooth[healthBar] = nil
+        if o and o.shown and type(o.unit) == "string" then
+          updateBar(o.unit, healthBar, o.lastEnabled ~= false, o.plateRef)
+        end
+      end
+    end
     since = since + elapsed
     sinceFull = sinceFull + elapsed
     if since < UPDATE_INTERVAL and not (dirty and since >= EVENT_GAP) then return end
@@ -1343,12 +1425,17 @@ local function prepareShieldSettings()
     if settings.numberPosition == "right" then settings.numberPosition = "left" end
     settings.defaultsRev = 1
   end
-  -- Party and raid frames default to off so Blizzard's own compact absorb bar is used unless opted in;
-  -- existing profiles that inherited the old on defaults follow the new default once.
-  if (settings.defaultsRev or 0) < 3 then
-    if settings.party == true then settings.party = false end
-    if settings.raid == true then settings.raid = false end
-    settings.defaultsRev = 3
+  -- Party and raid frames default to on (Blizzard's own compact absorb overlays are muted while enabled);
+  -- existing profiles that inherited the earlier off default follow once.
+  if (settings.defaultsRev or 0) < 4 then
+    if settings.party == false then settings.party = true end
+    if settings.raid == false then settings.raid = true end
+    settings.defaultsRev = 4
+  end
+  -- Center the absorb number by default so it does not overlap TargetFrame's left-aligned health %.
+  if (settings.defaultsRev or 0) < 5 then
+    if settings.numberPosition == "left" then settings.numberPosition = "center" end
+    settings.defaultsRev = 5
   end
   M.settings = settings
 end

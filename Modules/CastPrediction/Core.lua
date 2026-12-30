@@ -94,11 +94,11 @@ local DEFAULTS = {
     showManaCost = true,
     fillColor = "school",
     fillOpacity = 70,
-    outlineStyle = "solid",
+    outlineStyle = "none",
     outlineColor = "white",
     outlineOpacity = 100,
     pulseOutline = true,
-    showKillIcon = true,
+    showKillIcon = false,
     killIcon = "skull",
     showKillSpellIcon = true,
     killIconSize = 40,
@@ -112,10 +112,10 @@ local DEFAULTS = {
     labelSize = 10,
     labelColor = "white",
     -- Nameplates: unified Juicy look + aligned side row (y=0; kill icon auto-hides when DoTInfo kills the mob).
-    nameplateMode = "markerIcon", -- off | marker | markerIcon
+    nameplateMode = "marker", -- off | marker | markerIcon
     plateFillColor = "school",
     plateFillOpacity = 75,
-    plateOutlineStyle = "solid",
+    plateOutlineStyle = "none",
     plateOutlineColor = "white",
     plateOutlineOpacity = 100,
     plateIconSize = 22,
@@ -2820,6 +2820,24 @@ function ns.ensureDB()
         settings.showKillSpellIcon = true
         settings.killingSpellIconDefaultVersion = 1
     end
+    -- Cast kill icons default to off to reduce portrait/nameplate clutter; existing profiles follow once.
+    if settings.killIconDefaultVersion ~= 1 then
+        if settings.showKillIcon == true then settings.showKillIcon = false end
+        settings.killIconDefaultVersion = 1
+    end
+    -- Cast marker and nameplate outlines default to none; existing profiles follow once.
+    if settings.outlineDefaultVersion ~= 1 then
+        if settings.outlineStyle == "solid" then settings.outlineStyle = "none" end
+        if settings.plateOutlineStyle == "solid" then settings.plateOutlineStyle = "none" end
+        settings.outlineDefaultVersion = 1
+    end
+    -- Keep nameplateMode consistent with showKillIcon defaulting to off.
+    if settings.nameplateModeDefaultVersion ~= 1 then
+        if settings.showKillIcon == false and settings.nameplateMode == "markerIcon" then
+            settings.nameplateMode = "marker"
+        end
+        settings.nameplateModeDefaultVersion = 1
+    end
     if settings.markerStyleVersion ~= 2 then
         settings.fillColor, settings.plateFillColor = "school", "school"
         settings.markerStyleVersion = 2
@@ -3091,7 +3109,10 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < CFG.UPDATE_INTERVAL then return end
     sinceUpdate = 0
-    if not castInProgress and not previewState and not previewHost and not settings.finisherPreview
+    local wantFinisher = settings.finisherPreview
+        and (finisherScan.dirty or (finisherScan.ids and #finisherScan.ids > 0))
+        and selectedEnemy() ~= nil
+    if not castInProgress and not previewState and not previewHost and not wantFinisher
         and not ns._displayShown and not ns._frameOverlaysShown and not next(seenPlates) then
         return
     end

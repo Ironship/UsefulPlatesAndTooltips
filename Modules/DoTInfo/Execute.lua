@@ -823,6 +823,11 @@ driver:SetScript("OnUpdate", function(self, elapsed)
     sinceUpdate = 0
     db = ns.db
     if not db then return end
+    if not db.execShow then
+        if window:IsShown() then window:Hide() end
+        if next(shownHosts) ~= nil then hidePlateIcons() end
+        return
+    end
     local ok, err = pcall(update)
     if ok then ok, err = pcall(updatePlates) end
     if not ok then

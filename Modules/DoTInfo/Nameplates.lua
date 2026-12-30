@@ -91,6 +91,17 @@ local findHealthBar = BIT.Plate.HealthBar
 
 local widgetsByPlate = setmetatable({}, { __mode = "k" }) -- Blizzard nameplate frame -> our widgets
 local refusedBars = setmetatable({}, { __mode = "k" })    -- bars that refused SetPoint/SetAllPoints
+local pendingMarkerReveals = {}                           -- newly shown markers revealed on the next frame
+local animatingPlates = {}                                -- plates/focus bars currently gliding (smoothMotion)
+local SMOOTH_RATE = 10
+local SMOOTH_SEED = 0.01                                  -- tiny initial width so fresh markers/gated twins activate on frame 0
+
+local function approach(shown, target, elapsed)
+    if ns._approach then return ns._approach(shown, target, elapsed) end
+    shown = shown + (target - shown) * math.min(1, elapsed * SMOOTH_RATE)
+    if math.abs(target - shown) < math.max(0.05, math.abs(target) * 0.002) then return target end
+    return shown
+end
 
 local function noteAnchorRefusal(bar, err)
     if not refusedBars[bar] and ns.trace then
@@ -110,6 +121,8 @@ local function invisibleBar(parent)
     local bar = createOverlayFrame("StatusBar", nil, parent)
     bar:SetStatusBarTexture(WHITE)
     bar:SetStatusBarColor(0, 0, 0, 0)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
     return bar
 end
 
@@ -213,7 +226,8 @@ local function createWidgets(plate, healthBar)
         refresh:SetPoint("TOP", fillEnd, "TOPRIGHT")
         refresh:SetPoint("BOTTOM", fillEnd, "BOTTOMRIGHT")
         refresh:Hide()
-        w.segments[i] = { bar = bar, fillEnd = fillEnd, texture = texture, divider = divider, refresh = refresh }
+        w.segments[i] = { bar = bar, fillEnd = fillEnd, texture = texture, divider = divider, refresh = refresh,
+            target = 0, shown = 0, idle = true }
     end
     w.refresh = w.clip:CreateTexture(nil, "OVERLAY", nil, 3)
     w.refresh:SetColorTexture(1, 0.82, 0.2, 1)
@@ -393,53 +407,19 @@ local function hideWidgets(w)
     if w.hidden then return end
     w.hidden = true
     w.displayDamage = 0
-    if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate) end
-    w.marker:Hide()
-    w.iconWindow:Hide()
-    w.iconArmed = nil
-end
-
-local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
-    w.marker:SetMinMaxValues(0, maxHealth)
-    w.marker:SetValue(total)
-    -- Aura-gated segments (RogueAuras.lua): where each DoT segment sits, and which of them its aura-gated twin draws.
-    local gateApi = ns.RogueNative
-    local items = gateApi and gateApi.Covers and (w.gateItems or {}) or nil
-    if items then
-        w.gateItems = items
-        for _, item in pairs(items) do item.damage = 0 end
+    w.markerReveal = nil
+    pendingMarkerReveals[w] = nil
+    animatingPlates[w] = nil
+    w.animScale, w.animTarget, w.animShown, w.animCount, w.animMaxHealth, w.animMoving = nil, 0, 0, 0, nil, false
+    if w.gateItems then
+        for _, item in pairs(w.gateItems) do item.damage = 0 end
     end
-    local running = 0
+    if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate) end
+    w.marker:SetValue(0)
     for i = 1, #w.segments do
         local segment = w.segments[i]
-        local entry = i <= count and entries[i] or nil
-        local covered = false
-        if i <= count then
-            if items and not daylightTint and not iconOnly and entry.name then
-                local item = items[entry.name]
-                if not item then
-                    item = {}
-                    items[entry.name] = item
-                end
-                item.offset, item.damage = running, entry.damage
-                -- An estimate made while casting has no aura yet (the twin is shown by the game only once the
-                -- DoT lands): keep drawing it.
-                covered = not entry.provisional and gateApi.Covers(w.plate, entry.name)
-            end
-            running = running + entry.damage
-            -- The last segment also covers any DoTs beyond MAX_SEGMENTS.
-            if i == count then running = total end
-            local color = ns.dotColor(entry, db.plateDotColors)
-            segment.texture:SetVertexColor(color[1], color[2], color[3], db.plateFillOpacity / 100)
-            segment.bar:SetMinMaxValues(0, maxHealth)
-            segment.bar:SetValue(running)
-            segment.idle = false
-            segment.texture:SetShown(not covered)
-            segment.divider:SetShown(db.segmentDividers and i < count or false)
-            if segment.refresh then
-                segment.refresh:SetShown(entry.refreshDue and db.refreshCue ~= false or false)
-            end
-        elseif not segment.idle then
+        segment.target, segment.shown, segment.planName = 0, 0, nil
+        if not segment.idle then
             segment.idle = true
             segment.bar:SetMinMaxValues(0, 1)
             segment.bar:SetValue(0)
@@ -448,6 +428,94 @@ local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly,
             if segment.refresh then segment.refresh:Hide() end
         end
     end
+    w.marker:SetAlpha(1)
+    w.marker:Hide()
+    w.iconWindow:Hide()
+    w.iconArmed = nil
+end
+
+local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
+    local scaleKey
+    if unit ~= nil then
+        scaleKey = ns.Internals and ns.Internals.unitKey and ns.Internals.unitKey(unit) or unit
+    else
+        scaleKey = "preview"
+    end
+    local smooth = db.smoothMotion == true
+    local fresh = scaleKey ~= w.animScale
+    w.animScale, w.animTarget, w.animCount = scaleKey, total, count
+    w.animDaylightTint, w.animIconOnly, w.animMaxHealth = daylightTint, iconOnly, maxHealth
+    if not smooth then
+        w.animShown = total
+    elseif fresh then
+        w.animShown = math.min(total, SMOOTH_SEED)
+    end
+    w.marker:SetMinMaxValues(0, maxHealth)
+    w.marker:SetValue(w.animShown)
+    local moving = w.animShown ~= w.animTarget
+    -- Aura-gated segments (RogueAuras.lua): where each DoT segment sits, and which of them its aura-gated twin draws.
+    local gateApi = ns.RogueNative
+    local items = gateApi and gateApi.Covers and (w.gateItems or {}) or nil
+    if items then
+        w.gateItems = items
+        for _, item in pairs(items) do item.damage = 0 end
+    end
+    local running, prevShown = 0, 0
+    for i = 1, #w.segments do
+        local segment = w.segments[i]
+        local entry = i <= count and entries[i] or nil
+        local covered = false
+        if i <= count then
+            running = running + entry.damage
+            -- The last segment also covers any DoTs beyond MAX_SEGMENTS.
+            if i == count then running = total end
+            segment.target = running
+            if not smooth then
+                segment.shown = running
+            elseif fresh or segment.idle then
+                segment.shown = math.min(running, prevShown + SMOOTH_SEED)
+            end
+            if segment.shown ~= segment.target then moving = true end
+            if items and not daylightTint and not iconOnly and entry.name then
+                local item = items[entry.name]
+                if not item then
+                    item = {}
+                    items[entry.name] = item
+                end
+                local segDmg = math.max(0, segment.shown - prevShown)
+                if segDmg <= 0 and entry.damage > 0 then segDmg = math.min(entry.damage, SMOOTH_SEED) end
+                item.offset, item.damage = prevShown, segDmg
+                segment.planName = entry.name
+                -- An estimate made while casting has no aura yet (the twin is shown by the game only once the
+                -- DoT lands): keep drawing it.
+                covered = not entry.provisional and gateApi.Covers(w.plate, entry.name, w.reverse)
+            else
+                segment.planName = nil
+            end
+            prevShown = segment.shown
+            local color = ns.dotColor(entry, db.plateDotColors)
+            segment.texture:SetVertexColor(color[1], color[2], color[3], db.plateFillOpacity / 100)
+            segment.bar:SetMinMaxValues(0, maxHealth)
+            segment.bar:SetValue(segment.shown)
+            segment.idle = false
+            segment.texture:SetShown(not covered)
+            segment.divider:SetShown(db.segmentDividers and i < count or false)
+            if segment.refresh then
+                segment.refresh:SetShown(entry.refreshDue and db.refreshCue ~= false or false)
+            end
+        else
+            segment.target, segment.shown, segment.planName = 0, 0, nil
+            if not segment.idle then
+                segment.idle = true
+                segment.bar:SetMinMaxValues(0, 1)
+                segment.bar:SetValue(0)
+                segment.texture:Hide()
+                segment.divider:Hide()
+                if segment.refresh then segment.refresh:Hide() end
+            end
+        end
+    end
+    w.animMoving = moving
     if items then gateApi.SetPlan(w.plate, items, w.reverse) end
     local anyDue = false
     if not perDot and db.refreshCue ~= false then
@@ -487,9 +555,24 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
     end
     w.hidden = false
     local showMarker = db.showMarkers and not iconOnly and not daylightTint
-    w.marker:SetShown(showMarker)
-    w.displayDamage = showMarker and total or 0
-    if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate) end
+    if showMarker then
+        if not w.marker:IsShown() then
+            -- Lay out a hidden -> shown StatusBar invisibly for one frame so stale/unlaid-out
+            -- StatusBarTexture geometry never flashes at full/previous-mob width on DoT apply.
+            w.marker:SetAlpha(0)
+            w.marker:Show()
+            w.markerReveal = true
+            pendingMarkerReveals[w] = true
+        end
+    else
+        w.markerReveal = nil
+        pendingMarkerReveals[w] = nil
+        w.marker:SetAlpha(1)
+        w.marker:Hide()
+    end
+    animatingPlates[w] = (showMarker and w.animMoving) and true or nil
+    w.displayDamage = showMarker and (w.animShown or total) or 0
+    if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate, maxHealth) end
     -- UI-3: the kill icon is part of the marker set: with showMarkers off it
     -- must hide too, not linger alone on the plate.
     -- A window going hidden -> shown renders one frame with the icon bar's stale/unlaid-out fill (full width),
@@ -688,12 +771,101 @@ local function refreshPlates()
     end
 end
 
+-- Immediate single-plate update on DoT cast/reveal so the plate plan and gated twin switch cleanly
+-- in the same frame non-gated native segments step aside, without waiting for the 0.2s poll.
+function ns.refreshPlateForKey(key)
+    local db = ns.db
+    if not db or db.nameplateMode == "off" or not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
+    local unit = key and ns._unitForKey and ns._unitForKey(key) or nil
+    if not unit then return end
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
+    if not (ok and plate and not forbidden) then return end
+    local plateUnit = ns._plateTokenFor and ns._plateTokenFor(unit) or unit
+    if not plateUnit or not plateUnit:match("^nameplate%d+$") or not UnitExists(plateUnit) then return end
+    updatePlate(plateUnit, plate, db)
+    if type(Platynator) == "table" and UnitExists("target") then
+        local okT, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+        if okT and targetPlate == plate then updatePlatyTarget(plateUnit, plate, db) end
+    end
+end
+
+local function animatePlate(w, elapsed)
+    if w.hidden or not w.marker:IsShown() then return false end
+    local moved = false
+    if w.animShown ~= w.animTarget then
+        w.animShown = approach(w.animShown, w.animTarget, elapsed)
+        w.marker:SetValue(w.animShown)
+        moved = true
+    end
+    local count = w.animCount or 0
+    local items = (not w.animDaylightTint and not w.animIconOnly) and w.gateItems or nil
+    local prevShown = 0
+    for i = 1, count do
+        local segment = w.segments[i]
+        if segment.shown ~= segment.target then
+            segment.shown = approach(segment.shown, segment.target, elapsed)
+            segment.bar:SetValue(segment.shown)
+            moved = true
+        end
+        if items and segment.planName then
+            local item = items[segment.planName]
+            if item then
+                local segDmg = math.max(0, segment.shown - prevShown)
+                if segDmg <= 0 and segment.target > prevShown then segDmg = SMOOTH_SEED end
+                item.offset, item.damage = prevShown, segDmg
+            end
+        end
+        prevShown = segment.shown
+    end
+    if moved then
+        w.displayDamage = w.animShown
+        local settled = w.animShown == w.animTarget
+        if settled then
+            for i = 1, count do
+                if w.segments[i].shown ~= w.segments[i].target then settled = false; break end
+            end
+        end
+        local now = GetTime()
+        if settled or not w.poisonAnimAt or now - w.poisonAnimAt >= 0.05 then
+            w.poisonAnimAt = now
+            local gateApi = ns.RogueNative
+            if items and gateApi and gateApi.SetPlan then
+                gateApi.SetPlan(w.plate, items, w.reverse)
+            end
+            local rn = ns.Retail or ns.RogueNative
+            if rn and rn.UpdatePoisonOffset then
+                rn.UpdatePoisonOffset(w.plate, w.animMaxHealth)
+            end
+        end
+    end
+    return moved
+end
+
 local driver = CreateFrame("Frame")
 local sinceUpdate = 0
 local reportedError = false
 driver:SetScript("OnUpdate", function(self, elapsed)
     -- switched off in UsefulPlatesAndTooltips (Core.lua decides at ADDON_LOADED): stop for good
     if ns.off then self:SetScript("OnUpdate", nil) return end
+    if next(pendingMarkerReveals) ~= nil then
+        for w in pairs(pendingMarkerReveals) do
+            pendingMarkerReveals[w] = nil
+            if w.markerReveal then
+                w.markerReveal = nil
+                if w.marker:IsShown() then w.marker:SetAlpha(1) end
+            end
+        end
+    end
+    if next(animatingPlates) ~= nil then
+        for w in pairs(animatingPlates) do
+            local ok, moving = pcall(animatePlate, w, elapsed)
+            if not ok or not moving then
+                animatingPlates[w] = nil
+                w.animMoving = false
+            end
+        end
+    end
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < UPDATE_INTERVAL then return end
     sinceUpdate = 0

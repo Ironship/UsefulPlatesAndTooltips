@@ -106,8 +106,8 @@ BIT.RegisterLocale("deDE", {
   ["The font size of the ~ heal number."] =
     "Die Schriftgröße der ~-Heilungszahl.",
   ["Show overheal outside the bar"] = "Überheilung außerhalb der Leiste zeigen",
-  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge. Off by default: it paints outside the bar, over neighbouring nameplates or raid cells."] =
-    "Zeichnet den Teil der eingehenden Heilung, der über volle Gesundheit hinausgehen würde, in eigener Farbe außerhalb des hinteren Endes der Leiste, damit verschwendete Heilung sichtbar bleibt, statt am Rand abgeschnitten zu werden. Standardmäßig aus: Es malt außerhalb der Leiste über benachbarte Namensplaketten oder Schlachtzugsfelder.",
+  ["Draws the part of the incoming heal that would go past full health outside the bar's far end, in its own color, so wasted healing is visible instead of cropped at the edge."] =
+    "Zeichnet den Teil der eingehenden Heilung, der über volle Gesundheit hinausgehen würde, in eigener Farbe außerhalb des hinteren Endes der Leiste, damit verschwendete Heilung sichtbar bleibt, statt am Rand abgeschnitten zu werden.",
   ["Overheal color"] = "Farbe der Überheilung",
   ["The color of the overheal drawn past the bar's far end."] =
     "Die Farbe der Überheilung, die hinter dem hinteren Ende der Leiste gezeichnet wird.",

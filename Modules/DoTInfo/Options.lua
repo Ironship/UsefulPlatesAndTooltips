@@ -444,14 +444,17 @@ end
 -- Window
 ---------------------------------------------------------------------------
 
-local function isDashed(settings) return settings.outlineStyle == "dashed" end
-local function hasOutline(settings) return settings.outlineStyle ~= "none" end
-local function singleColor(settings) return settings.dotColors == "single" end
-local function perDot(settings) return settings.dotColors ~= "single" end
+local function markersOn(settings) return settings.showMarkers end
+local function targetMarkersOn(settings) return settings.showMarkers and settings.targetMarkers ~= false end
+local function isDashed(settings) return targetMarkersOn(settings) and settings.outlineStyle == "dashed" end
+local function hasOutline(settings) return targetMarkersOn(settings) and settings.outlineStyle ~= "none" end
+local function singleColor(settings) return targetMarkersOn(settings) and settings.dotColors == "single" end
+local function perDot(settings)
+    return markersOn(settings) and (settings.dotColors ~= "single" or settings.plateDotColors ~= "single")
+end
 local function showsLabel(settings) return settings.showLabel end
 -- "Show damage marker" is the master of every unit (Core.lua, ns.markersFor): the focus and nameplate lists need it, and
 -- the kill icon rows need the kill icon.
-local function markersOn(settings) return settings.showMarkers end
 local function killOn(settings) return settings.showSkull end
 
 local function buildTabs()
@@ -522,26 +525,29 @@ local function buildTabs()
     marker:choice("nameplateMode", "Show on nameplates", lists.nameplateModes, { enabledIf = markersOn, tooltip = "Draws a marker "
         .. "(and optionally the kill icon) on every enemy nameplate with your DoTs on it, in its own look on the Nameplates tab." })
     marker:header("FILL")
-    marker:choice("dotColors", "DoT colors", lists.dotColors, { tooltip = "One color, or one segment per DoT "
+    marker:choice("dotColors", "DoT colors", lists.dotColors, { enabledIf = targetMarkersOn,
+        tooltip = "One color, or one segment per DoT "
         .. "with green poisons, purple curses/shadow damage and red bleeds. Rainbow gives each spell a separate color." })
-    marker:choice("fillTexture", "Fill style", lists.fills)
+    marker:choice("fillTexture", "Fill style", lists.fills, { enabledIf = targetMarkersOn })
     marker:choice("fillColor", "Fill color", lists.colors, { enabledIf = singleColor,
         tooltip = "Used when DoT colors is set to one color." })
-    marker:slider("fillOpacity", "Fill opacity", 0, 100, 5, { suffix = "%" })
-    marker:choice("fillDirection", "Fill direction", lists.plateFillDirections, { tooltip = "Which end of the "
+    marker:slider("fillOpacity", "Fill opacity", 0, 100, 5, { suffix = "%", enabledIf = targetMarkersOn })
+    marker:choice("fillDirection", "Fill direction", lists.plateFillDirections, { enabledIf = targetMarkersOn,
+        tooltip = "Which end of the "
         .. "target health bar the marker starts from. Follow health bar turns it around on a mirrored bar that "
         .. "drains the other way; choose Right to left if your unit frame addon is not recognized." })
-    marker:slider("markerHeight", "Marker height", 25, 100, 5, { suffix = "%",
+    marker:slider("markerHeight", "Marker height", 25, 100, 5, { suffix = "%", enabledIf = targetMarkersOn,
         tooltip = "Portion of the target health bar's height the marker covers. Lower values leave part of the health bar uncovered." })
     marker:choice("markerAnchor", "Vertical position", lists.markerAnchors,
-        { enabledIf = function(s) return (s.markerHeight or 100) < 100 end,
+        { enabledIf = function(s) return targetMarkersOn(s) and (s.markerHeight or 100) < 100 end,
           tooltip = "Where the reduced-height marker sits on the target health bar." })
     marker:checkbox("segmentDividers", "Show dividers between DoTs", { enabledIf = perDot })
-    marker:checkbox("hideOverkill", "Hide overkill damage", { tooltip = "Clips the DoT overlay at the enemy's current "
+    marker:checkbox("hideOverkill", "Hide overkill damage", { enabledIf = markersOn,
+        tooltip = "Clips the DoT overlay at the enemy's current "
         .. "health on the target frame, focus frame and nameplates, so lethal DoTs don't extend past remaining health. "
         .. "The kill icon and damage numbers still use the full estimate." })
     marker:header("OUTLINE")
-    marker:choice("outlineStyle", "Outline", lists.outlines)
+    marker:choice("outlineStyle", "Outline", lists.outlines, { enabledIf = targetMarkersOn })
     marker:choice("dashLength", "Dash length", lists.dashLengths, { enabledIf = isDashed })
     marker:slider("outlineThickness", "Outline thickness", 1, 8, 1, { enabledIf = hasOutline })
     marker:choice("outlineColor", "Outline color", lists.colors, { enabledIf = hasOutline })
@@ -558,19 +564,20 @@ local function buildTabs()
 
     local effects = addTab("Effects")
     effects:checkbox("smoothMotion", "Smooth motion",
-        { tooltip = "The marker grows in when it appears and glides to new values instead of jumping." })
-    effects:checkbox("flashOnApply", "Flash on new DoT")
-    effects:checkbox("showSpark", "Spark", { tooltip = "A bright flare on the marker's edge when a DoT lands." })
+        { enabledIf = markersOn, tooltip = "The marker grows in when it appears and glides to new values instead of jumping." })
+    effects:checkbox("flashOnApply", "Flash on new DoT", { enabledIf = targetMarkersOn })
+    effects:checkbox("showSpark", "Spark", { enabledIf = targetMarkersOn,
+        tooltip = "A bright flare on the marker's edge when a DoT lands." })
     effects:checkbox("pulseOutline", "Pulse the outline", { enabledIf = hasOutline })
     effects:gap()
     effects:checkbox("showGlow", "Glow", { enabledIf = hasOutline, tooltip = "Soft halo in the outline color." })
     effects:slider("glowSize", "Glow thickness", 2, 16, 1,
         { enabledIf = function(s) return hasOutline(s) and s.showGlow end })
-    effects:checkbox("showShine", "Shine sweep")
+    effects:checkbox("showShine", "Shine sweep", { enabledIf = targetMarkersOn })
     effects:slider("shineInterval", "Shine every", 2, 10, 1,
-        { suffix = "s", enabledIf = function(s) return s.showShine end })
+        { suffix = "s", enabledIf = function(s) return targetMarkersOn(s) and s.showShine end })
     effects:checkbox("scrollStripes", "Scroll stripes", { tooltip = "Animates the diagonal stripes fill.",
-        enabledIf = function(s) return s.fillTexture == "stripes" and singleColor(s) end })
+        enabledIf = function(s) return targetMarkersOn(s) and s.fillTexture == "stripes" and singleColor(s) end })
 
     local text = addTab("Text")
     text:checkbox("showLabel", "Show text",

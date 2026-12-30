@@ -33,7 +33,7 @@ end
 local UPDATE_INTERVAL = 0.1
 
 local DEFAULTS = {
-  showIn = true,      -- the green checkmark
+  showIn = false,     -- the green checkmark (off by default to reduce clutter)
   showOut = true,     -- the red X
   besideFrame = true, -- without a nameplate: beside the target frame
   frameFirst = false, -- beside the target frame even where there is a nameplate
@@ -752,13 +752,18 @@ end
 local function prepareRangeSettings()
   local saved = BIT.DB().modules.Range
   local legacyAbove = type(saved) == "table" and saved.position == nil and saved.offset ~= nil
+  local prevVersion = type(saved) == "table" and tonumber(saved.version) or 0
   settings = BIT.Settings("Range", DEFAULTS)
   M.settings = settings
   if legacyAbove then
     settings.position = "above"
     settings.offsetX = 0
   end
-  settings.version = 3
+  -- "Checkmark in range" defaults to off; existing profiles that kept the old on default follow once.
+  if prevVersion > 0 and prevVersion < 4 then
+    if settings.showIn == true then settings.showIn = false end
+  end
+  settings.version = 4
   M.settings = settings
 end
 if BIT.RegisterWaker then BIT.RegisterWaker("Range", prepareRangeSettings) end
