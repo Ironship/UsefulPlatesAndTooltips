@@ -48,6 +48,7 @@ end
 -- A space after every number, one spelling of the phrases the pack reads.
 local function rewrite(t)
   t = gsub(t, "%$null~", " 에서 ")
+  t = gsub(t, "(" .. NUM .. ") *~ *(" .. NUM .. ")", "%1 에서 %2")
   t = gsub(t, "(생명석[^%.]-)회복", "%1획득")
   -- a totem's own health ("5의 생명력을 지닌 불꽃의 토템") is no amount of the spell
   t = gsub(t, "(" .. NUM .. ") 의 생명력을 지닌", "지닌")
@@ -116,6 +117,7 @@ end
 local function ignoredClause(c)
   -- Hellfire: "매 1초마다 시전자에게 86의 화염 피해를 입히고": the caster's own
   return find(c, "피해를 흡수", 1, true) or find(c, "흡수된 피해", 1, true) or find(c, "시전자에게 " .. NUM .. " 의")
+    or (find(c, "자신에게 " .. NUM .. " ") and find(c, "피해", 1, true))
     or find(c, "대신 입습니다", 1, true) or find(c, "마나 당 ", 1, true)
 end
 

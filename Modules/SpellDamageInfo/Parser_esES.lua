@@ -192,7 +192,8 @@ end
 -- caster's own damage ("se inflige a sí misma"), damage passed on.
 local function ignoredClause(c)
   return find(c, "absorb", 1, true) or find(c, "amortigua", 1, true) or find(c, "por cada ", 1, true)
-    or find(c, "se inflige a s", 1, true) or find(c, "reduc[a-z\128-\255]* en " .. NUM .. " p") or find(c, "transfiere " .. NUM .. " p de " .. DANO)
+    or find(c, "se inflige a s", 1, true) or find(c, DANO .. " a ti mismo", 1, true)
+    or find(c, "reduc[a-z\128-\255]* en " .. NUM .. " p") or find(c, "transfiere " .. NUM .. " p de " .. DANO)
 end
 
 -- Per-combo-point tables ("1 punto: 20 p. de daño").

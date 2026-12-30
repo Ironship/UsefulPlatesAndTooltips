@@ -312,19 +312,41 @@ local function onStyleChanged()
   pcall(restyleOverlays)
 end
 
+local function plateHostFor(plate, healthBar)
+  if type(plate) ~= "table" then return healthBar end
+  if BIT.Plate and type(BIT.Plate.TargetDisplayHost) == "function" and plate == BIT.Plate.TargetDisplayHost() then
+    return plate
+  end
+  local host = BIT.Plate and type(BIT.Plate.WidgetHost) == "function" and BIT.Plate.WidgetHost(plate) or plate
+  if usableBar(host) then return host end
+  return healthBar
+end
+
 -- The overlay StatusBar on a health bar, created once and reused; nil when the bar is
--- protected or the client would not accept a child. Creation runs from the event handlers
--- as well, where the client may refuse a child of a protected bar in combat: the whole
--- build is wrapped, and a failure caches nothing (the next tick retries after the fight).
-local function overlayFor(healthBar)
+-- protected or the client would not accept a child. Nameplate overlays are parented to the
+-- plate's widget host (not the native StatusBar) so they stay visible and remain creatable
+-- on plates in combat, matching HealPrediction.
+local function overlayFor(healthBar, plate)
   if type(healthBar) ~= "table" then return nil end
   if not usableBar(healthBar) then return nil end
+  local isPlate = type(plate) == "table"
+  local parent = isPlate and plateHostFor(plate, healthBar) or healthBar
   local o = overlays[healthBar]
-  if o then return o end
-  if ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
+  if o then
+    if isPlate then
+      o.plate = true
+      if o.parent ~= parent then
+        pcall(o.bar.SetParent, o.bar, parent)
+        o.parent = parent
+        o.barLevel, o.barStrata, o.edgeMode = nil, nil, nil
+      end
+    end
+    return o
+  end
+  if not isPlate and ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
   local ok, bar = pcall(function()
     local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
-    local b = createOverlayFrame("StatusBar", nil, healthBar)
+    local b = createOverlayFrame("StatusBar", nil, parent)
     b:SetAllPoints(healthBar)
     b:SetMinMaxValues(0, 1)
     b:SetValue(0)
@@ -341,7 +363,7 @@ local function overlayFor(healthBar)
     return b
   end)
   if not ok or type(bar) ~= "table" then return nil end
-  o = { bar = bar, unit = nil, plate = false, party = false, current = false, edge = false, shown = false }
+  o = { bar = bar, parent = parent, healthBar = healthBar, unit = nil, plate = isPlate, party = false, current = false, edge = false, shown = false }
   overlays[healthBar] = o
   return o
 end
@@ -400,7 +422,7 @@ local function applyOverlayMode(o, edge, vertical)
   local mode = edge and (vertical and "edgeV" or "edgeH") or "full"
   if o.edgeMode == mode then return end
   local bar = o.bar
-  local healthBar = type(bar.GetParent) == "function" and bar:GetParent() or nil
+  local healthBar = o.healthBar or (type(bar.GetParent) == "function" and bar:GetParent() or nil)
   if type(healthBar) ~= "table" then return end
   bar:ClearAllPoints()
   if mode == "edgeV" then
@@ -477,11 +499,11 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
   local castOn = isPlate and BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
     and BIT.Plate.CastOnUnit(unit, plate, healthBar)
   local edge = (dotOn == true) or (castOn == true)
+  o.healthBar = healthBar
   applyOverlayMode(o, edge, orientation == "VERTICAL")
   syncBarLayer(o, healthBar, isPlate, edge)
   local plateRef = type(plate) == "table" and plate or nil
   local immediate = o.snap == true or o.unit ~= unit or (plateRef ~= nil and o.plateRef ~= plateRef)
-  o.healthBar = healthBar
   o.bar:SetMinMaxValues(0, maxHealth)
   o.unit = unit
   o.plateRef = plateRef
@@ -505,9 +527,9 @@ end
 
 local function updateBar(unit, healthBar, enabled, plate)
   local o = type(healthBar) == "table" and overlays[healthBar] or nil
-  if not o and enabled and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
+  if not o and enabled and plate == nil and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
       and plainAsk(InCombatLockdown) ~= true then
-    o = overlayFor(healthBar)
+    o = overlayFor(healthBar, plate)
   end
   if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
     if o then o.snap = true end
@@ -547,8 +569,8 @@ local function updateBar(unit, healthBar, enabled, plate)
     hideOverlay(o)
     return
   end
-  if not o then
-    o = overlayFor(healthBar)
+  if not o or (type(plate) == "table" and o.plateRef ~= plate) then
+    o = overlayFor(healthBar, plate)
     if not o then return end
   end
   o.current = true
@@ -881,6 +903,9 @@ local function poolFrames(pool, bars)
       collectMember(k, bars)
     end
   end
+  if type(pool.flowFrames) == "table" then
+    for _, f in pairs(pool.flowFrames) do collectMember(f, bars) end
+  end
 end
 
 -- The raid-style party view the classic tick used to miss: CompactPartyFrame's members
@@ -911,12 +936,11 @@ local function compactBars(bars)
     for _, f in pairs(cpf.memberUnitFrames) do
       collectMember(f, bars)
     end
-  else
-    for i = 1, 5 do
-      local f = _G["CompactPartyFrameMember" .. i]
-      if type(f) == "table" and plainAsk(f.IsVisible, f) ~= false then
-        collectMember(f, bars)
-      end
+  end
+  for i = 1, 5 do
+    local f = _G["CompactPartyFrameMember" .. i]
+    if type(f) == "table" and plainAsk(f.IsVisible, f) ~= false then
+      collectMember(f, bars)
     end
   end
   local crc = _G.CompactRaidFrameContainer
@@ -925,8 +949,25 @@ local function compactBars(bars)
       for _, f in pairs(crc.memberUnitFrames) do
         collectMember(f, bars)
       end
-    else
-      poolFrames(crc, bars)
+    end
+    poolFrames(crc, bars)
+  end
+  if type(_G.CompactRaidFrame1) == "table" then
+    for i = 1, 40 do
+      local f = _G["CompactRaidFrame" .. i]
+      if type(f) == "table" and plainAsk(f.IsVisible, f) ~= false then
+        collectMember(f, bars)
+      end
+    end
+  end
+  for g = 1, 8 do
+    if type(_G["CompactRaidGroup" .. g]) == "table" or type(_G["CompactRaidGroup" .. g .. "Member1"]) == "table" then
+      for i = 1, 5 do
+        local f = _G["CompactRaidGroup" .. g .. "Member" .. i]
+        if type(f) == "table" and plainAsk(f.IsVisible, f) ~= false then
+          collectMember(f, bars)
+        end
+      end
     end
   end
 end
@@ -991,6 +1032,10 @@ local function partyBars(useCached)
   local pf = _G.PartyFrame
   if type(pf) == "table" then
     poolFrames(pf.PartyMemberFramePool, bars)
+    for i = 1, 4 do
+      local m = pf["MemberFrame" .. i]
+      if type(m) == "table" and plainAsk(m.IsVisible, m) ~= false then collectMember(m, bars) end
+    end
   end
   compactBars(bars)
   if BIT.Plate and BIT.Plate.CollectGroupFrames then
@@ -1006,9 +1051,9 @@ local function partyBars(useCached)
   return out
 end
 
-local function nameplateHealthBar(plate)
+local function nameplateHealthBar(plate, unit)
   if type(BIT.Plate) == "table" and type(BIT.Plate.HealthBar) == "function" then
-    return BIT.Plate.HealthBar(plate)
+    return BIT.Plate.HealthBar(plate, unit)
   end
   local uf = plate.UnitFrame
   if type(uf) ~= "table" then return nil end
@@ -1032,7 +1077,7 @@ local function nameplateBars()
       if type(UnitExists) ~= "function" or plainAsk(UnitExists, unit) == true then
         local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
         if usableBar(plate) then
-          local bar = nameplateHealthBar(plate)
+          local bar = nameplateHealthBar(plate, unit)
           if type(bar) == "table" and not seenBars[bar] then
             seenBars[bar] = true
             pushPlateEntry(out, unit, bar, plate)
@@ -1051,7 +1096,7 @@ local function nameplateBars()
             unit = type(uf) == "table" and uf.unit or nil
           end
           if not isSecret(unit) and type(unit) == "string" then
-            local bar = nameplateHealthBar(plate)
+            local bar = nameplateHealthBar(plate, unit)
             if type(bar) == "table" and not seenBars[bar] then
               seenBars[bar] = true
               pushPlateEntry(out, unit, bar, plate)
@@ -1064,9 +1109,10 @@ local function nameplateBars()
   -- Platynator's fixed target display (DoesItDie 6101b81): the absorb overlay on its bar too.
   if BIT.Plate and type(BIT.Plate.TargetDisplayBar) == "function" then
     local bar = BIT.Plate.TargetDisplayBar()
+    local host = type(BIT.Plate.TargetDisplayHost) == "function" and BIT.Plate.TargetDisplayHost() or nil
     if usableBar(bar) and not seenBars[bar] then
       seenBars[bar] = true
-      pushPlateEntry(out, "target", bar, nil)
+      pushPlateEntry(out, "target", bar, host)
     end
   end
   return out
@@ -1135,7 +1181,9 @@ local function updateAll(incremental)
   end
   local partySeen = partySeenScratch
   if full then clearMap(partySeen) end
-  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true) or next(compactFrames) ~= nil) then
+  local cpf = _G.CompactPartyFrame
+  local soloPartyVisible = type(cpf) == "table" and plainAsk(cpf.IsVisible, cpf) == true
+  if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false or (IsInRaid and plainAsk(IsInRaid) == true) or next(compactFrames) ~= nil or soloPartyVisible) then
     if full then
       for _, pb in ipairs(partyBars(false)) do
         partySeen[pb.bar] = true

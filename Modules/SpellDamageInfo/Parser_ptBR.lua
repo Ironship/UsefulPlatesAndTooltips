@@ -192,7 +192,7 @@ end
 -- caster's own damage, damage passed on, a stat lowered.
 local function ignoredClause(c)
   -- Hellfire: "causando 86 de dano de Fogo a si pr\195\179prio e 86 ... a todos os inimigos pr\195\179ximos": the caster's own
-  return find(c, " a si pr", 1, true) or find(c, "absorv", 1, true) or find(c, "para cada ", 1, true) or find(c, "a cada ponto", 1, true)
+  return find(c, " a si pr", 1, true) or find(c, "dano a voc\195\170", 1, true) or find(c, "absorv", 1, true) or find(c, "para cada ", 1, true) or find(c, "a cada ponto", 1, true)
     or find(c, "reduz[a-z]* em " .. NUM) or find(c, "reduzindo em " .. NUM)
 end
 

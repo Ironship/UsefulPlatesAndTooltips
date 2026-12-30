@@ -854,8 +854,8 @@ local function withEstimate(parsed, spellID, pet, castTime, noBonus, downrankID)
   return applyTalents(Estimate.Apply(parsed, castTime, Estimate.DamageBonus(parsed.school, bonus.damage), bonus.heal, coef, ns.DownrankShareFor(downrankID or spellID)), spellID, pet)
 end
 
-local function percentHealView(parsed)
-  local ok, maximum = pcall(UnitHealthMax, "player")
+local function percentHealView(parsed, unit)
+  local ok, maximum = pcall(UnitHealthMax, unit or "player")
   maximum = ok and number(maximum) or nil
   if maximum and maximum > 0 and maximum < math.huge then
     local amount = maximum * parsed.healPercent / 100
@@ -1233,9 +1233,7 @@ end
 -- A weapon poison's per-proc reading from its own coating text: "Each strike has a 20% chance
 -- of poisoning the enemy, causing 13 to 17 Nature damage." / "Bei jedem Schlag besteht eine
 -- Chance von 20%, den Gegner zu vergiften und ihm sofort 13 bis 17 Naturschaden zuzufuegen."
--- (Deadly Poison's over-time wording reads as a dot.) The coating wording is the only item
--- text that reaches the spell parser from here: bombs, oils or a stray damage line can never
--- become an item number through this path.
+-- (Deadly Poison's over-time wording reads as a dot.)
 -- The stems are case-proof and stray-capital-proof ("Überzieht eine Waffe"): the leading
 -- umlaut and the following noun's capital never sit inside the stem.
 local COATING_WORDS = {
@@ -1254,10 +1252,43 @@ local function coatingText(t)
   return nil
 end
 
-local function poisonView(text)
-  local t = coatingText(text)
-  if not t then return nil end
-  local entry = Parser.Read(t, ns.DescriptionLang(), ns.IsRetail and ns.IsRetail())
+local ITEM_CLASS_ENHANCEMENT = (type(Enum) == "table" and type(Enum.ItemClass) == "table" and Enum.ItemClass.ItemEnhancement) or 8
+local ITEM_CLASS_RECIPE = (type(Enum) == "table" and type(Enum.ItemClass) == "table" and Enum.ItemClass.Recipe) or 9
+
+local function itemClass(itemID)
+  local fn = (type(C_Item) == "table" and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if type(fn) ~= "function" then return nil, nil end
+  local ok, _, _, _, _, _, classID, subClassID = pcall(fn, itemID)
+  if not ok or isSecret(classID) or isSecret(subClassID) then return nil, nil end
+  return type(classID) == "number" and classID or nil, type(subClassID) == "number" and subClassID or nil
+end
+
+-- Permanent/temporary item enhancements (weapon enchants, shield spikes, sharpening stones,
+-- weapon oils) describe bonuses applied to gear rather than instant combat damage from using
+-- the item. Poisons are matched separately via COATING_WORDS before this guard runs.
+local ITEM_ENHANCEMENT_WORDS = {
+  "permanently enchant", "enchant a ", "enchant an ", "attaches a ", "attaches an ",
+  "when applied to", "while applied to", "applied to target ",
+  "auerhaft verzaubert", "erzaubert eine", "erzaubert einen", "efestigt eine", "efestigt einen",
+  "auf eine waffe", "auf einen schild",
+  "аложить чары", "ачаровывает", "рикрепляет", "нанесении на оружие", "нанесен на оружие",
+  "enchante de fa\195\167on permanente", "enchante un", "fixe un", "appliqu\195\169 sur", "appliqu\195\169e sur",
+  "encanta permanentemente", "encanta un", "coloca un", "al aplicarlo", "aplicado a ",
+  "encanta um", "prende um", "aplicada a ",
+  "\230\176\184\228\185\133\230\128\167\229\156\176\228\184\186", "\233\153\132\233\173\148", "\233\153\132\229\138\160", "\230\182\130\229\156\168",
+  "\235\167\136\235\178\149\236\157\132 \235\182\128\236\151\172", "\235\182\128\236\176\169", "\235\176\148\235\165\180\235\169\180",
+}
+
+local function isEnhancementText(t)
+  if type(t) ~= "string" then return false end
+  local low = string.lower(t)
+  for _, word in ipairs(ITEM_ENHANCEMENT_WORDS) do
+    if string.find(low, word, 1, true) then return true end
+  end
+  return false
+end
+
+local function damageViewFromEntry(entry)
   local p = entry and entry.parsed
   if not p then return nil end
   local view
@@ -1269,27 +1300,67 @@ local function poisonView(text)
     view.dot = { total = p.dot.total, duration = p.dot.duration, added = 0 }
   end
   if not view then return nil end
+  if p.school then view.school = p.school end
+  return view
+end
+
+local function poisonView(text)
+  local t = coatingText(text)
+  if not t then return nil end
+  local entry = Parser.Read(t, ns.DescriptionLang(), ns.IsRetail and ns.IsRetail())
+  local view = damageViewFromEntry(entry)
+  if not view then return nil end
   if entry.proc then view.proc = entry.proc end
   return view
 end
 
--- What to show for a consumable on the bar: its raw instant healing or mana,
--- or a stated healing total over time -- a bandage's ("Heals 66 damage over 6
--- sec.") or food's ("Restores 243 health over 21 sec."). Fixed amounts stay literal;
--- percentage healing uses the player's current maximum HP. Damage wordings are never read
--- here -- with one exception: a weapon poison's coating text names the per-trigger damage the
--- item buys, so that (and only that) reads as its number. Anything over time without a stated
--- health total stays unread. The text
--- comes from the use spell's description where that can be read, else from the
--- item's own "Use:" line; when neither is readable yet nothing is guessed -- the
--- item's data and the spell's text are asked for and the button is painted again
--- on GET_ITEM_INFO_RECEIVED / SPELL_TEXT_UPDATE.
--- The view of a consumable's parsed use text (Parser.ParseItemHeal): its healing, its mana, over time or at once.
-local function consumableView(parsed)
-  if parsed.healPercent then
-    return ns._percentMana(percentHealView(parsed), parsed)
+-- Offensive items (grenades, bombs, dynamite, sapper charges, mortars, crystal charges,
+-- damage trinkets): read direct and over-time damage through the spell parser, cached by
+-- description text so button refreshes stay allocation-free when the text has not changed.
+local itemDamageMemo = {}
+local function itemDamageView(text, classID, subClassID)
+  if type(text) ~= "string" or text == "" then return nil end
+  if classID == ITEM_CLASS_ENHANCEMENT or (classID == 0 and subClassID == 6) then return nil end
+  if isEnhancementText(text) then return nil end
+  local lang = ns.DescriptionLang()
+  local memo = itemDamageMemo[text]
+  if memo and memo.lang == lang then return memo.view or nil end
+  local entry = Parser.Read(text, lang, true)
+  local view
+  if entry and entry.show == "parsed" and not entry.proc and not entry.empowered then
+    view = damageViewFromEntry(entry)
   end
-  if parsed.manaPercent then return ns._percentMana(nil, parsed) end
+  if itemDamageMemo[text] == nil and ns._core then
+    local count = (ns._core.itemDamageCount or 0) + 1
+    if count > 300 then
+      for k in pairs(itemDamageMemo) do itemDamageMemo[k] = nil end
+      count = 1
+    end
+    ns._core.itemDamageCount = count
+  end
+  itemDamageMemo[text] = { lang = lang, view = view or false }
+  return view
+end
+
+-- What to show for a usable item on the bar: its raw instant healing or mana,
+-- a stated healing/mana total over time (bandages, food, drinks), a weapon
+-- poison's per-trigger coating damage, or an offensive item's direct/DoT damage
+-- (grenades, bombs, dynamite, sapper charges, damage trinkets). Fixed amounts
+-- stay literal; percentage healing/mana uses the player's current maximum. The
+-- text comes from the use spell's description where that can be read, else from
+-- the item's own "Use:" line; when neither is readable yet nothing is guessed --
+-- the item's data and the spell's text are asked for and the button is painted
+-- again on GET_ITEM_INFO_RECEIVED / SPELL_TEXT_UPDATE.
+-- The view of a consumable's parsed use text (Parser.ParseItemHeal): its healing, its mana, over time or at once.
+local function consumableView(parsed, unit)
+  local includeMana = unit == nil or unit == "player"
+  if parsed.healPercent then
+    local view = percentHealView(parsed, unit)
+    return includeMana and ns._percentMana(view, parsed) or view
+  end
+  if parsed.manaPercent then
+    return includeMana and ns._percentMana(nil, parsed) or nil
+  end
   local view
   if parsed.heal then
     view = view or {}
@@ -1299,40 +1370,63 @@ local function consumableView(parsed)
     view = view or {}
     view.hot = { total = parsed.hot.total, duration = parsed.hot.duration, added = 0 }
   end
-  if parsed.mana then
+  if includeMana and parsed.mana then
     view = view or {}
     view.mana = { min = parsed.mana.min, max = parsed.mana.max, added = 0 }
   end
-  if parsed.manaOverTime then
+  if includeMana and parsed.manaOverTime then
     view = view or {}
     view.manaOverTime = { total = parsed.manaOverTime.total, duration = parsed.manaOverTime.duration }
   end
   return view
 end
 
--- What the effect spell of a consumable does as the player's own buff or cast: food ("Restores 59 health over 18 sec. Must
--- remain seated while eating."), a drink (mana over time), a bandage's, a potion's ("Restores 70 to 90 health."): the view
--- ComputeItem makes of the item, read from the spell's own description, which is what the aura on the player carries. nil
--- when the text states no such amount. HealPrediction draws food and drinks while they run (Hots.lua). Remembered for
--- CONSUMABLE_MEMO seconds a spell: it is asked about for every buff the player has, several times a second.
+local SELF_ONLY_CONSUMABLE_WORDS = {
+  "remain seated", "while eating", "while drinking",
+  "sitzen bleiben", "beim essen", "beim trinken",
+  "permanecer sentado", "rester assis",
+  "действует только пока вы сидите",
+  "앉아 있어야", "保持坐姿",
+}
+
+local function isSelfOnlyConsumable(parsed, text)
+  if not parsed then return true end
+  if parsed.fills or parsed.mana or parsed.manaOverTime or parsed.manaPercent then return true end
+  local lower = type(text) == "string" and text:lower() or ""
+  for i = 1, #SELF_ONLY_CONSUMABLE_WORDS do
+    if lower:find(SELF_ONLY_CONSUMABLE_WORDS[i], 1, true) then return true end
+  end
+  return false
+end
+
+-- What the effect spell of a consumable does as a buff or cast: food ("Restores 59 health over 18 sec. Must
+-- remain seated while eating."), a drink (mana over time), a bandage's, a potion's ("Restores 70 to 90 health."):
+-- the view ComputeItem makes of the item, read from the spell's own description, which is what the aura carries.
+-- nil when the text states no such amount. HealPrediction draws food, drinks and bandages while they run (Hots.lua).
+-- Parsed text is remembered for CONSUMABLE_MEMO seconds per spell; percentage amounts scale to `unit` (default "player")
+-- live so party/friendly nameplates and HP buffs stay accurate. Third return is true for self-only food/drink, false
+-- for targeted consumables such as bandages.
 local consumableMemo = {}
 local CONSUMABLE_MEMO = 30
 function ns._clearConsumables()
   for k in pairs(consumableMemo) do consumableMemo[k] = nil end
-  if ns._core then ns._core.consumableCount = 0 end
+  for k in pairs(itemDamageMemo) do itemDamageMemo[k] = nil end
+  if ns._core then ns._core.consumableCount = 0; ns._core.itemDamageCount = 0 end
 end
-function ns.ComputeConsumable(spellID)
+function ns.ComputeConsumable(spellID, unit)
   if isSecret(spellID) or type(spellID) ~= "number" then return nil end
   local now = textClock()
   local memo = consumableMemo[spellID]
-  if memo and now - memo.at < CONSUMABLE_MEMO then return memo.view or nil, memo.name end
+  if memo and now - memo.at < CONSUMABLE_MEMO then
+    return memo.parsed and consumableView(memo.parsed, unit) or nil, memo.name, memo.selfOnly
+  end
   local text = getDescription(spellID)
   if not text then
     requestLoad(spellID)
     return nil
   end
   local parsed = Parser.ParseItemHeal(text, ns.DescriptionLang())
-  local view = parsed and consumableView(parsed) or nil
+  local selfOnly = parsed and isSelfOnlyConsumable(parsed, text) or false
   local name = spellName(spellID)
   if consumableMemo[spellID] == nil and ns._core then
     local count = (ns._core.consumableCount or 0) + 1
@@ -1342,36 +1436,51 @@ function ns.ComputeConsumable(spellID)
     end
     ns._core.consumableCount = count
   end
-  consumableMemo[spellID] = { at = now, view = view or false, name = name }
-  return view, name
+  consumableMemo[spellID] = { at = now, parsed = parsed or false, name = name, selfOnly = selfOnly }
+  return parsed and consumableView(parsed, unit) or nil, name, selfOnly
 end
 
 function ns.ComputeItem(itemID)
   if isSecret(itemID) or type(itemID) ~= "number" then return nil end
+  local classID, subClassID = itemClass(itemID)
+  if classID == ITEM_CLASS_RECIPE then return nil end
   local spellID = itemUseSpell(itemID)
-  local text = spellID and getDescription(spellID) or nil
-  if not text then text = itemUseText(itemID) end
+  local spellText = spellID and getDescription(spellID) or nil
+  local useText = (not spellText) and itemUseText(itemID) or nil
+  local text = spellText or useText
   if not text then
     if spellID then requestLoad(spellID) end
     requestItemLoad(itemID)
     return nil
   end
-  local parsed = Parser.ParseItemHeal(text, ns.DescriptionLang())
-  local fallback
-  if not parsed then
-    fallback = itemUseText(itemID)
-    if fallback then parsed = Parser.ParseItemHeal(fallback, ns.DescriptionLang()) end
-  end
-  if not parsed then
-    local view = poisonView(text)
-    if not view then
-      fallback = fallback or itemUseText(itemID)
-      view = fallback and poisonView(fallback) or nil
+  local fallback, fallbackLoaded = nil, (spellText == nil)
+  local function getFallback()
+    if not fallbackLoaded then
+      fallbackLoaded = true
+      local u = itemUseText(itemID)
+      if u and u ~= spellText then fallback = u end
     end
-    if view then return view end
-    return nil
+    return fallback
   end
-  return consumableView(parsed)
+  local lang = ns.DescriptionLang()
+  local parsed = Parser.ParseItemHeal(text, lang)
+  if not parsed then
+    local fb = getFallback()
+    if fb then parsed = Parser.ParseItemHeal(fb, lang) end
+  end
+  if parsed then return consumableView(parsed) end
+  local view = poisonView(text)
+  if not view then
+    local fb = getFallback()
+    if fb then view = poisonView(fb) end
+  end
+  if view then return view end
+  view = itemDamageView(text, classID, subClassID)
+  if not view then
+    local fb = getFallback()
+    if fb then view = itemDamageView(fb, classID, subClassID) end
+  end
+  return view
 end
 
 -- A seal's Judgement damage, for the seal's own tooltip, or nil.
@@ -1411,6 +1520,7 @@ ns._core = {
   clearParseBudget = function() parseBudget = nil end,
   itemTextCount = 0,
   consumableCount = 0,
+  itemDamageCount = 0,
   lastRun = -100,
   beginSealMemo = function()
     sealCast.memoActive = true

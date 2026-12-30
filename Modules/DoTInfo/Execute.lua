@@ -696,7 +696,7 @@ local function updatePlate(unit, plate, targetPlate, testing, sharedHit)
     if readable("boolean", UnitCanAttack, "player", unit) == false then return end
     local isTarget = not isSecret(plate) and not isSecret(targetPlate) and targetPlate ~= nil and plate == targetPlate
     if ability.info.finisher and not isTarget then return end
-    local healthBar = ns.plateHealthBar(plate)
+    local healthBar = ns.plateHealthBar(plate, unit)
     if not healthBar then return end
     local host = BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate) or plate
     if testing then return drawPlateIcon(host, plate, healthBar, host ~= plate, 1, 1) end

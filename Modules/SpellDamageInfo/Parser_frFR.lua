@@ -184,6 +184,7 @@ local function ignoredClause(c)
     or find(c, " par application", 1, true) or find(c, " par charge", 1, true)
     or find(c, "augment[a-z" .. E .. "]* de " .. NUM .. " " .. W .. "-" .. DEGATS)
     or find(c, "r" .. E .. "duit[a-z]* de " .. NUM .. " " .. W .. "-" .. DEGATS)
+    or find(c, DEGATS .. "[^,%.]-vous%-m")
 end
 
 -- Per-combo-point tables ("1 point : 20 points de dégâts").

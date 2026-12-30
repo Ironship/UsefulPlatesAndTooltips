@@ -40,3 +40,33 @@ Plate.RegisterPlateBarSource("ElvUI", function(plate)
   local bar = read(function() return elv.Health end)
   if Plate.VisibleHealthBar(bar) then return bar, "ElvUI.unitFrame.Health" end
 end)
+
+local function addElvGroupButton(out, btn, kind)
+  if type(btn) ~= "table" or read(btn.IsForbidden, btn) == true or read(btn.IsVisible, btn) ~= true then return end
+  local unit = read(function() return btn.unit end) or read(btn.GetAttribute, btn, "unit")
+  if type(unit) ~= "string" then return end
+  local bar = read(function() return btn.Health end)
+  if type(bar) == "table" and read(bar.IsForbidden, bar) ~= true then
+    out[#out + 1] = { unit = unit, bar = bar, host = btn, kind = kind }
+  end
+end
+
+local function scanElvGroupPrefix(out, prefix, kind)
+  for g = 1, 8 do
+    local gp = prefix .. "Group" .. g
+    if type(_G[gp]) == "table" or type(_G[gp .. "UnitButton1"]) == "table" then
+      for i = 1, 5 do
+        addElvGroupButton(out, _G[gp .. "UnitButton" .. i], kind)
+      end
+    end
+  end
+end
+
+Plate.RegisterGroupFramesSource("ElvUI", function(out)
+  if type(ElvUI) ~= "table" then return end
+  scanElvGroupPrefix(out, "ElvUF_Party", "party")
+  scanElvGroupPrefix(out, "ElvUF_Raid", "raid")
+  scanElvGroupPrefix(out, "ElvUF_Raid1", "raid")
+  scanElvGroupPrefix(out, "ElvUF_Raid2", "raid")
+  scanElvGroupPrefix(out, "ElvUF_Raid3", "raid")
+end)

@@ -987,7 +987,15 @@ function ns.DumpItems()
       table.sort(keys)
       reads = table.concat(keys, ",")
     else
-      reads = "unread:" .. tostring(reason)
+      local view = ns.ComputeItem(itemID)
+      if view then
+        local keys = {}
+        for k in pairs(view) do keys[#keys + 1] = tostring(k) end
+        table.sort(keys)
+        reads = table.concat(keys, ",")
+      else
+        reads = "unread:" .. tostring(reason)
+      end
     end
     local name
     if C_Item and type(C_Item.GetItemNameByID) == "function" then
@@ -1070,10 +1078,32 @@ local function labContent(button)
   elseif kind == "spell" then
     if type(action) == "number" then return nil, action end
   elseif kind == "macro" then
-    if type(action) == "number" and type(GetMacroSpell) == "function" then
-      local okm, id = pcall(GetMacroSpell, action)
-      if okm and isSecret(id) then return nil, nil, nil, nil, true end
-      if okm and type(id) == "number" then return nil, id end
+    if type(action) == "number" then
+      if type(GetMacroSpell) == "function" then
+        local okm, id = pcall(GetMacroSpell, action)
+        if okm and isSecret(id) then return nil, nil, nil, nil, true end
+        if okm and type(id) == "number" then return nil, id end
+      end
+      if type(GetMacroItem) == "function" then
+        local okm, name, link = pcall(GetMacroItem, action)
+        if okm and (isSecret(name) or isSecret(link)) then return nil, nil, nil, nil, true end
+        if okm then
+          local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+          if not id and type(name) == "string" and name ~= "" then
+            local getInst = (type(C_Item) == "table" and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            if type(getInst) == "function" then
+              local oki, iid = pcall(getInst, name)
+              if oki and not isSecret(iid) and type(iid) == "number" and iid > 0 then id = iid end
+            end
+          end
+          if id then
+            local get = type(C_Item) == "table" and C_Item.GetItemCount or GetItemCount
+            local okc, n = false, nil
+            if type(get) == "function" then okc, n = pcall(get, id) end
+            return nil, nil, id, okc and not isSecret(n) and type(n) == "number" and n > 1
+          end
+        end
+      end
     end
   elseif kind == "item" then
     local id = action
@@ -1389,10 +1419,10 @@ local function updateButton(button, pet)
         end
       end
     elseif itemID and not pet then
-      -- SDI-ITEM-HEAL: a consumable on the bar (kind "item", or a /use macro):
-      -- its raw healing, bandage total or mana, through the same button text
-      -- as spells (Format.Short; healing green, mana blue). No reduction
-      -- and no miss tracking: those read spell wordings only.
+      -- SDI-ITEM-HEAL / damage items: a usable item on the bar (kind "item", or a /use macro):
+      -- healing, bandages, mana, weapon poisons, or direct/DoT damage (grenades, bombs, dynamite),
+      -- through the same button text as spells (damage gold, healing green, mana blue). No
+      -- reduction and no miss tracking: those read spell wordings only.
       local cached = memo and ns._btnMemoItem[itemID]
       if cached ~= nil then
         if cached then

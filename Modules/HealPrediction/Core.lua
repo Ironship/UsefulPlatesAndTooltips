@@ -1011,26 +1011,61 @@ local function collectMember(frame, bars, compact)
     if type(frame) ~= "table" or isFrameForbidden(frame) then return end
     local unit = memberUnit(frame)
     if not unit then return end
-    local bar = frame.HealthBar or frame.healthBar
-    if type(frame.HealthBarContainer) == "table" and type(frame.HealthBarContainer.HealthBar) == "table" then
+    local bar
+    if type(frame.HealthBarContainer) == "table" then
         bar = frame.HealthBarContainer.HealthBar
+        if type(bar) ~= "table" then bar = frame.HealthBarContainer.healthBar end
+    end
+    if type(bar) ~= "table" then bar = frame.HealthBar end
+    if type(bar) ~= "table" then bar = frame.healthBar end
+    if type(bar) ~= "table" then bar = frame.healthbar end
+    if type(bar) ~= "table" and type(frame.GetName) == "function" then
+        local name = plainAsk(frame.GetName, frame)
+        if type(name) == "string" and name ~= "" then bar = _G[name .. "HealthBar"] end
     end
     if type(bar) ~= "table" then return end
     pushGroupEntry(bars, unit, bar, compact)
 end
 
+local function callEnumerateActive(pool)
+    return pool:EnumerateActive()
+end
+
 local function poolFrames(pool, bars, compact)
     if type(pool) ~= "table" then return end
-    local members = pool.unitFrames or pool.activeFrames
-    if type(members) == "table" then
-        for _, frame in pairs(members) do
-            collectMember(frame, bars, compact)
+    if type(pool.EnumerateActive) == "function" then
+        local ok, iter, state, seed = pcall(callEnumerateActive, pool)
+        if ok and type(iter) == "function" then
+            local guard = 0
+            for frame in iter, state, seed do
+                guard = guard + 1
+                if guard > 400 then break end
+                collectMember(frame, bars, compact)
+            end
+        end
+    end
+    if type(pool.activeObjects) == "table" then
+        for k, v in pairs(pool.activeObjects) do
+            if type(v) == "table" and memberUnit(v) then
+                collectMember(v, bars, compact)
+            elseif type(k) == "table" and memberUnit(k) then
+                collectMember(k, bars, compact)
+            end
+        end
+    end
+    for _, key in ipairs({ "flowFrames", "unitFrames", "activeFrames" }) do
+        local members = pool[key]
+        if type(members) == "table" then
+            for _, frame in pairs(members) do
+                collectMember(frame, bars, compact)
+            end
         end
     end
 end
 
--- Classic party frames, the PartyFrame pool, the compact party/raid members and the EUI raid
--- members: one bar is listed once no matter how many owners report it.
+-- Classic party frames, the modern PartyFrame pool/slots, compact party/raid members and
+-- registered addon group frames (EllesmereUI, ElvUI, HydraUI, DaylightUI, X-Perl, SUF, Cell):
+-- one bar is listed once no matter how many owners report it.
 local function groupBars(useCached)
     if useCached and not groupBarsDirty then return groupOutScratch end
     groupBarsDirty = false
@@ -1041,29 +1076,58 @@ local function groupBars(useCached)
     clearArray(out)
     for i = 1, 4 do
         local g = _G["PartyMemberFrame" .. i]
-        local bar = g and (g.HealthBar or g.healthBar)
+        local bar
+        if type(g) == "table" then
+            bar = g.HealthBar
+            if type(bar) ~= "table" then bar = g.healthBar end
+            if type(bar) ~= "table" then bar = g.healthbar end
+        end
         if type(bar) ~= "table" then bar = _G["PartyMemberFrame" .. i .. "HealthBar"] end
         if type(bar) == "table" then pushGroupEntry(bars, "party" .. i, bar, false) end
     end
     local pf = _G.PartyFrame
-    if type(pf) == "table" then poolFrames(pf.PartyMemberFramePool, bars, false) end
+    if type(pf) == "table" then
+        poolFrames(pf.PartyMemberFramePool, bars, false)
+        for i = 1, 4 do
+            local member = pf["MemberFrame" .. i]
+            if type(member) == "table" and plainAsk(member.IsVisible, member) ~= false then
+                collectMember(member, bars, false)
+            end
+        end
+    end
     local cpf = _G.CompactPartyFrame
     if type(cpf) == "table" and type(cpf.memberUnitFrames) == "table" then
         for _, frame in pairs(cpf.memberUnitFrames) do collectMember(frame, bars, true) end
-    else
-        for i = 1, 5 do
-            local frame = _G["CompactPartyFrameMember" .. i]
-            if type(frame) == "table" and plainAsk(frame.IsVisible, frame) ~= false then
-                collectMember(frame, bars, true)
-            end
+    end
+    for i = 1, 5 do
+        local frame = _G["CompactPartyFrameMember" .. i]
+        if type(frame) == "table" and plainAsk(frame.IsVisible, frame) ~= false then
+            collectMember(frame, bars, true)
         end
     end
     local crc = _G.CompactRaidFrameContainer
     if type(crc) == "table" then
         if type(crc.memberUnitFrames) == "table" then
             for _, frame in pairs(crc.memberUnitFrames) do collectMember(frame, bars, true) end
-        else
-            poolFrames(crc, bars, true)
+        end
+        poolFrames(crc, bars, true)
+    end
+    if type(_G.CompactRaidFrame1) == "table" then
+        for i = 1, 40 do
+            local frame = _G["CompactRaidFrame" .. i]
+            if type(frame) == "table" and plainAsk(frame.IsVisible, frame) ~= false then
+                collectMember(frame, bars, true)
+            end
+        end
+    end
+    for g = 1, 8 do
+        if type(_G["CompactRaidGroup" .. g]) == "table" or type(_G["CompactRaidGroup" .. g .. "Member1"]) == "table" then
+            for i = 1, 5 do
+                local frame = _G["CompactRaidGroup" .. g .. "Member" .. i]
+                if type(frame) == "table" and plainAsk(frame.IsVisible, frame) ~= false then
+                    collectMember(frame, bars, true)
+                end
+            end
         end
     end
     if BIT.Plate and BIT.Plate.CollectGroupFrames then
@@ -1086,10 +1150,10 @@ local MAX_PLATES = 40
 local PLATE_UNITS = {}
 for i = 1, MAX_PLATES do PLATE_UNITS[i] = "nameplate" .. i end
 
-local function nameplateHealthBar(plate)
+local function nameplateHealthBar(plate, unit)
     if not usableBar(plate) then return nil end
     if BIT.Plate and type(BIT.Plate.HealthBar) == "function" then
-        local bar = BIT.Plate.HealthBar(plate)
+        local bar = BIT.Plate.HealthBar(plate, unit)
         if type(bar) == "table" then return usableBar(bar) end
     end
     local uf = plate.UnitFrame
@@ -1130,7 +1194,7 @@ local function nameplateBars()
                     local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
                     if usableBar(plate) and not seenPlates[plate] then
                         seenPlates[plate] = true
-                        local bar = nameplateHealthBar(plate)
+                        local bar = nameplateHealthBar(plate, unit)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
                             pushPlateEntry(out, unit, bar, plate)
@@ -1145,7 +1209,7 @@ local function nameplateBars()
                     local plate = ask(C_NamePlate.GetNamePlateForUnit, unit)
                     if usableBar(plate) and not seenPlates[plate] then
                         seenPlates[plate] = true
-                        local bar = nameplateHealthBar(plate)
+                        local bar = nameplateHealthBar(plate, unit)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
                             pushPlateEntry(out, unit, bar, plate)
@@ -1166,7 +1230,7 @@ local function nameplateBars()
                             or (not isSecret(uf.unit) and type(uf.unit) == "string" and uf.unit ~= "" and uf.unit))
                         or plate.namePlateUnitToken
                     if not isSecret(unit) and type(unit) == "string" and unit ~= "" then
-                        local bar = nameplateHealthBar(plate)
+                        local bar = nameplateHealthBar(plate, unit)
                         if bar and not seenBars[bar] then
                             seenBars[bar] = true
                             pushPlateEntry(out, unit, bar, plate)
@@ -1326,6 +1390,12 @@ function ns.MarkHotDirty()
     hotDirty = true
 end
 
+function ns.MarkUnitDirty(unit)
+    if isSecret(unit) or type(unit) ~= "string" or unit == "" then return end
+    dirtyUnits[unit] = true
+    hasDirtyUnits = true
+end
+
 local function updatePrimaryUnit(unit, bar, enabled, full, hasHots, seen)
     if full and type(bar) == "table" then seen[bar] = true end
     if full or dirtyUnits[unit] or hasHots then
@@ -1361,7 +1431,10 @@ local function updateAll(incremental)
     updatePrimaryUnit("focus", fBar, settings.focus, full, hasHots, seen)
     updatePrimaryUnit("targettarget", ttBar, settings.targettarget, full, hasHots, seen)
     updatePrimaryUnit("pet", petB, settings.pet, full, hasHots, seen)
-    if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false) then
+    local cpf = _G.CompactPartyFrame
+    local soloPartyVisible = type(cpf) == "table" and plainAsk(cpf.IsVisible, cpf) == true
+    if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false
+        or (IsInRaid and plainAsk(IsInRaid) == true) or soloPartyVisible) then
         local gBars = groupBars(not full)
         for i = 1, #gBars do
             local entry = gBars[i]
@@ -1481,7 +1554,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
             and not isSecret(arg1) and type(arg1) == "string" then
             local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
-            local bar = nameplateHealthBar(plate)
+            local bar = nameplateHealthBar(plate, arg1)
             if bar then
                 local o = overlays[bar]
                 if o then o.snap = true; o.unit = nil end
@@ -1495,7 +1568,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
             and not isSecret(arg1) and type(arg1) == "string" then
             local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
-            local bar = nameplateHealthBar(plate)
+            local bar = nameplateHealthBar(plate, arg1)
             local o = bar and overlays[bar] or nil
             if o then o.snap = true end
         end

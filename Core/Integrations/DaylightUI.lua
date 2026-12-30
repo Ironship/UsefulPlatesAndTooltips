@@ -133,7 +133,7 @@ Plate.RegisterGroupFramesSource("DaylightUI", function(out)
   end
 end)
 
-Plate.RegisterPlateBarSource("DaylightUI", function(plate)
+Plate.RegisterPlateBarSource("DaylightUI", function(plate, unit)
   local api = daylightAPI()
   if not api or type(api.GetNameplate) ~= "function" then return end
   local token = read(function() return plate.namePlateUnitToken end)
@@ -142,6 +142,9 @@ Plate.RegisterPlateBarSource("DaylightUI", function(plate)
   end
   if type(token) ~= "string" then
     token = read(function() return plate.UnitFrame and plate.UnitFrame.unit end)
+  end
+  if type(token) ~= "string" and type(unit) == "string" and not isSecret(unit) and unit:find("^nameplate%d+$") then
+    token = unit
   end
   if type(token) ~= "string" then return end
   local dPlate = read(api.GetNameplate, token)

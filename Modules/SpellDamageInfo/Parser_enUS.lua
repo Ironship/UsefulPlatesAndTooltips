@@ -37,6 +37,8 @@ end
 -- the 12 sec is the timer before the explosion, not a duration of the 26
 local function rewrite(t)
   t = gsub(t, "after " .. NUM .. " sec or when [^,%.]+, ", "")
+  -- "Inflicts between 438 and 562 damage" (Stratholme Holy Water): keep as a range so splitClauses does not split on "and"
+  t = gsub(t, "between (" .. NUM .. ") and (" .. NUM .. ")", "%1 to %2")
   -- Lacerate: the stacking tail ("plus 10% weapon damage per existing application") is no part of the first application's damage:
   -- the base is what the text names, and the weapon word would veto the whole reading
   return (gsub(t, " plus " .. NUM .. "%% weapon damage per existing application[^%.]*", ""))
@@ -104,6 +106,7 @@ end
 local function ignoredClause(c)
   return find(c, "himself") or find(c, "herself") or find(c, "yourself") or find(c, "absorb")
     or find(c, "for each ") or find(c, "damage taken per hit")
+    or find(c, "damage to you%f[^a-z]")
 end
 
 -- Per-combo-point tables ("1 point: 20 damage").
@@ -112,6 +115,7 @@ local function perPointTable(t)
 end
 
 -- Self-healing based on maximum HP, over time or instant: percent, duration, interval.
+local HEALTH_OF = { "health", "of your maximum health", "of maximum health", "of your total health", "of total health", "of your health" }
 local function healthPercent(t)
   local percent, duration, interval, manaPercent, fills
   percent, duration = match(t, "heals you for (" .. NUM .. ")%s*%% of your maximum health over (" .. NUM .. ") sec")
@@ -120,21 +124,32 @@ local function healthPercent(t)
       .. ")%% mana over (" .. NUM .. ") sec")
   end
   if not percent then
-    percent, duration = match(t, "restores (" .. NUM .. ")%s*%% of your maximum health over (" .. NUM .. ") sec")
+    percent, interval, duration = match(t, "regenerates (" .. NUM .. ")%s*%% of total health and mana every (" .. NUM .. ") sec for (" .. NUM .. ") sec")
     if not percent then
-      percent, duration = match(t, "restores (" .. NUM .. ")%s*%% of maximum health over (" .. NUM .. ") sec")
+      percent, duration = match(t, "restores (" .. NUM .. ")%s*%% of your health and mana per sec[a-z]* for (" .. NUM .. ") sec")
+      if percent then interval, fills = 1, true end
     end
-    if not percent then
-      percent, duration = match(t, "regenerate (" .. NUM .. ")%s*%% of your maximum health over (" .. NUM .. ") sec")
-    end
-    if not percent then
-      percent, interval, duration = match(t, "regenerates (" .. NUM .. ")%s*%% of total health and mana every (" .. NUM .. ") sec for (" .. NUM .. ") sec")
+    if percent then manaPercent = percent end
+  end
+  if not percent then
+    for _, of in ipairs(HEALTH_OF) do
+      local head = "restores (" .. NUM .. ")%s*%% " .. of
+      percent, duration = match(t, head .. " over (" .. NUM .. ") sec")
+      if percent then break end
+      percent, duration = match(t, head .. " per sec[a-z]* for (" .. NUM .. ") sec")
+      if percent then interval, fills = 1, true; break end
+      percent, interval, duration = match(t, head .. " every (" .. NUM .. ") sec for (" .. NUM .. ") sec")
       if not percent then
-        percent, duration = match(t, "restores (" .. NUM .. ")%s*%% of your health and mana per second for (" .. NUM .. ") sec")
-        if percent then interval, fills = 1, true end
+        percent, interval, duration = match(t, "regenerates? (" .. NUM .. ")%s*%% " .. of .. " every (" .. NUM .. ") sec for (" .. NUM .. ") sec")
       end
-      manaPercent = percent
+      if percent then
+        if find(t, "seated", 1, true) then fills = true end
+        break
+      end
     end
+  end
+  if not percent then
+    percent, duration = match(t, "regenerates? (" .. NUM .. ")%s*%% of your maximum health over (" .. NUM .. ") sec")
   end
   percent = match(t, "instantly restores (" .. NUM .. ")%s*%% health")
     or match(t, "instantly restores (" .. NUM .. ")%s*%% of your maximum health")
@@ -151,7 +166,7 @@ local function manaPercent(t)
     local head = "restores (" .. NUM .. ")%s*%% " .. of
     local p, d = match(t, head .. " over (" .. NUM .. ") sec")
     if p then return p, d end
-    p, d = match(t, head .. " per second for (" .. NUM .. ") sec")
+    p, d = match(t, head .. " per sec[a-z]* for (" .. NUM .. ") sec")
     if p then return p, d, 1 end
     local i
     p, i, d = match(t, head .. " every (" .. NUM .. ") sec for (" .. NUM .. ") sec")

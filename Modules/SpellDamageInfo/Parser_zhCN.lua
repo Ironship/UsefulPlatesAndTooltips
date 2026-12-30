@@ -158,7 +158,7 @@ end
 
 local function ignoredClause(c)
   -- Hellfire: "对他自身造成86点火焰伤害，并对周围的所有敌人每1秒造成86点火焰伤害": the caster's own
-  return find(c, "吸收", 1, true) or find(c, "自身", 1, true) or find(c, "每吸取", 1, true) or find(c, "分担", 1, true)
+  return find(c, "吸收", 1, true) or find(c, "自身", 1, true) or find(c, "对你自己造成", 1, true) or find(c, "每吸取", 1, true) or find(c, "分担", 1, true)
 end
 
 local function perPointTable(t)

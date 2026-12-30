@@ -400,14 +400,76 @@ local function collectEllesmereGroupFrames(out)
   addMembers(eui._partyUnitToButton)
 end
 
+local function collectXPerlGroupFrames(out)
+  if type(_G.XPerl_party1) ~= "table" and type(_G.XPerl_party2) ~= "table" then return end
+  for i = 1, 4 do
+    local frame = _G["XPerl_party" .. i]
+    if type(frame) == "table" and read(frame.IsForbidden, frame) ~= true and read(frame.IsVisible, frame) == true then
+      local stats = readField(frame, "statsFrame")
+      local bar = type(stats) == "table" and readField(stats, "healthBar")
+      if type(bar) ~= "table" then bar = _G["XPerl_party" .. i .. "statsFramehealthBar"] end
+      if type(bar) == "table" then
+        appendGroupEntry(out, { unit = "party" .. i, bar = bar, host = frame, kind = "party" })
+      end
+    end
+  end
+end
+
+local function collectSUFGroupFrames(out)
+  if type(_G.SUFHeaderparty) ~= "table" and type(_G.SUFHeaderraid) ~= "table"
+      and type(_G.SUFHeaderraid1) ~= "table" then return end
+  local function addBtn(btn, kind)
+    if type(btn) ~= "table" or read(btn.IsForbidden, btn) == true or read(btn.IsVisible, btn) ~= true then return end
+    local unit = readField(btn, "unit") or read(btn.GetAttribute, btn, "unit")
+    local bar = readField(btn, "healthBar")
+    if unit and type(bar) == "table" then
+      appendGroupEntry(out, { unit = unit, bar = bar, host = btn, kind = kind })
+    end
+  end
+  if type(_G.SUFHeaderparty) == "table" then
+    for i = 1, 5 do addBtn(_G["SUFHeaderpartyUnitButton" .. i], "party") end
+  end
+  if type(_G.SUFHeaderraid) == "table" then
+    for i = 1, 40 do addBtn(_G["SUFHeaderraidUnitButton" .. i], "raid") end
+  end
+  for g = 1, 8 do
+    if type(_G["SUFHeaderraid" .. g]) == "table" then
+      for i = 1, 5 do addBtn(_G["SUFHeaderraid" .. g .. "UnitButton" .. i], "raid") end
+    end
+  end
+end
+
+local function collectCellGroupFrames(out)
+  if type(_G.Cell) ~= "table" then return end
+  local function addBtn(btn, kind)
+    if type(btn) ~= "table" or read(btn.IsForbidden, btn) == true or read(btn.IsVisible, btn) ~= true then return end
+    local unit = readField(btn, "displayedUnit") or readField(btn, "unit") or read(btn.GetAttribute, btn, "unit")
+    local widgets = readField(btn, "widgets")
+    local bar = type(widgets) == "table" and readField(widgets, "healthBar")
+    if unit and type(bar) == "table" then
+      appendGroupEntry(out, { unit = unit, bar = bar, host = btn, kind = kind })
+    end
+  end
+  addBtn(_G.CellSoloFramePlayer, "party")
+  for i = 1, 5 do addBtn(_G["CellPartyFrameMember" .. i], "party") end
+  for g = 0, 8 do
+    if type(_G["CellRaidFrameHeader" .. g]) == "table" then
+      for i = 1, 5 do addBtn(_G["CellRaidFrameHeader" .. g .. "UnitButton" .. i], "raid") end
+    end
+  end
+end
+
 local groupSourceScratch = {}
 
 -- Addon group (party/raid) frames shared by HealPrediction, ShieldsInfo and CastPrediction:
--- EllesmereUI plus every source registered via Plate.RegisterGroupFramesSource (DaylightUI,
--- public Frames API, ...). Appends normalized { unit, bar, host, kind } entries to `out`.
+-- EllesmereUI, X-Perl, SUF, Cell plus every source registered via Plate.RegisterGroupFramesSource
+-- (ElvUI, HydraUI, DaylightUI, public Frames API, ...). Appends normalized { unit, bar, host, kind } entries to `out`.
 function Plate.CollectGroupFrames(out)
   out = out or {}
   collectEllesmereGroupFrames(out)
+  collectXPerlGroupFrames(out)
+  collectSUFGroupFrames(out)
+  collectCellGroupFrames(out)
   for _, entry in ipairs(Plate.groupFrameSources) do
     for k in pairs(groupSourceScratch) do groupSourceScratch[k] = nil end
     local ok, returned = pcall(entry.fn, groupSourceScratch)
@@ -637,12 +699,44 @@ end
 -- Threat Plates parents its plate frame to WorldFrame, so the search above never reaches it: the plate only
 -- references it as plate.TPFrame (Active while Threat Plates draws the unit), with the bar at .visual.Healthbar
 -- (.healthbar in older versions). Adapted from Does It Die v0.8.4.
+local function threatPlatesFrame(plate)
+  local tp = readField(plate, "TPFrame")
+  if type(tp) ~= "table" or read(tp.IsForbidden, tp) == true or readField(tp, "Active") ~= true then return nil end
+  if read(tp.IsVisible, tp) == false then return nil end
+  return tp
+end
+
 local function threatPlatesBar(plate)
-  local tp = plate.TPFrame
-  if type(tp) ~= "table" or tp.Active ~= true or type(tp.visual) ~= "table" then return end
-  local bar = tp.visual.Healthbar
-  if not visibleHealthBar(bar) then bar = tp.visual.healthbar end
+  local tp = threatPlatesFrame(plate)
+  local visual = tp and readField(tp, "visual")
+  if type(visual) ~= "table" then return end
+  local bar = readField(visual, "Healthbar")
+  if not visibleHealthBar(bar) then bar = readField(visual, "healthbar") end
   if visibleHealthBar(bar) then return bar end
+end
+
+-- KuiNameplates parents plate.kui to WorldFrame in modern versions, so autoHealthBar's isUnder(bar, plate) skips it.
+local function kuiNameplate(plate)
+  local kui = readField(plate, "kui")
+  if type(kui) ~= "table" or read(kui.IsForbidden, kui) == true or read(kui.IsShown, kui) ~= true
+      or read(kui.IsVisible, kui) == false then return nil end
+  local bar = readField(kui, "HealthBar")
+  if not visibleHealthBar(bar) then bar = readField(kui, "healthBar") end
+  if visibleHealthBar(bar) then return kui, bar end
+end
+
+-- NeatPlates / TidyPlates expose plate.extended (often parented to WorldFrame) with .bars.healthbar / .visual.healthbar.
+local function tidyPlatesFrame(plate)
+  local ext = readField(plate, "extended")
+  if type(ext) ~= "table" or read(ext.IsForbidden, ext) == true or read(ext.IsShown, ext) ~= true
+      or read(ext.IsVisible, ext) == false then return nil end
+  local bars = readField(ext, "bars")
+  local bar = type(bars) == "table" and (readField(bars, "healthbar") or readField(bars, "HealthBar")) or nil
+  if not visibleHealthBar(bar) then
+    local visual = readField(ext, "visual")
+    bar = type(visual) == "table" and (readField(visual, "healthbar") or readField(visual, "HealthBar")) or nil
+  end
+  if visibleHealthBar(bar) then return ext, bar end
 end
 
 local hostCache = setmetatable({}, { __mode = "k" })
@@ -695,11 +789,30 @@ local function ellesmereChildFrame(plate)
   return findEllesmereChild(plate, pcall(plate.GetChildren, plate))
 end
 
--- Prefer known integrations (Plater, EllesmereUI), falling back to Blizzard's root nameplate frame.
+-- Prefer known integrations (Plater, ThreatPlates, Kui, Tidy/NeatPlates, ElvUI, HydraUI, EllesmereUI),
+-- falling back to Blizzard's root nameplate frame (used by Blizzard, Platynator and DaylightUI).
 function Plate.WidgetHost(plate)
   if type(plate) ~= "table" then return nil end
   local plater = platerUnitFrame(plate)
   if plater then return plater end
+  local tp = threatPlatesFrame(plate)
+  if tp then return tp end
+  local kui = kuiNameplate(plate)
+  if kui then return kui end
+  local tidy = tidyPlatesFrame(plate)
+  if tidy then return tidy end
+  if type(ElvUI) == "table" then
+    local elv = readField(plate, "unitFrame")
+    if type(elv) == "table" and type(readField(elv, "UpdateAllElements")) == "function"
+        and read(elv.IsForbidden, elv) ~= true and read(elv.IsVisible, elv) == true then
+      return elv
+    end
+  end
+  local hydra = readField(plate, "_unitFrame")
+  if type(hydra) == "table" and type(readField(hydra, "Health")) == "table"
+      and read(hydra.IsForbidden, hydra) ~= true and read(hydra.IsVisible, hydra) == true then
+    return hydra
+  end
   if type(EllesmereNameplates_NS) == "table" then
     local now, entry = GetTime(), hostCache[plate]
     if entry and now - entry.at < LOOKUP_TTL then
@@ -794,7 +907,8 @@ local function platynatorChildBar(child)
   if type(widgets) ~= "table" or read(child.IsShown, child) ~= true then return end
   for _, widget in ipairs(widgets) do
     local details = type(widget) == "table" and readField(widget, "details")
-    if type(details) == "table" and readField(details, "kind") == "health"
+    local kind = type(details) == "table" and readField(details, "kind") or nil
+    if (kind == "health" or kind == "healthFillText")
         and read(widget.IsShown, widget) ~= false then
       local bar = readField(widget, "statusBar")
       if visibleHealthBar(bar) then return bar end
@@ -962,7 +1076,7 @@ local function resolveHealthBar(plate, unit)
     end
   end
   for _, entry in ipairs(Plate.plateBarSources) do
-    local ok, bar, path = pcall(entry.fn, plate)
+    local ok, bar, path = pcall(entry.fn, plate, unit)
     if ok and visibleHealthBar(bar) then
       return bar, (not isSecret(path) and type(path) == "string") and path or "custom source"
     end
@@ -988,6 +1102,10 @@ local function resolveHealthBar(plate, unit)
   end
   local tpOk, tpBar = pcall(threatPlatesBar, plate)
   if tpOk and tpBar then return tpBar, "ThreatPlates.TPFrame.visual.Healthbar" end
+  local kuiOk, _, kuiBar = pcall(kuiNameplate, plate)
+  if kuiOk and kuiBar then return kuiBar, "KuiNameplates.kui.HealthBar" end
+  local tidyOk, _, tidyBar = pcall(tidyPlatesFrame, plate)
+  if tidyOk and tidyBar then return tidyBar, "TidyPlates.extended.healthbar" end
   local ok, bar, path = pcall(blizzardPlateBar, plate)
   if ok and bar then return bar, path end
   return autoHealthBar(plate)

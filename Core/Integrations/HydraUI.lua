@@ -41,3 +41,30 @@ Plate.RegisterPlateBarSource("HydraUI", function(plate)
   local bar = read(function() return hydra.Health end)
   if Plate.VisibleHealthBar(bar) then return bar, "HydraUI._unitFrame.Health" end
 end)
+
+local function addHydraGroupButton(out, btn, kind)
+  if type(btn) ~= "table" or read(btn.IsForbidden, btn) == true or read(btn.IsVisible, btn) ~= true then return end
+  local unit = read(function() return btn.unit end) or read(btn.GetAttribute, btn, "unit")
+  if type(unit) ~= "string" then return end
+  local bar = read(function() return btn.Health end)
+  if type(bar) == "table" and read(bar.IsForbidden, bar) ~= true then
+    out[#out + 1] = { unit = unit, bar = bar, host = btn, kind = kind }
+  end
+end
+
+Plate.RegisterGroupFramesSource("HydraUI", function(out)
+  if not loaded() then return end
+  for i = 1, 5 do
+    addHydraGroupButton(out, _G["HydraUI PartyUnitButton" .. i], "party")
+    addHydraGroupButton(out, _G["HydraUI PartyGroup1UnitButton" .. i], "party")
+  end
+  if type(_G["HydraUI RaidUnitButton1"]) == "table" then
+    for i = 1, 40 do addHydraGroupButton(out, _G["HydraUI RaidUnitButton" .. i], "raid") end
+  end
+  for g = 1, 8 do
+    local gp = "HydraUI RaidGroup" .. g
+    if type(_G[gp]) == "table" or type(_G[gp .. "UnitButton1"]) == "table" then
+      for i = 1, 5 do addHydraGroupButton(out, _G[gp .. "UnitButton" .. i], "raid") end
+    end
+  end
+end)

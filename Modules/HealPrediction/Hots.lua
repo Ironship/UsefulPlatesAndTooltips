@@ -152,13 +152,13 @@ local function plainPositive(v)
     return not isSecret(v) and type(v) == "number" and v > 0 and v < math.huge and v == v
 end
 
--- Food and drink: the effect of an item the player uses ("Restores 59 health over 18 sec. Must remain seated while eating.")
--- is no spell that heals a target, but it does run for the player like a heal over time: health (food) and mana (drink) still
--- to come over the rest of the aura. SpellDamageInfo reads such a text (ComputeConsumable); an instant potion has no over-time
--- part and gives nothing here. Returns { total, duration, mana, manaDuration, consumable }, family, true; the player's own.
-local function consumable(module, spellID)
+-- Food, drink and bandages: the effect of an item ("Restores 59 health over 18 sec. Must remain seated while eating.",
+-- "Restores 2% of your health per second for 25 sec.", "Heals 66 damage over 6 sec.") runs like a heal over time while
+-- active. SpellDamageInfo reads such a text (ComputeConsumable), scaling percentage amounts to `unit`. An instant potion
+-- has no over-time part and gives nothing here. Returns { total, duration, mana, manaDuration, consumable }, family, selfOnly.
+local function consumable(module, spellID, unit)
     if type(module.ComputeConsumable) ~= "function" then return end
-    local ok, view, name = pcall(module.ComputeConsumable, spellID)
+    local ok, view, name, selfOnly = pcall(module.ComputeConsumable, spellID, unit)
     if not ok or type(view) ~= "table" then return end
     local entry = { consumable = true }
     local hot, mana = view.hot, view.manaOverTime
@@ -171,10 +171,11 @@ local function consumable(module, spellID)
     end
     if not entry.total and not entry.mana then return end
     local family = (not isSecret(name) and type(name) == "string" and name ~= "") and name or spellID
-    return entry, family, true
+    return entry, family, selfOnly ~= false
 end
 
 local NOT_HOT = {}
+local CONSUMABLE_HIT = {}
 local estimateMemo, consumableMemo, petMemo, castMemo = {}, {}, {}, {}
 local auraCache, dirtyAuras = {}, {}
 local AURA_CACHE_TTL = 1.0
@@ -190,11 +191,12 @@ local function clearEstimateMemo()
     clearMap(castMemo)
 end
 
--- allowSelf: the player's own buffs and casts (self-only HoTs + consumables).
+-- allowSelf: the player's own buffs and casts (self-only HoTs + self-only food/drink).
 -- allowPet: the pet's own buffs and casts (Mend Pet).
--- Returns a read-only memoized template (total, duration, consumable, mana, manaDuration),
+-- unit: optional unit token so percentage consumables (e.g. Winter Veil Roast) scale to that unit's max HP.
+-- Returns a read-only template (total, duration, consumable, mana, manaDuration),
 -- its family, whether consumable, and fixed recipient ("self" | "pet" | nil).
-local function estimate(spellID, allowSelf, allowPet)
+local function estimate(spellID, allowSelf, allowPet, unit)
     local memo = (allowSelf and allowPet and castMemo)
         or (allowSelf and consumableMemo)
         or (allowPet and petMemo)
@@ -202,6 +204,13 @@ local function estimate(spellID, allowSelf, allowPet)
     local hit = memo[spellID]
     if hit ~= nil then
         if hit == NOT_HOT then return nil end
+        if hit == CONSUMABLE_HIT then
+            local module = spellData()
+            if not module then return nil end
+            local entry, resolvedFamily, selfOnly = consumable(module, spellID, unit)
+            if not entry or (selfOnly and not allowSelf) then return nil end
+            return entry, resolvedFamily, true, selfOnly and "self" or nil
+        end
         return hit[1], hit[2], hit[3], hit[4]
     end
     local module = spellData()
@@ -210,9 +219,12 @@ local function estimate(spellID, allowSelf, allowPet)
     if not ok then report("HoT estimate failed for spell " .. spellID .. ": " .. tostring(hot)) return end
     local entry, resolvedFamily, isCons, fixedRecipient
     if type(hot) ~= "table" then
-        if allowSelf then
-            entry, resolvedFamily, isCons = consumable(module, spellID)
-            if entry then fixedRecipient = "self" end
+        local selfOnly
+        entry, resolvedFamily, selfOnly = consumable(module, spellID, unit)
+        if entry then
+            memo[spellID] = CONSUMABLE_HIT
+            if selfOnly and not allowSelf then return nil end
+            return entry, resolvedFamily, true, selfOnly and "self" or nil
         end
     else
         if isSecret(hot.total) or isSecret(hot.duration) then return end
@@ -244,6 +256,52 @@ local function cacheUnreadableAura(unit, cached, list, now)
     cached.unreadable = true
 end
 
+-- Out-of-combat scan for another player's own food/bandage buffs on party, raid, target or
+-- friendly nameplates so teammates eating food (e.g. Winter Veil Roast) show on their bars too.
+-- Only reads consumables (never another healer's HoTs) and never invalidates the primary cache.
+local function scanOtherConsumables(unit, fn, list, entryPool, now)
+    local module = spellData()
+    if not module or type(module.ComputeConsumable) ~= "function" then return entryPool end
+    for i = 1, 40 do
+        local id, source, duration, expires, applications
+        if type(fn) == "function" then
+            local ok, data = pcall(fn, unit, i, "HELPFUL")
+            if not ok or isSecret(data) or data == nil or type(data) ~= "table" then break end
+            id, source, duration, expires, applications =
+                data.spellId, data.sourceUnit, data.duration, data.expirationTime, data.applications
+        else
+            local ok, name, _, count, _, dur, exp, src, _, _, sid = pcall(UnitBuff, unit, i)
+            if not ok or isSecret(name) or name == nil then break end
+            id, source, duration, expires, applications = sid, src, dur, exp, count
+        end
+        if not isSecret(id) and type(id) == "number" and not isSecret(source)
+            and source ~= "player" and ask(UnitIsUnit, source, "player") ~= true
+            and not isSecret(duration) and not isSecret(expires)
+            and type(duration) == "number" and type(expires) == "number"
+            and duration > 0 and duration < math.huge and expires < math.huge and expires > now then
+            local tmpl, family = consumable(module, id, unit)
+            if tmpl and tmpl.total and list[family] == nil then
+                local total = tmpl.total
+                if type(applications) == "number" and not isSecret(applications)
+                    and applications > 1 and applications < math.huge then
+                    total = total * applications
+                end
+                if not entryPool then entryPool = {} end
+                local slot = entryPool[family]
+                if not slot then slot = {}; entryPool[family] = slot end
+                slot.total = total
+                slot.duration = tmpl.duration
+                slot.mana = nil
+                slot.manaDuration = nil
+                slot.consumable = true
+                slot.expiresAt = expires
+                list[family] = slot
+            end
+        end
+    end
+    return entryPool
+end
+
 local function auraHots(unit)
     local fn = C_UnitAuras and (C_UnitAuras.GetBuffDataByIndex or C_UnitAuras.GetAuraDataByIndex)
     if type(fn) ~= "function" and type(UnitBuff) ~= "function" then return end
@@ -255,6 +313,8 @@ local function auraHots(unit)
         return nil
     end
     dirtyAuras[unit] = nil
+    local isSelf = unit == "player" or ask(UnitIsUnit, unit, "player") == true
+    local isPet = not isSelf and (unit == "pet" or ask(UnitIsUnit, unit, "pet") == true)
     -- Scan into a fresh table (reusing a spare buffer per unit) so any error/secret/truncated scan
     -- leaves the previously cached/active fallback table untouched.
     local list = (cached and cached.spare) or {}
@@ -271,6 +331,10 @@ local function auraHots(unit)
                 return
             end
             if data == nil then
+                local db = settings()
+                if not isSelf and db and db.showFood ~= false and ask(InCombatLockdown) ~= true then
+                    entryPool = scanOtherConsumables(unit, fn, list, entryPool, now)
+                end
                 if not cached then cached = {}; auraCache[unit] = cached end
                 cached.spare = cached.list
                 cached.list, cached.at, cached.unreadable = list, now, nil
@@ -289,6 +353,10 @@ local function auraHots(unit)
                 return
             end
             if name == nil then
+                local db = settings()
+                if not isSelf and db and db.showFood ~= false and ask(InCombatLockdown) ~= true then
+                    entryPool = scanOtherConsumables(unit, nil, list, entryPool, now)
+                end
                 if not cached then cached = {}; auraCache[unit] = cached end
                 cached.spare = cached.list
                 cached.list, cached.at, cached.unreadable = list, now, nil
@@ -304,7 +372,7 @@ local function auraHots(unit)
         end
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true
             or (source == nil and fromPlayer ~= false)) then
-            local tmpl, family = estimate(id, unit == "player", unit == "pet")
+            local tmpl, family = estimate(id, isSelf, isPet, unit)
             if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
                 if isSecret(duration) or isSecret(expires)
@@ -447,16 +515,20 @@ function Hots.OnSucceeded(castGUID, spellID)
     if key then sent[key] = nil end
     local db = settings()
     if ns.off or not db or not anyOn(db) or isSecret(spellID) or type(spellID) ~= "number" then return end
-    local hot, family, own, fixedRecipient = estimate(spellID, true, true)
+    local hot, family, own, fixedRecipient = estimate(spellID, true, true, "player")
     local now = GetTime()
-    if hot and (own or fixedRecipient == "self") then
-        -- A consumable or self-only HoT (Frenzied Regeneration, Crimson Vial) is always the player's own.
+    if hot and fixedRecipient == "self" then
+        -- Food, drink and self-only HoTs (Frenzied Regeneration, Crimson Vial) are always the player's own.
         local ownKey, ownName, ownPlateKey = unitIdentity("player")
         entry = { key = ownKey, name = ownName, plateKey = ownPlateKey, at = now }
     elseif hot and fixedRecipient == "pet" then
         -- A pet-only HoT (Mend Pet) always belongs to the pet, whoever is targeted.
         local petKey, petName, petPlateKey = unitIdentity("pet")
         entry = { key = petKey or "pet", name = petName, plateKey = petPlateKey, at = now }
+    elseif hot and own and (not entry or entry.ambiguous or now - entry.at > MAX_PENDING_SECONDS) then
+        -- A targeted consumable (bandage) without a matching SENT falls back to the player's own frame.
+        local ownKey, ownName, ownPlateKey = unitIdentity("player")
+        entry = { key = ownKey, name = ownName, plateKey = ownPlateKey, at = now }
     elseif not entry or entry.ambiguous or now - entry.at > MAX_PENDING_SECONDS then
         lastCast = spellID .. ": no matching SENT (key " .. tostring(key) .. ")"
         return
@@ -688,7 +760,9 @@ function Hots.Debug(unit)
         else
             break
         end
-        local hot = (not isSecret(id) and type(id) == "number") and estimate(id, unit == "player", unit == "pet") or nil
+        local dbgSelf = unit == "player" or ask(UnitIsUnit, unit, "player") == true
+        local dbgPet = not dbgSelf and (unit == "pet" or ask(UnitIsUnit, unit, "pet") == true)
+        local hot = (not isSecret(id) and type(id) == "number") and estimate(id, dbgSelf, dbgPet, unit) or nil
         local remaining = s(exp)
         if not isSecret(exp) and type(exp) == "number" then
             remaining = string.format("%.1f", exp - GetTime())
@@ -736,6 +810,12 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     if event == "UNIT_AURA" then
         if not isSecret(unit) and type(unit) == "string" then
             if auraCache[unit] then dirtyAuras[unit] = true end
+            if ns.MarkUnitDirty and not ns.off then
+                if unit == "player" or unit == "pet" or unit == "target" or unit == "focus"
+                    or isGroupToken(unit) or (isPlateToken(unit) and (auraCache[unit] ~= nil or ask(InCombatLockdown) ~= true)) then
+                    ns.MarkUnitDirty(unit)
+                end
+            end
             if unit == "player" then
                 clearEstimateMemo()
                 local db = settings()
@@ -765,6 +845,7 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     if event == "SPELL_TEXT_UPDATE" then
         clearEstimateMemo() -- descriptions finished loading
         for u in pairs(auraCache) do dirtyAuras[u] = true end
+        if ns.MarkHotDirty then ns.MarkHotDirty() end
         return
     end
     if event == "PLAYER_TARGET_CHANGED" then
@@ -791,6 +872,7 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         clearEstimateMemo()
         if event == "PLAYER_REGEN_ENABLED" then
             for u in pairs(auraCache) do dirtyAuras[u] = true end
+            if ns.MarkHotDirty then ns.MarkHotDirty() end
         end
         local db = settings()
         local module = spellData()

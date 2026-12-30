@@ -114,7 +114,8 @@ end
 local function ignoredClause(t)
   return find(t, "погло", 1, true) or find(t, "нанесенного урона", 1, true)
     or find(t, "за каждую", 1, true) or find(t, "скорость восстановления", 1, true)
-    or find(t, "наносящие заклинателю ", 1, true) or match(t, "создает .-камень")
+    or find(t, "наносящие заклинателю ", 1, true) or find(t, "урона вам ", 1, true)
+    or match(t, "создает .-камень")
 end
 
 local function perPointTable(t)
@@ -246,7 +247,25 @@ local function special(t)
   end
 end
 
+local RU_RESTORE_VERBS = { "восстанавливает", "восполняет", "восполнение" }
+local RU_HEALTH_OF = { "здоровья", "максимального запаса здоровья", "запаса здоровья", "вашего здоровья" }
+local RU_MANA_OF = { "маны", "максимального запаса маны", "запаса маны", "вашей маны" }
+
 local function healthPercent(t)
+  for _, verb in ipairs(RU_RESTORE_VERBS) do
+    local p, d = match(t, verb .. " (" .. NUM .. ")%s*%% здоровья и маны раз в секунду в течение (" .. NUM .. ") сек")
+    if not p then p, d = match(t, verb .. " (" .. NUM .. ")%s*%% здоровья и маны в секунду в течение (" .. NUM .. ") сек") end
+    if p then return p, d, 1, p, true end
+    for _, of in ipairs(RU_HEALTH_OF) do
+      local head = verb .. " (" .. NUM .. ")%s*%% " .. of
+      p, d = match(t, head .. " раз в секунду в течение (" .. NUM .. ") сек")
+      if not p then p, d = match(t, head .. " в секунду в течение (" .. NUM .. ") сек") end
+      if p then return p, d, 1, nil, true end
+      p, d = match(t, head .. " за (" .. NUM .. ") сек")
+      if not p then p, d = match(t, head .. " в течение (" .. NUM .. ") сек") end
+      if p then return p, d end
+    end
+  end
   local n = match(t, "восстанавливает (" .. NUM .. ")%% максимального запаса здоровья")
   return n
 end
@@ -265,7 +284,7 @@ end
 local function itemDrink(t)
   -- "ед." between an amount and its unit is optional
   t = gsub(t, "(" .. NUM .. ") ед%.? ", "%1 ")
-  for _, verb in ipairs({ "восстанавливает", "восполняет", "восполнение" }) do
+  for _, verb in ipairs(RU_RESTORE_VERBS) do
     for _, over in ipairs({ "в течение", "за" }) do
       local h, m, d = match(t, verb .. " (" .. NUM .. ") здоровья и (" .. NUM .. ") маны " .. over .. " (" .. NUM .. ") сек")
       if m then return m, d, h end
@@ -275,12 +294,15 @@ local function itemDrink(t)
   end
 end
 
--- A drink's share of maximum mana: percent, duration.
+-- A drink's share of maximum mana: percent, duration, interval.
 local function manaPercent(t)
-  for _, verb in ipairs({ "восстанавливает", "восполняет", "восполнение" }) do
-    for _, of in ipairs({ "маны", "максимального запаса маны" }) do
+  for _, verb in ipairs(RU_RESTORE_VERBS) do
+    for _, of in ipairs(RU_MANA_OF) do
       local head = verb .. " (" .. NUM .. ")%s*%% " .. of
-      local p, d = match(t, head .. " за (" .. NUM .. ") сек")
+      local p, d = match(t, head .. " раз в секунду в течение (" .. NUM .. ") сек")
+      if not p then p, d = match(t, head .. " в секунду в течение (" .. NUM .. ") сек") end
+      if p then return p, d, 1 end
+      p, d = match(t, head .. " за (" .. NUM .. ") сек")
       if not p then p, d = match(t, head .. " в течение (" .. NUM .. ") сек") end
       if p then return p, d end
       -- Instant: only as the whole text, never the tail of another effect.

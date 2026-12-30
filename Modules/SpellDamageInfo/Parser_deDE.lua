@@ -166,8 +166,9 @@ local function perPointTable(t)
 end
 
 -- Self-healing based on maximum HP, over time or instant: percent, duration, interval.
+local HEALTH_OF = { "gesundheit", "eurer maximalen gesundheit", "der maximalen gesundheit", "eurer gesamten gesundheit", "der gesamten gesundheit", "eurer gesundheit" }
 local function healthPercent(t)
-  local percent, duration, interval, manaPercent
+  local percent, duration, interval, manaPercent, fills
   duration, percent = match(t, "euch im verlauf von (" .. NUM .. ") sek%.? um (" .. NUM .. ")%s*%% eurer maximalen gesundheit heilt")
   if not percent then
     duration, percent = match(t, "heilt euch im verlauf von (" .. NUM .. ") sek%.? um (" .. NUM .. ")%s*%% eurer maximalen gesundheit")
@@ -177,19 +178,35 @@ local function healthPercent(t)
       .. ")%% gesundheit und (" .. NUM .. ")%% mana wieder her")
   end
   if not percent then
-    duration, percent = match(t, "stellt im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% eurer maximalen gesundheit wieder her")
+    duration, interval, percent = match(t, "werden (" .. NUM .. ") sek%.? lang alle (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% der gesamten gesundheit und des manas regeneriert")
     if not percent then
-      duration, percent = match(t, "regeneriert im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% eurer maximalen gesundheit")
+      duration, percent = match(t, "(" .. NUM .. ") sek%.? lang pro sekunde (" .. NUM .. ")%s*%% eurer gesundheit und eures manas")
+      if percent then interval, fills = 1, true end
     end
-    if not percent then
-      duration, interval, percent = match(t, "werden (" .. NUM .. ") sek%.? lang alle (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% der gesamten gesundheit und des manas regeneriert")
-      manaPercent = percent
+    if percent then manaPercent = percent end
+  end
+  if not percent then
+    for _, of in ipairs(HEALTH_OF) do
+      duration, percent = match(t, "stellt im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% " .. of .. " wieder her")
+      if percent then break end
+      percent, duration = match(t, "stellt (" .. NUM .. ")%s*%% " .. of .. " \195\188ber (" .. NUM .. ") sek")
+      if percent then break end
+      duration, percent = match(t, "(" .. NUM .. ") sek%.? lang pro sekunde (" .. NUM .. ")%s*%% " .. of)
+      if percent then interval, fills = 1, true; break end
+      duration, interval, percent = match(t, "(" .. NUM .. ") sek%.? lang alle (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% " .. of)
+      if percent then
+        if find(t, "sitzen", 1, true) then fills = true end
+        break
+      end
     end
+  end
+  if not percent then
+    duration, percent = match(t, "regeneriert im verlauf von (" .. NUM .. ") sek%.? (" .. NUM .. ")%s*%% eurer maximalen gesundheit")
   end
   percent = match(t, "stellt sofort (" .. NUM .. ")%s*%% gesundheit wieder her")
     or match(t, "stellt sofort (" .. NUM .. ")%s*%% eurer maximalen gesundheit wieder her")
     or percent
-  return percent, duration, interval, manaPercent
+  return percent, duration, interval, manaPercent, fills
 end
 
 -- A drink's share of maximum mana: percent, duration, interval (per tick when stated).

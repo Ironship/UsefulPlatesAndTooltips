@@ -2066,14 +2066,7 @@ end
 
 local function collectPool(pool, out)
     if type(pool) ~= "table" then return end
-    local objects = type(pool.memberUnitFrames) == "table" and pool.memberUnitFrames
-        or type(pool.activeObjects) == "table" and pool.activeObjects
-    if objects then
-        for key, value in pairs(objects) do
-            local unit = type(value) == "table" and frameUnit(value)
-            if unit then ns._collectPoolEntry(out, value, unit) else ns._collectPoolEntry(out, key) end
-        end
-    elseif type(pool.EnumerateActive) == "function" then
+    if type(pool.EnumerateActive) == "function" then
         local ok, iter, state, seed = pcall(pool.EnumerateActive, pool)
         if ok and type(iter) == "function" then
             local guard = 0
@@ -2081,6 +2074,15 @@ local function collectPool(pool, out)
                 guard = guard + 1
                 if guard > 400 then break end
                 ns._collectPoolEntry(out, candidate)
+            end
+        end
+    end
+    for _, key in ipairs({ "memberUnitFrames", "activeObjects", "flowFrames" }) do
+        local objects = pool[key]
+        if type(objects) == "table" then
+            for k, v in pairs(objects) do
+                local unit = type(v) == "table" and frameUnit(v)
+                if unit then ns._collectPoolEntry(out, v, unit) else ns._collectPoolEntry(out, k) end
             end
         end
     end
@@ -2111,9 +2113,34 @@ local function collectFrameOverlays(now)
             out[#out + 1] = { unit = "party" .. i, bar = partyBar, host = frame or partyBar }
         end
     end
-    collectPool(_G.PartyFrame and _G.PartyFrame.PartyMemberFramePool, out)
+    local pf = _G.PartyFrame
+    if type(pf) == "table" then
+        collectPool(pf.PartyMemberFramePool, out)
+        for i = 1, 4 do
+            local m = pf["MemberFrame" .. i]
+            if type(m) == "table" and read(m.IsVisible, m) ~= false then ns._collectPoolEntry(out, m) end
+        end
+    end
     collectPool(_G.CompactPartyFrame, out)
+    for i = 1, 5 do
+        local f = _G["CompactPartyFrameMember" .. i]
+        if type(f) == "table" and read(f.IsVisible, f) ~= false then ns._collectPoolEntry(out, f) end
+    end
     collectPool(_G.CompactRaidFrameContainer, out)
+    if type(_G.CompactRaidFrame1) == "table" then
+        for i = 1, 40 do
+            local f = _G["CompactRaidFrame" .. i]
+            if type(f) == "table" and read(f.IsVisible, f) ~= false then ns._collectPoolEntry(out, f) end
+        end
+    end
+    for g = 1, 8 do
+        if type(_G["CompactRaidGroup" .. g]) == "table" or type(_G["CompactRaidGroup" .. g .. "Member1"]) == "table" then
+            for i = 1, 5 do
+                local f = _G["CompactRaidGroup" .. g .. "Member" .. i]
+                if type(f) == "table" and read(f.IsVisible, f) ~= false then ns._collectPoolEntry(out, f) end
+            end
+        end
+    end
 
     if BIT.Plate and BIT.Plate.CollectGroupFrames then
         for _, entry in ipairs(BIT.Plate.CollectGroupFrames()) do
@@ -2122,6 +2149,16 @@ local function collectFrameOverlays(now)
             end
         end
     end
+    local seenBars, writeIdx = {}, 0
+    for i = 1, #out do
+        local entry = out[i]
+        if entry.bar and not seenBars[entry.bar] then
+            seenBars[entry.bar] = true
+            writeIdx = writeIdx + 1
+            out[writeIdx] = entry
+        end
+    end
+    for i = #out, writeIdx + 1, -1 do out[i] = nil end
     return out
 end
 
@@ -2491,7 +2528,14 @@ local seenPlates = {}
 local function findTargetPlate(unit)
     if not (C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function") then return nil end
     local plate = read(C_NamePlate.GetNamePlateForUnit, unit)
-    if type(plate) == "table" then return plate end
+    if type(plate) == "table" then
+        local token = (type(unit) == "string" and unit:match("^nameplate%d+$")) and unit or nil
+        if not token then
+            local raw = read(function() return plate.namePlateUnitToken end)
+            if type(raw) == "string" and raw:match("^nameplate%d+$") then token = raw end
+        end
+        return plate, token
+    end
     local cast = shownCast()
     if not cast then return nil end
     local visible = BIT.Plate and BIT.Plate.VisibleUnits
@@ -2501,7 +2545,7 @@ local function findTargetPlate(unit)
                 local key = unitKey(token)
                 if key and key == cast.key then
                     plate = read(C_NamePlate.GetNamePlateForUnit, token)
-                    if type(plate) == "table" then return plate end
+                    if type(plate) == "table" then return plate, token end
                 end
             end
         end
@@ -2512,7 +2556,7 @@ local function findTargetPlate(unit)
                 local key = unitKey(token)
                 if key and key == cast.key then
                     plate = read(C_NamePlate.GetNamePlateForUnit, token)
-                    if type(plate) == "table" then return plate end
+                    if type(plate) == "table" then return plate, token end
                 end
             end
         end
@@ -2539,12 +2583,13 @@ local function refreshPlates(now, unit)
     elseif settings.showNameplates and settings.nameplateMode ~= "off"
         and cast and not cast.landedAt
         and unit and not targetKnownDead(unit) then
-        local plate = findTargetPlate(unit)
+        local plate, plateToken = findTargetPlate(unit)
         if plate then
             local forbidden = read(plate.IsForbidden, plate)
             if not forbidden then
                 seenPlates[plate] = true
-                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate)
+                local plateUnit = plateToken or unit
+                local healthBar = BIT.Plate and BIT.Plate.HealthBar and BIT.Plate.HealthBar(plate, plateUnit)
                 local dotLethal = (BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
                     and BIT.Plate.DotKillDamage(unit, true) or 0
                 local state = ns._plateState
@@ -2557,7 +2602,7 @@ local function refreshPlates(now, unit)
                 -- Platynator's fixed target display (DoesItDie 6101b81): the same cast marker and kill icon there too.
                 if BIT.Plate and BIT.Plate.TargetDisplayBar then
                     local targetHost = BIT.Plate.TargetDisplayHost and BIT.Plate.TargetDisplayHost()
-                    local displayBar = targetHost and BIT.Plate.TargetDisplayBar(plate)
+                    local displayBar = targetHost and BIT.Plate.TargetDisplayBar(plate, plateUnit)
                     if displayBar then
                         seenPlates[targetHost] = true
                         drawPlate(widgetsFor(targetHost, displayBar), cast.prediction.value, UnitHealthMax(unit),
