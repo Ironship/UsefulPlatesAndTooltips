@@ -680,6 +680,26 @@ local function listFor(unit)
     return existing, unit
 end
 
+-- Keep the last readable Spirit when combat hides unit stats.
+local lastSpirit = 0
+local function playerSpirit()
+    local _, spirit = ask(UnitStat, "player", 5)
+    if plainPositive(spirit) then lastSpirit = spirit end
+    return lastSpirit
+end
+
+local rejuvenation, regrowth
+local function bloomHealing(family)
+    if not BIT.PlayerClass or BIT.PlayerClass() ~= "DRUID" or BIT.IsRetail() then return 0 end
+    -- HoT families use the localized spell name across all ranks.
+    local name = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
+    rejuvenation = rejuvenation or ask(name, 774)
+    regrowth = regrowth or ask(name, 8936)
+    if family ~= rejuvenation and family ~= regrowth then return 0 end
+    local rank = ask(BIT.TalentMods and BIT.TalentMods.RankProvider, 1328621, "Bloom")
+    return plainPositive(rank) and playerSpirit() or 0
+end
+
 -- The healing still to come from your own heals over time on this unit's frame, over the next
 -- `horizon` seconds of each effect (math.huge: all that is left of it, so a fresh Rejuvenation is
 -- its whole total and the figure runs down as the ticks land); nil when there is none. On the player's
@@ -698,7 +718,13 @@ function Hots.AmountFor(unit, horizon)
             list[family] = nil
         elseif hot.total then
             local shown = hot.consumable and db.showFood ~= false or (not hot.consumable and db.showHots ~= false)
-            if shown then sum = sum + hot.total * math.min(left, horizon) / hot.duration end
+            if shown then
+                sum = sum + hot.total * math.min(left, horizon) / hot.duration
+                -- Bloom lands in full at expiry, independently of the remaining ticks.
+                if db.showBloom ~= false and not hot.consumable and left <= horizon then
+                    sum = sum + bloomHealing(family)
+                end
+            end
         end
     end
     if next(list) == nil then dropActiveList(list) end
@@ -897,6 +923,7 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
         or event == "PLAYER_REGEN_ENABLED" then
+        if BIT.PlayerClass and BIT.PlayerClass() == "DRUID" and not BIT.IsRetail() then playerSpirit() end
         clearEstimateMemo()
         if event == "PLAYER_REGEN_ENABLED" then
             for u in pairs(auraCache) do dirtyAuras[u] = true end
