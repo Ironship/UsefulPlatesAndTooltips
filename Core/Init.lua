@@ -298,9 +298,27 @@ local function createKillIcon(parent, name, pulseOpts)
     pulse:SetLooping("BOUNCE")
     pulseAlpha = pulse:CreateAnimation("Alpha")
     pulseAlpha:SetFromAlpha(pulseOpts.fromAlpha or 1)
-    pulseAlpha:SetToAlpha(pulseOpts.toAlpha or 0.45)
+    pulseAlpha:SetToAlpha(pulseOpts.toAlpha or 0.68)
     pulseAlpha:SetDuration(pulseOpts.duration or 0.7)
     if pulseOpts.smoothing then pulseAlpha:SetSmoothing(pulseOpts.smoothing) end
+    -- Crisp 2D breathing pulse (scales 0.88..1.00 + gentle 0.9 px float so even 20 px icons stay inside the clipped window).
+    local okS, scaleAnim = pcall(pulse.CreateAnimation, pulse, "Scale")
+    if okS and type(scaleAnim) == "table" then
+      if type(scaleAnim.SetScaleFrom) == "function" and type(scaleAnim.SetScaleTo) == "function" then
+        pcall(scaleAnim.SetScaleFrom, scaleAnim, 1, 1)
+        pcall(scaleAnim.SetScaleTo, scaleAnim, 0.88, 0.88)
+      elseif type(scaleAnim.SetScale) == "function" then
+        pcall(scaleAnim.SetScale, scaleAnim, 0.88, 0.88)
+      end
+      if type(scaleAnim.SetDuration) == "function" then pcall(scaleAnim.SetDuration, scaleAnim, pulseOpts.duration or 0.7) end
+      if pulseOpts.smoothing and type(scaleAnim.SetSmoothing) == "function" then pcall(scaleAnim.SetSmoothing, scaleAnim, pulseOpts.smoothing) end
+    end
+    local okT, bobAnim = pcall(pulse.CreateAnimation, pulse, "Translation")
+    if okT and type(bobAnim) == "table" and type(bobAnim.SetOffset) == "function" then
+      pcall(bobAnim.SetOffset, bobAnim, 0, 0.9)
+      if type(bobAnim.SetDuration) == "function" then pcall(bobAnim.SetDuration, bobAnim, pulseOpts.duration or 0.7) end
+      if pulseOpts.smoothing and type(bobAnim.SetSmoothing) == "function" then pcall(bobAnim.SetSmoothing, bobAnim, pulseOpts.smoothing) end
+    end
   end
   return window, bar, icon, pulse, pulseAlpha
 end
@@ -586,6 +604,7 @@ local function readProfileView(root, name)
       appearance = type(root.appearance) == "table" and root.appearance or nil,
       frames = type(root.frames) == "table" and root.frames or nil,
       artStyle = type(root.artStyle) == "string" and root.artStyle or nil,
+      globalPreset = type(root.globalPreset) == "string" and root.globalPreset or nil,
       ported = ported,
     }
   end
@@ -598,6 +617,7 @@ local function writeProfileData(root, name, data)
     root.appearance = data.appearance
     root.frames = data.frames
     root.artStyle = type(data.artStyle) == "string" and data.artStyle or nil
+    root.globalPreset = type(data.globalPreset) == "string" and data.globalPreset or nil
     for modName, globalName in pairs(PORTED_LEGACY) do
       local tbl = type(data.ported) == "table" and data.ported[modName] or nil
       _G[globalName] = type(tbl) == "table" and tbl or {}
@@ -668,6 +688,7 @@ local function cloneProfileSettings(src, keepFrom)
     if type(src.appearance) == "table" then dst.appearance = deepCopy(src.appearance) end
     if type(src.frames) == "table" then dst.frames = deepCopy(src.frames) end
     if type(src.artStyle) == "string" then dst.artStyle = src.artStyle end
+    if type(src.globalPreset) == "string" then dst.globalPreset = src.globalPreset end
     if type(src.ported) == "table" then
       for modName, modTbl in pairs(src.ported) do
         if type(modTbl) == "table" then

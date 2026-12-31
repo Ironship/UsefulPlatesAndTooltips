@@ -470,10 +470,15 @@ local function reanchorHunterHud()
     return true
 end
 
-local function hideUnseatedHud()
-    hud:Hide()
+local function hideHud()
+    if hud then
+        if hud.hunterFx then hud.hunterFx:SetEnabled(false) end
+        hud:Hide()
+    end
     lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = nil, nil, nil
 end
+
+local hideUnseatedHud = hideHud
 
 local function buildScene(parent)
     local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
@@ -509,6 +514,15 @@ local function buildScene(parent)
     meleeIcon:Hide()
     frame.meleeIcon = meleeIcon
     frame:SetSize(238, 64)
+    if type(frame.HookScript) == "function" then
+        frame:HookScript("OnHide", function(self)
+            if self.hunterFx then self.hunterFx:SetEnabled(false) end
+        end)
+        frame:HookScript("OnShow", function(self)
+            -- Restore FX after transient ancestor hides (Alt+Z, cinematics, nameplate host re-show) without waiting for band change.
+            if self.hunterFx and self._wantHunterFx then self.hunterFx:SetEnabled(true) end
+        end)
+    end
     return frame
 end
 
@@ -535,6 +549,8 @@ local function renderScene(frame, style, bandName, scatter, scatterInRange)
     if type(frame) ~= "table" then return end
     local show = bandName ~= nil and bandName ~= "OOR"
     if not show then
+        frame._wantHunterFx = false
+        if frame.hunterFx then frame.hunterFx:SetEnabled(false) end
         frame:Hide()
         if frame.deadIcon then frame.deadIcon:Hide() end
         if frame.meleeIcon then frame.meleeIcon:Hide() end
@@ -625,6 +641,24 @@ local function renderScene(frame, style, bandName, scatter, scatterInRange)
                 end
             end
             frame.rail:SetSize(dotTotal * step - gap, outer)
+        elseif style.shape == "diamond" then
+            frame.rail:SetShown(true)
+            local thick = math.max(1, style.thickness * style.scale)
+            local gap = math.max(0, style.gap * style.scale)
+            local step = thick + gap
+            local segTotal = effectiveSlots()
+            for i = 1, SLOT_COUNT do
+                local slot = frame.slots[i]
+                if i <= segTotal then
+                    slot:SetShown(true)
+                    slot:ClearAllPoints()
+                    slot:SetPoint("TOPLEFT", frame.rail, "TOPLEFT", (i - 1) * step, 0)
+                    BIT.Style.RenderMarkers(slot, style, i <= active and 1 or 0, 1, slotRole(i, scatter))
+                else
+                    slot:SetShown(false)
+                end
+            end
+            frame.rail:SetSize(segTotal * step - gap, thick)
         else
             frame.rail:SetShown(true)
             local thick = math.max(1, style.thickness * style.scale)
@@ -686,6 +720,27 @@ local function renderScene(frame, style, bandName, scatter, scatterInRange)
             frame.labelAboveHeight = 0
             frame.zone:SetPoint("BOTTOM", markers, "TOP", 0, 0)
             frame:SetSize(markersW, markersH)
+        end
+    end
+    if BIT.BarFX and type(BIT.BarFX.AttachHunterFX) == "function" then
+        local animOn = type(style) == "table" and style.reducedMotion ~= true
+        frame._wantHunterFx = animOn
+        if animOn and not frame.hunterFx then
+            frame.hunterFx = BIT.BarFX.AttachHunterFX(frame, { levelOffset = 4 })
+        end
+        if frame.hunterFx then
+            local role = (scatter and active == SCATTER_SLOT) and "bad" or zoneRole(bandName)
+            local cols = type(style) == "table" and type(style.colors) == "table" and style.colors or nil
+            local col = cols and cols[role] or nil
+            local r, g, b = col and col[1] or 1, col and col[2] or 0.85, col and col[3] or 0.3
+            local op = (type(style) == "table" and type(style.opacity) == "number") and style.opacity or 1
+            if frame.hunterFx.frame and type(frame.hunterFx.frame.SetAlpha) == "function" then
+                frame.hunterFx.frame:SetAlpha(op)
+            end
+            frame.hunterFx:SetEnabled(animOn)
+            if animOn then
+                frame.hunterFx:SetState(bandName, style.shape, active, effectiveSlots(), scatter, r, g, b)
+            end
         end
     end
 end
@@ -819,9 +874,8 @@ local function updateDisplay(_, dt)
         acquiringTarget, acquisitionTime = true, 0
         acquisitionBand, acquisitionSamples = nil, 0
         band = nil
-        -- Hiding clears the drawn-band cache, so the next reading of the same band shows again.
-        lastRenderedBand, lastRenderedScatter = nil, nil
-        hud:Hide()
+        -- Hiding clears the drawn-band cache and stops hunterFx so the next reading shows cleanly.
+        hideHud()
     end
     local measuredBand = preview and "PREVIEW" or currentBand()
     if acquiringTarget and not preview then
@@ -835,16 +889,14 @@ local function updateDisplay(_, dt)
         end
         if not measuredBand or measuredBand == "OOR"
             or acquisitionTime < 0.08 or acquisitionSamples < 2 then
-            lastRenderedBand, lastRenderedScatter = nil, nil
-            hud:Hide()
+            hideHud()
             return
         end
         acquiringTarget = false
     end
     band = measuredBand
     if band == nil or band == "OOR" then
-        lastRenderedBand, lastRenderedScatter = nil, nil
-        hud:Hide()
+        hideHud()
         return
     end
     local scatter, scatterRange = updateScatterFlag(band)
@@ -898,8 +950,7 @@ local function setPreview(value)
         hud:Show()
     else
         band = nil
-        lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = nil, nil, nil
-        hud:Hide()
+        hideHud()
     end
 end
 
@@ -951,8 +1002,7 @@ local function start()
     driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
     driver:SetScript("OnEvent", function(_, event, unit)
         if event == "PLAYER_TARGET_CHANGED" then
-            hud:Hide()
-            lastRenderedBand, lastRenderedScatter, lastRenderedScatterRange = nil, nil, nil
+            hideHud()
             targetSelectionChanged = true
             acquiringTarget, acquisitionTime = true, 0
             acquisitionBand, acquisitionSamples = nil, 0

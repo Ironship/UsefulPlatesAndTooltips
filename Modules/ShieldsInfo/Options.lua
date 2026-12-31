@@ -199,11 +199,13 @@ end
 -- Presets and tabs
 ---------------------------------------------------------------------------------------------
 
--- The presets write only the fill art and its translucency (plain style numbers), never the
--- frame switches, so a preset cannot turn a frame off.
+-- The presets write look, number and animation keys from Core/Presets.lua (never frame switches).
 local function applyPreset(preset)
-  for k, v in pairs(preset.values) do M.settings[k] = v end
+  local vals = (BIT.Presets and type(BIT.Presets.ModuleValues) == "function" and BIT.Presets.ModuleValues(preset.id, "ShieldsInfo"))
+    or preset.values
+  for k, v in pairs(vals) do M.settings[k] = v end
   styleChanged()
+  applyLiveSwitch()
 end
 
 local resetButton, subTabs
@@ -288,6 +290,16 @@ local function buildLivePreview(pane)
   scene.overlay = CreateFrame("StatusBar", nil, scene)
   scene.overlay:SetMinMaxValues(0, 100)
   scene.overlay:SetValue(clampPercent(preview.absorb))
+  scene:HookScript("OnHide", function()
+    if scene.particlesFx then
+      if scene.particlesFx.Stop then scene.particlesFx:Stop() else scene.particlesFx:SetEnabled(false) end
+    end
+    if scene.soulFx then scene.soulFx:SetPreviewCycle(false) end
+  end)
+  scene:HookScript("OnShow", function()
+    if refreshControls then refreshControls() end
+    if refreshPreview then refreshPreview() end
+  end)
 
   -- The frame switch: which of the module's frames the mock stands for.
   local which = BIT.Looks.TryItHeader(pane, scene, 0, -12, "FRAME")
@@ -323,9 +335,11 @@ local function buildLivePreview(pane)
   -- TRY IT: the preview's own numbers, in % of the sample bar. Plain sample percentages --
   -- the live overlays read the real absorb in combat, and no reading is taken here.
   local tryIt = BIT.Looks.TryItHeader(pane, switch, 0, -12)
+  local simulate
   local health = sliderRow(pane, "Bar health", 0, 100, 1,
     function() return preview.health end,
     function(value)
+      if simulate and simulate.Stop then simulate:Stop() end
       preview.health = value
       refreshPreview()
     end,
@@ -336,6 +350,7 @@ local function buildLivePreview(pane)
   local absorb = sliderRow(pane, "Shield absorb", 0, 100, 1,
     function() return preview.absorb end,
     function(value)
+      if simulate and simulate.Stop then simulate:Stop() end
       preview.absorb = value
       refreshPreview()
     end,
@@ -346,11 +361,17 @@ local function buildLivePreview(pane)
   M._previewRows = { health = health, absorb = absorb }
 
   -- SIMULATE: hits land on the shield, which takes them first, then the health; the shield breaks.
-  local saved
-  local simulate = BIT.Looks.Simulate(pane, absorb, {
+  local saved, simHits, simShattered
+  simulate = BIT.Looks.Simulate(pane, absorb, {
     x = 6, y = -8, length = 8,
     text = "Three hits land: the shield takes them first, then the health, and the shield breaks.",
-    start = function() saved = { health = preview.health, absorb = preview.absorb } end,
+    start = function()
+      saved = { health = preview.health, absorb = preview.absorb }
+      simHits, simShattered = 0, false
+      if preview.frame == "player" and scene.soulFx and M.settings and M.settings.weakenedSoul then
+        scene.soulFx:SetPreviewCycle(true)
+      end
+    end,
     frame = function(t)
       local hits = (t >= 1 and 1 or 0) + (t >= 2.5 and 1 or 0) + (t >= 4 and 1 or 0)
       local damage = hits * 15
@@ -358,9 +379,25 @@ local function buildLivePreview(pane)
       preview.health = math.max(0, 70 - math.max(0, damage - 40))
       refreshControls()
       if refreshPreview then refreshPreview() end
+      if hits > simHits then
+        simHits = hits
+        local s = M.settings or DEFAULTS
+        local frameKey = preview.frame == "nameplate" and "nameplates" or preview.frame
+        if s[frameKey] ~= false and scene.particlesFx and s.shieldFx then
+          if preview.absorb <= 0 and not simShattered then
+            simShattered = true
+            scene.particlesFx:TriggerShatter()
+          else
+            scene.particlesFx:TriggerAbsorb()
+          end
+        end
+      end
     end,
     finish = function()
       if saved then preview.health, preview.absorb = saved.health, saved.absorb end
+      if scene.soulFx and (preview.frame ~= "player" or not (M.settings and M.settings.weakenedSoul)) then
+        scene.soulFx:SetPreviewCycle(false)
+      end
       refreshControls()
       if refreshPreview then refreshPreview() end
     end,
@@ -398,6 +435,37 @@ local function buildLivePreview(pane)
       -- The sample number, on the frames that get one in the game (the sample bar holds 1000).
       paintNumber(scene, scene.overlay, kit.bar, math.floor(clampPercent(preview.absorb) * 10 + 0.5),
         enabled and s.showNumber and (m.id == "player" or m.id == "target") or false)
+      if BIT.BarFX then
+        local sceneVisible = type(scene.IsVisible) ~= "function" or scene:IsVisible() == true
+        if not sceneVisible then
+          if scene.particlesFx then
+            if scene.particlesFx.Stop then scene.particlesFx:Stop() else scene.particlesFx:SetEnabled(false) end
+          end
+          if scene.soulFx then scene.soulFx:SetPreviewCycle(false) end
+          return
+        end
+        local fillTex = scene.overlay:GetStatusBarTexture()
+        local hasAbsorb = enabled and clampPercent(preview.absorb) > 0
+        if s.shieldFx and fillTex then
+          local maskTarget = m.id ~= "nameplate" and kit.bar or false
+          if not scene.particlesFx then
+            scene.particlesFx = BIT.BarFX.AttachParticles(kit.bar, { barHost = kit.bar, maskBar = maskTarget or nil, anchorTex = fillTex, direction = "right", style = "shield", levelOffset = 4, preview = true })
+          end
+          scene.particlesFx:SetHost(kit.bar, nil, kit.bar, nil, maskTarget)
+          scene.particlesFx:SetAnchor(fillTex, "right")
+          scene.particlesFx:SetEnabled(hasAbsorb)
+        elseif scene.particlesFx then
+          scene.particlesFx:SetEnabled(false)
+        end
+        if s.weakenedSoul and m.id == "player" then
+          if not scene.soulFx then
+            scene.soulFx = BIT.BarFX.AttachWeakenedSoul(kit.bar, { preview = true, levelOffset = 5 })
+          end
+          if not scene.soulFx.previewCycle then scene.soulFx:SetPreviewCycle(true) end
+        elseif scene.soulFx then
+          scene.soulFx:SetPreviewCycle(false)
+        end
+      end
     end)
   end
 end
@@ -485,6 +553,19 @@ local function buildTabs(area)
   local color = absorbColorRow(fill.inner, "Absorb color")
   fill:add(color, ROW_HEIGHT)
   M._colorButton = color.widget
+  local primaryShieldOn = function(s)
+    return s.player ~= false or s.target ~= false or s.focus ~= false or s.party ~= false or s.nameplates ~= false
+  end
+  local playerShieldOn = function(s) return s.player ~= false end
+  fill:header("ANIMATIONS")
+  fill:add(checkbox(fill.inner, "shieldFx", "Absorb spark flash & glass shatter", {
+    enabledIf = primaryShieldOn,
+    tooltip = "Flashes the rim with sparks when the shield absorbs a hit and shatters into glass shards when it breaks (player, target, focus, party and nameplates).",
+  }), ROW_HEIGHT, "shieldFx")
+  fill:add(checkbox(fill.inner, "weakenedSoul", "Weakened Soul 15s recovery (priests)", {
+    enabledIf = playerShieldOn,
+    tooltip = "Priests only: an ashen-to-gold 15-second recovery on your health bar after Power Word: Shield, flashing when you can be shielded again.",
+  }), ROW_HEIGHT, "weakenedSoul")
   -- The colour is a style write, so the tab's reset puts it back to no override.
   fill.resetExtra = function()
     if type(BIT.Style) == "table" and type(BIT.Style.RemoveColor) == "function" then
@@ -501,8 +582,8 @@ local function buildTabs(area)
   note:SetPoint("TOPLEFT", effects.inner, "TOPLEFT", 0, 0)
   note:SetWidth(460)
   note:SetJustifyH("LEFT")
-  note:SetText(BIT.L("Extra shield effects land here later. The shared appearance editor below "
-    .. "paints the overlay's colour, opacity and text."))
+  note:SetText(BIT.L("Shield fill style and animations are on the Fill tab. The shared appearance editor below "
+    .. "paints the overlay's color, opacity and font."))
   effects.y = effects.y + 34
   if type(BIT.UI) == "table" and type(BIT.UI.Appearance) == "function" then
     local caps = { roles = CAPABILITIES.roles, shapes = false, geometry = false, border = false,
@@ -540,7 +621,7 @@ local function buildContent(parent)
   presetButton:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(BIT.L("Look presets"), 1, 0.82, 0)
-    GameTooltip:AddLine(BIT.L("Only the fill style and its opacity change; your frame switches stay."), nil, nil, nil, true)
+    GameTooltip:AddLine(BIT.L("Updates fill style, opacity, absorb number and shield animations; your frame switches stay."), nil, nil, nil, true)
     GameTooltip:Show()
   end)
   presetButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -559,6 +640,9 @@ local function buildContent(parent)
   -- Style writes made elsewhere (the OFF-page editor, the shared scope) repaint the preview too.
   if type(BIT.Style) == "table" and type(BIT.Style.Subscribe) == "function" then
     pcall(BIT.Style.Subscribe, "ShieldsInfo", function() pcall(changed) end)
+  end
+  if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+    BIT.Presets.Subscribe(function() pcall(changed) end)
   end
 
   selectTab(tabs[1])

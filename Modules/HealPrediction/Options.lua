@@ -53,11 +53,20 @@ end
 
 -- Rows that only mean something while another switch is in a state: they dim otherwise, by setting key. The client's
 -- total (All healers) leaves no room for the other healers' band, and the heal-over-time rows need the HoT overlay.
+local function playerOn() return value("player") ~= false end
 local function othersOn() return not value("allHealers") and value("showOthers") ~= false end
 local function hotsOn() return value("showHots") ~= false end
-local function overTimeOn() return value("showHots") ~= false or value("showFood") ~= false or value("showDrink") ~= false end
+local function overTimeOn()
+    return value("showHots") ~= false or (playerOn() and (value("showFood") ~= false or value("showDrink") ~= false))
+end
 local function overhealOn() return value("overheal") == true end
-local function playerOn() return value("player") ~= false end
+local function primaryHealOn()
+    return value("player") ~= false or value("target") ~= false or value("focus") ~= false
+        or value("party") ~= false or value("nameplates") ~= false
+end
+local function hotParticlesOn()
+    return primaryHealOn() and (value("showHots") ~= false or (playerOn() and (value("showFood") ~= false or value("showDrink") ~= false)))
+end
 local function textOn() return value("showText") ~= false end
 
 local WHEN = {
@@ -65,6 +74,7 @@ local WHEN = {
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
     hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
     showFood = playerOn, showDrink = playerOn,
+    particlesFx = hotParticlesOn,
     textPosition = textOn, textColor = textOn, textSize = textOn,
     overColor = overhealOn, overOpacity = overhealOn,
 }
@@ -196,6 +206,11 @@ local function buildSettings(parent)
         "The color of the overheal drawn past the bar's far end."), y)
     y = place(sliderRow(parent, "Overheal opacity", "overOpacity", 0, 100, 5, nil,
         "How strongly the overheal past the bar's far end covers what is behind it."), y)
+    y = section(parent, y, "ANIMATIONS")
+    y = place(checkRow(parent, "Heal-over-time particles", "particlesFx",
+        "Only while healing actually ticks on you: golden sparks for Holy heals over time, leaves for Nature ones, "
+        .. "pluses for a bandage and motes while eating, with one burst as a heal over time lands. A heal still "
+        .. "being cast and other healers' share never throw particles."), y)
     y = section(parent, y, "DIAGNOSTICS")
     y = place(buttonRow(parent, "What the client says", "Print", function()
         ns.Probe()
@@ -324,6 +339,12 @@ local function buildPreview(pane)
     end
 
     local function redraw()
+        if type(pane.IsVisible) == "function" and pane:IsVisible() == false then
+            for _, kit in pairs(kits) do
+                if ns.HideSample then ns.HideSample(kit.bar) end
+            end
+            return
+        end
         mock.bar:SetValue(state.health)
         if mock.healthPercent then mock.healthPercent:SetText(string.format("%d%%", math.floor(state.health + 0.5))) end
         if mock.healthValue then
@@ -451,6 +472,13 @@ local function buildPreview(pane)
     pane.healthSlider = healthSlider
     pane.healSlider = healSlider
     pane.Refresh = redraw
+    pane:HookScript("OnHide", function()
+        for _, kit in pairs(kits) do ns.HideSample(kit.bar) end
+    end)
+    pane:HookScript("OnShow", function()
+        refreshControls()
+        redraw()
+    end)
     redraw()
 end
 
@@ -463,6 +491,27 @@ end
 -- The tab
 ---------------------------------------------------------------------------------------------
 
+local PRESETS = {
+    { id = "minimal", label = "Minimal", values = {
+        fillTexture = "flat", otherTexture = "flat", hotTexture = "flat",
+        fillOpacity = 40, otherOpacity = 30, hotOpacity = 35,
+        overheal = false, overOpacity = 50, showText = false,
+        particlesFx = false,
+    } },
+    { id = "classic", label = "Classic", values = {
+        fillTexture = "smooth", otherTexture = "smooth", hotTexture = "smooth",
+        fillOpacity = 55, otherOpacity = 40, hotOpacity = 40,
+        overheal = false, overOpacity = 70, showText = true, textPosition = "outside", textSize = 10,
+        particlesFx = false,
+    } },
+    { id = "juicy", label = "Juicy", values = {
+        fillTexture = "fx_caustics", otherTexture = "fx_caustics", hotTexture = "fx_caustics",
+        fillOpacity = 65, otherOpacity = 45, hotOpacity = 50,
+        overheal = false, overOpacity = 75, showText = true, textPosition = "outside", textSize = 10,
+        particlesFx = true,
+    } },
+}
+
 if BIT.RegisterTab then
     BIT.RegisterTab("HealPrediction", {
         title = "Heal prediction",
@@ -473,8 +522,26 @@ if BIT.RegisterTab then
             if window == parent then return end
             window = parent
             controls = {}
+            local anchor = CreateFrame("Frame", nil, parent)
+            anchor:SetSize(1, 22)
+            anchor:SetPoint("TOPRIGHT", -10, -8)
+            local presetButton = BIT.Looks.PresetButton(parent, PRESETS, function(preset)
+                local vals = (BIT.Presets and type(BIT.Presets.ModuleValues) == "function"
+                    and BIT.Presets.ModuleValues(preset.id, "HealPrediction")) or preset.values
+                for key, val in pairs(vals) do db()[key] = val end
+                changed()
+            end)
+            presetButton:SetPoint("RIGHT", anchor, "LEFT", -8, 0)
+            local presetLabel = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            presetLabel:SetPoint("RIGHT", presetButton, "LEFT", -8, 0)
+            presetLabel:SetText(BIT.L("Heals"))
             BIT.UI.TabSummary(parent, BIT.L("The client already knows how much healing is coming (UnitGetIncomingHeals). "
-                .. "This module redraws direct heals and adds estimates for your own heals over time."))
+                .. "This module redraws direct heals and adds estimates for your own heals over time."), presetLabel)
+            if BIT.Presets and BIT.Presets.Subscribe then
+                BIT.Presets.Subscribe(function()
+                    if window and window:IsVisible() then changed() else refreshControls() end
+                end)
+            end
             local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH, { paneBackdrop = false, divider = false })
             buildPreview(pane)
             panel = pane

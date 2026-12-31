@@ -115,8 +115,10 @@ function Addon.PaintCircleDot(dot, style, i, n, full)
     dotColorInto(fullColorScratch, style, 1, 1, true))
 end
 
-local row -- the frame holding the dots
+local rowClip, gateBar, row, dotFx -- clipped gate hides empty row at 0 points (even when count is secret)
+local CLIP_PAD = 28
 local dots = {}
+local lastPlainCount = nil
 
 local isSecret = BIT.IsSecret
 local ask = BIT.TryCall
@@ -161,7 +163,8 @@ local function state()
   if not isSecret(count) and count == nil then return nil end
   -- a maximum of 0 is a spec or form without this bar (a Retail Fire mage has no Arcane Charges)
   if type(maximum) ~= "number" or maximum <= 0 then return nil end
-  return math.min(maximum, MAX_DOTS), count
+  local readable = (not isSecret(current) and type(current) == "number") and current or nil
+  return math.min(maximum, MAX_DOTS), count, readable
 end
 
 local newCircle = BIT.Orbs.Create
@@ -192,7 +195,17 @@ local function layout(n)
   if size ~= size then size = 14 end
   if size < 8 then size = 8 elseif size > 24 then size = 24 end
   local gap = math.max(2, math.floor(size / 4))
-  row:SetSize(n * size + (n - 1) * gap, size)
+  local rowW = n * size + (n - 1) * gap
+  row:SetSize(rowW, size)
+  if rowClip and gateBar then
+    local clipW = rowW + 2 * CLIP_PAD
+    local clipH = size + 2 * CLIP_PAD
+    rowClip:SetSize(clipW, clipH)
+    local shift = clipW + 80
+    gateBar:ClearAllPoints()
+    gateBar:SetSize(shift, 4)
+    gateBar:SetPoint("LEFT", rowClip, "LEFT", -shift, 0)
+  end
   for i = 1, MAX_DOTS do
     local dot = dots[i] or (i <= n and makeDot(i)) or nil
     if dot then
@@ -210,17 +223,22 @@ local function layout(n)
 end
 
 local function hide()
-  if not row then return end
-  row:Hide()
-  if row:GetParent() ~= UIParent then row:SetParent(UIParent) end
-  row._host, row._bar = nil, nil
+  if dotFx then dotFx:SetEnabled(false) end
+  lastPlainCount = nil
+  if gateBar then pcall(gateBar.SetValue, gateBar, 0) end
+  if not rowClip then return end
+  rowClip:Hide()
+  if rowClip:GetParent() ~= UIParent then rowClip:SetParent(UIParent) end
+  rowClip._host, rowClip._bar, rowClip._plate = nil, nil, nil
 end
 
 function Addon.RefreshDots()
-  if not (row and Addon.db) then return end
+  if not (rowClip and row and Addon.db) then return end
   if not (Addon.db.enabled and Addon.db.dots) then return hide() end -- /rding off hides them too
-  local n, count = state()
-  local plate = n and targetPlate()
+  local n, count, readable = state()
+  -- No points on the target -> hide empty circles completely (when readable; secret 0 is clipped natively by gateBar).
+  if not n or (not isSecret(count) and type(count) == "number" and count <= 0) then return hide() end
+  local plate = targetPlate()
   if not plate then return hide() end
   local healthBar = healthBarOf(plate)
   if not healthBar then return hide() end
@@ -228,21 +246,23 @@ function Addon.RefreshDots()
   local dotOffset = tonumber(Addon.db.dotOffset) or -52
   if dotOffset ~= dotOffset then dotOffset = -52 end
   if dotOffset < -140 then dotOffset = -140 elseif dotOffset > 80 then dotOffset = 80 end
-  if row._host ~= host then
-    row:SetParent(host)
-    row._host = host
-    row._bar = nil
+  if rowClip._host ~= host then
+    rowClip:SetParent(host)
+    rowClip._host = host
+    rowClip._bar = nil
   end
-  if row._bar ~= healthBar or row._offset ~= dotOffset then
-    row:ClearAllPoints()
-    row:SetPoint("TOP", healthBar, "BOTTOM", 0, -dotOffset)
-    row._bar, row._offset = healthBar, dotOffset
+  rowClip._plate = plate
+  if rowClip._bar ~= healthBar or rowClip._offset ~= dotOffset then
+    rowClip:ClearAllPoints()
+    rowClip:SetPoint("TOP", healthBar, "BOTTOM", 0, -dotOffset + CLIP_PAD)
+    rowClip._bar, rowClip._offset = healthBar, dotOffset
   end
   if row.shownFor ~= n or row.sizeFor ~= Addon.db.dotSize then
     layout(n)
     row.shownFor, row.sizeFor = n, Addon.db.dotSize
     row._n = nil
   end
+  if gateBar then pcall(gateBar.SetValue, gateBar, count) end
   -- The count stays a native SetValue input, plain or secret alike: full is decided only
   -- for a plain readable count, and a secret never reaches a comparison, arithmetic or
   -- string. At a secret maximum the native overlay above paints the green instead.
@@ -254,7 +274,12 @@ function Addon.RefreshDots()
       and count >= 1 and count <= n and count == math.floor(count) then
     newest = count
   end
-  local needPaint = row._n ~= n or row._full ~= full or row._styleRev ~= dotsStyleRev
+  local animOn = Addon.db.animateMarks == true and BIT.BarFX ~= nil
+  local plainCount = (not isSecret(count) and type(count) == "number") and count or readable
+  local wantFx = animOn and (plainCount == nil or plainCount > 0)
+  -- Disable DotFX BEFORE static repaint when toggling off so _resetDots() never overwrites the freshly painted glow.
+  if dotFx and not wantFx then dotFx:SetEnabled(false) end
+  local needPaint = row._n ~= n or row._full ~= full or row._styleRev ~= dotsStyleRev or row._animOn ~= animOn
   local needRange = row._n ~= n
   local op = opacityOf(style)
   if needPaint then dotColorInto(fullColorScratch, style, 1, 1, true) end
@@ -264,7 +289,7 @@ function Addon.RefreshDots()
       if needRange then dot.overlay:SetMinMaxValues(n - 1, n) end
       pcall(dot.overlay.SetValue, dot.overlay, count)
     end
-    if dot.glow ~= nil and type(dot.glow.SetShown) == "function" then
+    if dot.glow ~= nil and type(dot.glow.SetShown) == "function" and not wantFx then
       dot.glow:SetShown(i == newest)
     end
     if needPaint then
@@ -272,20 +297,45 @@ function Addon.RefreshDots()
     end
     pcall(dot.SetValue, dot, count)
   end
-  row._n, row._full, row._newest, row._styleRev = n, full, newest, dotsStyleRev
+  row._n, row._full, row._newest, row._styleRev, row._animOn = n, full, newest, dotsStyleRev, animOn
   row:Show()
+  rowClip:Show()
+  if BIT.BarFX and type(BIT.BarFX.AttachDotFX) == "function" then
+    if wantFx and not dotFx then
+      dotFx = BIT.BarFX.AttachDotFX(row, dots, { size = tonumber(Addon.db.dotSize) or 14, levelOffset = 4 })
+    end
+    if dotFx then
+      -- Native bars always take rawCurrent (secret-safe); FX may also use Core.lua's readable ComboFrame count in combat.
+      local fxFull = full or (plainCount ~= nil and plainCount >= n)
+      if dotFx.SetOpacity then dotFx:SetOpacity(op) elseif dotFx.frame then dotFx.frame:SetAlpha(op) end
+      dotFx:SetState(n, plainCount, tonumber(Addon.db.dotSize) or 14, fxFull)
+      dotFx:SetEnabled(wantFx)
+      if wantFx and plainCount ~= nil and lastPlainCount ~= nil and plainCount > lastPlainCount then
+        dotFx:TriggerGain(math.min(plainCount, n), fxFull)
+      end
+      lastPlainCount = plainCount
+    end
+  end
 end
 
 -- Called by Core.lua at ADDON_LOADED, once the settings are loaded: only then are events taken.
 function Addon.StartDots()
-  if row then return end
+  if rowClip then return end
   local playerClass = BIT.PlayerClass and BIT.PlayerClass() or nil
   local entry = playerClass and Addon.RESOURCES and Addon.RESOURCES[playerClass] or nil
   if playerClass and Addon.RESOURCES and not entry then return end
   local wantToken = entry and entry.token or nil
   local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
-  row = createOverlayFrame("Frame", nil, UIParent)
-  row:Hide()
+  rowClip = createOverlayFrame("Frame", nil, UIParent)
+  rowClip:SetClipsChildren(true)
+  rowClip:Hide()
+  gateBar = createOverlayFrame("StatusBar", nil, rowClip)
+  gateBar:SetStatusBarTexture(BIT.WHITE or "Interface\\Buttons\\WHITE8X8")
+  gateBar:SetStatusBarColor(0, 0, 0, 0)
+  gateBar:SetMinMaxValues(0, 1)
+  gateBar:SetValue(0)
+  row = createOverlayFrame("Frame", nil, rowClip)
+  row:SetPoint("LEFT", gateBar:GetStatusBarTexture(), "RIGHT", CLIP_PAD, 0)
   local events = CreateFrame("Frame")
   for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "COMBO_TARGET_CHANGED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
     "UPDATE_SHAPESHIFT_FORM", "PLAYER_SPECIALIZATION_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" }) do
@@ -295,6 +345,9 @@ function Addon.StartDots()
     pcall(events.RegisterUnitEvent, events, event, "player")
   end
   events:SetScript("OnEvent", function(_, event, unit, powerToken)
+    if event == "PLAYER_TARGET_CHANGED" or event == "COMBO_TARGET_CHANGED" then
+      lastPlainCount = nil
+    end
     if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER")
         and wantToken and not isSecret(powerToken) and type(powerToken) == "string" and powerToken ~= wantToken then
       return
@@ -303,6 +356,10 @@ function Addon.StartDots()
         and not isSecret(unit) and type(unit) == "string"
         and C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function" then
       local plate = plain(C_NamePlate.GetNamePlateForUnit, unit)
+      if event == "NAME_PLATE_UNIT_REMOVED" and plate and rowClip and (plate == rowClip._plate or plate == rowClip._host) then
+        hide()
+        return
+      end
       local tgt = plain(C_NamePlate.GetNamePlateForUnit, "target")
       if plate and tgt and plate ~= tgt then return end
     end

@@ -1329,7 +1329,7 @@ local function create(parent, bar, onPlate)
     return entry
 end
 
-local function displayContainer(entry, state, unit, enabled, refresh, barLevel, barStrata)
+local function displayContainer(entry, state, unit, enabled, refresh, barLevel, barStrata, keepShown)
     local container = state.container
     if not usable(container) then return end
     -- Nameplate addons re-level health bars while active; keep native projections above them.
@@ -1368,11 +1368,14 @@ local function displayContainer(entry, state, unit, enabled, refresh, barLevel, 
         state.needsRefresh = nil
     end
     -- A protected parent can defer visibility changes until combat ends; disabling still clears auras.
-    if state.shown ~= enabled then
+    -- Keep active-entry non-gated containers shown (while disabled via SetEnabled(false)) so InCombatLockdown
+    -- never leaves a proc/trap/spread segment permanently hidden when its damage becomes non-nil mid-combat.
+    local wantShown = enabled or keepShown == true
+    if state.shown ~= wantShown then
         if ask(InCombatLockdown) == true and (ask(container.IsProtected, container) == true
             or ask(entry.parent.IsProtected, entry.parent) == true) then return end
-        local method = enabled and container.Show or container.Hide
-        if pcall(method, container) then state.shown = enabled end
+        local method = wantShown and container.Show or container.Hide
+        if pcall(method, container) then state.shown = wantShown end
     end
 end
 
@@ -1477,10 +1480,13 @@ local function display(entry, unit, enabled, refresh)
     displayContainer(entry, entry, unit, enabled, refresh, barLevel, barStrata)
     for specKey, damage in pairs(entry.natives) do
         -- Generic segments go dark with their setting, the gated row with its own; orphaned containers from a
-        -- previous spec/build are disabled so their last aura state cannot linger.
+        -- previous spec/build and non-gated segments with no own damage (already drawn by plain DoTs) are disabled
+        -- so their last aura state or zero-width divider/outline cannot linger at the bar's edge.
         local activeSpec = activeSpecKeys[specKey] == true
-        displayContainer(entry, damage, unit, activeSpec and enabled and not damage.failed
-            and (not damage.spec.generic or allDots) and (not damage.spec.gated or gate), refresh, barLevel, barStrata)
+        local entryActive = activeSpec and enabled and not damage.failed
+            and (not damage.spec.generic or allDots) and (not damage.spec.gated or gate)
+        local needNative = damage.spec.gated or damage.spec.spread or damage.total ~= nil
+        displayContainer(entry, damage, unit, entryActive and needNative, refresh, barLevel, barStrata, entryActive)
     end
 end
 

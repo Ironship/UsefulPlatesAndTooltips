@@ -28,9 +28,9 @@ local DEFAULTS = {
     allHealers = false, -- ask for the client's total instead of only your own heals
     fillColor = "green",
     fillOpacity = 55,
-    fillTexture = "flat", -- the shared texture catalog (Core/Looks.lua), one per band
-    otherTexture = "flat",
-    hotTexture = "flat",
+    fillTexture = "smooth", -- the shared texture catalog (Core/Looks.lua), one per band (matches Classic preset)
+    otherTexture = "smooth",
+    hotTexture = "smooth",
     showOthers = true,  -- the other healers' share, behind your own (needs the client to tell them apart)
     otherColor = "cyan",
     otherOpacity = 40,
@@ -46,9 +46,10 @@ local DEFAULTS = {
     textPosition = "outside", -- "outside" | "left" | "right" | "above" | "center" | "segment"
     textColor = "green",      -- distinct from white health text (BIT.Looks palette id or "#rrggbb")
     textSize = 10,            -- font size in px (8..18)
-    overheal = true,   -- draw the part past full health outside the bar's far end, in its own color
+    overheal = false,   -- draw the part past full health outside the bar's far end, in its own color
     overColor = "cyan",
     overOpacity = 70,
+    particlesFx = false,
     debug = false,
 }
 
@@ -175,6 +176,7 @@ local function hideOverlay(o)
     o.shown = false
     o.barShown = false
     o.hadHot = false
+    o.fxHadHot = false
     o.labelShown = false
     o.lblPlainAmt = nil
     pcall(setBarValue, o.bar, 0, true)
@@ -184,6 +186,19 @@ local function hideOverlay(o)
     hideLayer(o.overDirect)
     hideLayer(o.overHot)
     if o.labelHost then pcall(o.labelHost.Hide, o.labelHost) end
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(o) end
+    if BIT.TextOverlay and o.healthBar then BIT.TextOverlay.Release(o.healthBar, "heal") end
+    if o._sabAnyLive then
+        o._sabAnyLive = false
+        if o.bar then pcall(o.bar.SetAlpha, o.bar, 1) end
+        if o.others and o.others.bar then pcall(o.others.bar.SetAlpha, o.others.bar, 1) end
+        if o.hot and o.hot.bar then pcall(o.hot.bar.SetAlpha, o.hot.bar, 1) end
+        if o.overDirect and o.overDirect.bar then pcall(o.overDirect.bar.SetAlpha, o.overDirect.bar, 1) end
+        if o.overHot and o.overHot.bar then pcall(o.overHot.bar.SetAlpha, o.overHot.bar, 1) end
+    end
+    if o.particlesFx then
+        if o.particlesFx.Stop then o.particlesFx:Stop() else o.particlesFx:SetEnabled(false) end
+    end
 end
 
 local usableBar = BIT.UsableFrame or function(frame)
@@ -221,8 +236,10 @@ local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
 local function newLayer(parent, healthBar, levelOffset, withLabel, noMask)
     local clip = createOverlayFrame("Frame", nil, parent)
     clip:SetClipsChildren(true)
-    clip:SetFrameLevel(plainLevel(healthBar) + levelOffset)
+    local lvl = math.min(plainLevel(healthBar) + levelOffset, 9999)
+    clip:SetFrameLevel(lvl)
     local bar = createOverlayFrame("StatusBar", nil, clip)
+    if type(bar.SetFrameLevel) == "function" then pcall(bar.SetFrameLevel, bar, lvl) end
     bar:SetStatusBarTexture(WHITE)
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(0)
@@ -271,22 +288,23 @@ local function keepPlateAbove(o, healthBar)
             pcall(layer.bar.SetFrameStrata, layer.bar, strata)
         end
         if type(layer.bar.SetFrameLevel) == "function" then
-            pcall(layer.bar.SetFrameLevel, layer.bar, math.min(lvl + offset + 1, 9999))
+            pcall(layer.bar.SetFrameLevel, layer.bar, math.min(lvl + offset, 9999))
         end
     end
-    -- Unified plate ladder: ShieldsInfo(full) +1, CastPrediction +5/+6, DoTInfo +8/+9,
-    -- RogueAuras +11..+14, HealPrediction +15..+25 (labelHost +25), ShieldsInfo(edge) +26.
-    raise(o.others, 15)
-    raise(o, 17)
-    raise(o.hot, 19)
-    raise(o.overHot, 21)
-    raise(o.overDirect, 23)
+    -- Unified plate ladder: ShieldsInfo(full) +1..+3, CastPrediction +4..+8, DoTInfo +9..+19,
+    -- HealPrediction +20..+31 (others +20, own +21, hot +22, Smooth Animated Bars +23/+24, overDirect +25,
+    -- overHot +26, Smooth Animated Bars overheal +27, particles +29, labelHost +31), Execute +32/+33, ShieldsInfo(edge) +34/+35, Kill icons +36..+39.
+    raise(o.others, 20)
+    raise(o, 21)
+    raise(o.hot, 22)
+    raise(o.overDirect, 25)
+    raise(o.overHot, 26)
     if o.labelHost then
         if strata and type(o.labelHost.SetFrameStrata) == "function" then
             pcall(o.labelHost.SetFrameStrata, o.labelHost, strata)
         end
         if type(o.labelHost.SetFrameLevel) == "function" then
-            pcall(o.labelHost.SetFrameLevel, o.labelHost, math.min(lvl + 25, 9999))
+            pcall(o.labelHost.SetFrameLevel, o.labelHost, math.min(lvl + 31, 9999))
         end
     end
     o.barStrata, o.barLevel = strata, lvl
@@ -318,6 +336,11 @@ local function overlayFor(healthBar, plate)
                     pcall(o.labelHost.ClearAllPoints, o.labelHost)
                     pcall(o.labelHost.SetAllPoints, o.labelHost, healthBar)
                 end
+                if o.fxHost then
+                    pcall(o.fxHost.SetParent, o.fxHost, parent)
+                    pcall(o.fxHost.ClearAllPoints, o.fxHost)
+                    pcall(o.fxHost.SetAllPoints, o.fxHost, healthBar)
+                end
                 o.parent = parent
                 o.layoutSignature, o.layW, o.barLevel, o.barStrata, o.lblPos = nil, nil, nil, nil, nil
             end
@@ -326,22 +349,29 @@ local function overlayFor(healthBar, plate)
     end
     if not isPlate and plainAsk(InCombatLockdown) == true and plainAsk(healthBar.IsProtected, healthBar) == true then return nil end
     local ok, built = pcall(function()
-        local others = newLayer(parent, healthBar, isPlate and 7 or 1, false)
-        local own = newLayer(parent, healthBar, isPlate and 9 or 2, true)
-        local hot = newLayer(parent, healthBar, isPlate and 11 or 3, false)
+        -- Skip BarMask on plates so Platynator's edgeMask/scaled mask is never copied onto plate overlays.
+        -- Plate ladder (+20..+31) and unit frame ladder (+1..+14) give each band, Smooth Animated Bars (+23/+24 or +4/+5),
+        -- Smooth Animated Bars overheal (+27 or +8), particles (+29 or +12), and labelHost (+31 or +14) a strictly unique level.
+        local others = newLayer(parent, healthBar, isPlate and 20 or 1, false, isPlate)
+        local own = newLayer(parent, healthBar, isPlate and 21 or 2, true, isPlate)
+        local hot = newLayer(parent, healthBar, isPlate and 22 or 3, false, isPlate)
         -- Overheal bands (Show overheal): their clips sit past the bar's far end (layoutOverlay
         -- anchors them), so only the part of each band beyond full health is ever visible.
-        local overHot = newLayer(parent, healthBar, isPlate and 13 or 4, false, true)
-        local overDirect = newLayer(parent, healthBar, isPlate and 15 or 5, false, true)
-        -- Unclipped host for own.label created after overDirect so parent.children[1..5] stay stable
+        local overDirect = newLayer(parent, healthBar, isPlate and 25 or 6, false, true)
+        local overHot = newLayer(parent, healthBar, isPlate and 26 or 7, false, true)
+        -- Unclipped host for own.label created after overHot so parent.children[1..5] stay stable
         -- and own.bar.fontString / own.bar.children[2] stay intact in mock tests.
         local labelHost = createOverlayFrame("Frame", nil, parent)
         labelHost:SetAllPoints(healthBar)
-        labelHost:SetFrameLevel(math.min(plainLevel(healthBar) + (isPlate and 17 or 7), 9999))
+        labelHost:SetFrameLevel(math.min(plainLevel(healthBar) + (isPlate and 31 or 14), 9999))
         labelHost:Hide()
         pcall(own.label.SetParent, own.label, labelHost)
-        return { clip = own.clip, bar = own.bar, label = own.label, labelHost = labelHost, others = others, hot = hot,
-            overDirect = overDirect, overHot = overHot,
+        -- Unclipped non-protected host for particlesFx so emitters can always be attached during combat.
+        local fxHost = createOverlayFrame("Frame", nil, parent)
+        fxHost:SetAllPoints(healthBar)
+        if BIT.OwnOverlays then BIT.OwnOverlays[fxHost] = true end
+        return { clip = own.clip, bar = own.bar, label = own.label, labelHost = labelHost, fxHost = fxHost,
+            others = others, hot = hot, overDirect = overDirect, overHot = overHot,
             parent = parent, isPlate = isPlate, plate = isPlate and plate or nil, unit = nil, height = nil, colors = nil }
     end)
     if not ok or type(built) ~= "table" then return nil end
@@ -474,11 +504,11 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
                 if overAfter then
                     sizeBarV(o.overHot, overAfter, reversed and "BOTTOMLEFT" or "TOPLEFT")
                 else
-                    o.overHot.clip:Hide()
+                    hideLayer(o.overHot)
                 end
             else
-                o.overDirect.clip:Hide()
-                o.overHot.clip:Hide()
+                hideLayer(o.overDirect)
+                hideLayer(o.overHot)
             end
         end
         o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
@@ -571,11 +601,11 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
                 sizeBar(o.overHot, overAfter, reversed and "TOPLEFT" or "TOPRIGHT",
                     (hasOthersFill or hasOwnFill) and 0 or -topInset)
             else
-                o.overHot.clip:Hide()
+                hideLayer(o.overHot)
             end
         else
-            o.overDirect.clip:Hide()
-            o.overHot.clip:Hide()
+            hideLayer(o.overDirect)
+            hideLayer(o.overHot)
         end
     end
     o.layoutSignature, o.healthFill, o.ownFill, o.othersFill = signature, fill, ownFill, othersFill
@@ -636,8 +666,10 @@ local function paintOverlay(o)
     paintLayer(o, db().fillColor, db().fillOpacity, db().fillTexture)
     if o.others then paintLayer(o.others, db().otherColor, db().otherOpacity, db().otherTexture) end
     if o.hot then paintLayer(o.hot, db().hotColor, db().hotOpacity, db().hotTexture) end
-    if o.overDirect then paintLayer(o.overDirect, db().overColor, db().overOpacity, "flat") end
-    if o.overHot then paintLayer(o.overHot, db().overColor, db().overOpacity, "flat") end
+    -- Water caustics on overflowing heal bands when caustics texture is active; flat otherwise.
+    local overTex = (db().fillTexture == "fx_caustics" or db().hotTexture == "fx_caustics") and "fx_caustics" or "flat"
+    if o.overDirect then paintLayer(o.overDirect, db().overColor, db().overOpacity, overTex) end
+    if o.overHot then paintLayer(o.overHot, db().overColor, db().overOpacity, overTex) end
 end
 
 -- Feeds one band: the value goes to the status bar untouched (it may be secret); a plain zero hides it.
@@ -842,6 +874,165 @@ local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyo
     end
     setLabel(o, healthBar, plainZero and 0 or incoming, hot, everyone)
     o.shown = true
+    ns._syncHealBarFX(o, healthBar, not plainZero, hot ~= nil, everyone ~= nil, not plainZero and not isSecret(incoming))
+end
+
+-- Lightweight particles + optional Smooth Animated Bars bridge on primary unit frames, party frames & nameplates.
+local PRIMARY_FX_UNITS = { player = true, target = true, focus = true }
+local function restoreHealNativeAlpha(o)
+    if not o._sabAnyLive then return end
+    o._sabAnyLive = false
+    if o.bar then pcall(o.bar.SetAlpha, o.bar, 1) end
+    if o.others and o.others.bar then pcall(o.others.bar.SetAlpha, o.others.bar, 1) end
+    if o.hot and o.hot.bar then pcall(o.hot.bar.SetAlpha, o.hot.bar, 1) end
+    if o.overDirect and o.overDirect.bar then pcall(o.overDirect.bar.SetAlpha, o.overDirect.bar, 1) end
+    if o.overHot and o.overHot.bar then pcall(o.overHot.bar.SetAlpha, o.overHot.bar, 1) end
+end
+
+function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainDirect)
+    if not settings then return end
+    local isPlate = o.isPlate == true and not o.sample
+    local isGroup = not o.sample and not isPlate and type(o.unit) == "string"
+        and (o.unit:match("^party%d+$") ~= nil or o.unit:match("^raid%d+$") ~= nil or (o.compact == true and o.unit == "player"))
+    local capped = isPlate or isGroup
+    local allow = o.sample or capped or (type(o.unit) == "string" and PRIMARY_FX_UNITS[o.unit] == true)
+    local overLayer = (o.overReady and settings.overheal == true)
+        and ((o.overHot and o.overHot.barShown and o.overHot)
+            or (o.overDirect and o.overDirect.barShown and o.overDirect)) or nil
+    local styleKey
+    if o.sample then
+        local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+        styleKey = o.sampleFxStyle or ((cls == "DRUID" or cls == "SHAMAN") and "nature_heal" or "holy")
+    else
+        styleKey = (ns.Hots and ns.Hots.StyleFor) and ns.Hots.StyleFor(o.unit) or "holy"
+    end
+    local maskTarget = isPlate and nil or healthBar
+    local visHost = isPlate and healthBar or nil
+    if BIT.TextOverlay and healthBar and not o.sample then
+        if hasDirect or hasHot or hasOthers then
+            local baseLvl = isPlate and (o.barLevel or plainLevel(healthBar)) or plainLevel(healthBar)
+            local rawStrata = isPlate and o.barStrata or ask(healthBar.GetFrameStrata, healthBar)
+            local strata = (not isSecret(rawStrata) and type(rawStrata) == "string") and rawStrata or nil
+            BIT.TextOverlay.Hold(healthBar, "heal", strata, math.min(baseLvl + (isPlate and 35 or 14), 9999), isPlate and o.plate or nil)
+        else
+            BIT.TextOverlay.Release(healthBar, "heal")
+        end
+    end
+    if BIT.SmoothBridge then
+        local canSab = allow and not o.sample and not o.vertical and (hasDirect or hasHot or hasOthers or overLayer ~= nil)
+            and BIT.SmoothBridge.IsEnabled()
+        if canSab and isPlate then
+            local isTarget = o.unit == "target"
+            if not isTarget and type(UnitIsUnit) == "function" and type(o.unit) == "string" then
+                isTarget = plainAsk(UnitIsUnit, o.unit, "target") == true
+            end
+            canSab = BIT.SmoothBridge.ClaimPlate(o, isTarget, restoreHealNativeAlpha)
+        elseif canSab and isGroup and type(BIT.SmoothBridge.ClaimGroup) == "function" then
+            local isPriority = o.unit == "player" or (type(o.unit) == "string" and o.unit:match("^party%d+$") ~= nil)
+            canSab = BIT.SmoothBridge.ClaimGroup(o, isPriority, restoreHealNativeAlpha)
+        end
+        if canSab then
+            local baseLvl = isPlate and (o.barLevel or plainLevel(healthBar)) or plainLevel(healthBar)
+            local rawStrata = isPlate and o.barStrata or ask(healthBar.GetFrameStrata, healthBar)
+            local strata = (not isSecret(rawStrata) and type(rawStrata) == "string") and rawStrata or nil
+            local healTheme = BIT.SmoothBridge.ThemeForSchool(styleKey, true, false)
+            local othersTheme = BIT.SmoothBridge.ThemeForSchool("water", true, false) or healTheme
+            local s = o._sabSpec
+            if not s then s = {}; o._sabSpec = s end
+            local function syncBand(slotKey, layer, active, lvlOff, theme, colId, opId, useMask)
+                if not active or not layer or not layer.bar then
+                    BIT.SmoothBridge.HideSlot(o, slotKey)
+                    return false
+                end
+                local r, g, b, a = colorOf(colId, opId)
+                -- Smooth Animated Bars liquids have soft translucent edges & glows; scale mid opacities up gently so waves stay vivid.
+                local sabAlpha = (type(a) == "number" and not isSecret(a) and a > 0.01) and math.min(1, 0.42 + 0.58 * a) or a
+                s.active = true
+                s.parent = layer.clip
+                s.anchorBar = layer.bar
+                s.copyFrom = layer.bar
+                s.reverse = o.reversed == true
+                s.vertical = false
+                s.theme = theme
+                s.r, s.g, s.b, s.alpha = r, g, b, sabAlpha
+                s.maskBar = useMask and maskTarget or nil
+                s.level = math.min(baseLvl + lvlOff, 9999)
+                s.strata = strata
+                s.spill = false
+                return BIT.SmoothBridge.SyncBar(o, slotKey, s)
+            end
+            local liveDirect = syncBand("direct", o, hasDirect, isPlate and 23 or 4, healTheme, settings.fillColor, settings.fillOpacity, true)
+            local liveOthers = (not hasDirect) and syncBand("others", o.others, hasOthers, isPlate and 23 or 4, othersTheme, settings.otherColor, settings.otherOpacity, true) or false
+            if hasDirect then BIT.SmoothBridge.HideSlot(o, "others") end
+            local liveHot = syncBand("hot", o.hot, hasHot, isPlate and 24 or 5, healTheme, settings.hotColor, settings.hotOpacity, true)
+            local liveOverDirect = syncBand("overDirect", o.overDirect, overLayer == o.overDirect, isPlate and 27 or 8, "tidal", settings.overColor, settings.overOpacity, false)
+            local liveOverHot = syncBand("overHot", o.overHot, overLayer == o.overHot, isPlate and 27 or 8, "tidal", settings.overColor, settings.overOpacity, false)
+            local anyLive = liveDirect or liveOthers or liveHot or liveOverDirect or liveOverHot
+            if anyLive or o._sabAnyLive then
+                o._sabAnyLive = anyLive
+                if o.bar then pcall(o.bar.SetAlpha, o.bar, liveDirect and 0 or 1) end
+                if o.others and o.others.bar then pcall(o.others.bar.SetAlpha, o.others.bar, liveOthers and 0 or 1) end
+                if o.hot and o.hot.bar then pcall(o.hot.bar.SetAlpha, o.hot.bar, liveHot and 0 or 1) end
+                if o.overDirect and o.overDirect.bar then pcall(o.overDirect.bar.SetAlpha, o.overDirect.bar, liveOverDirect and 0 or 1) end
+                if o.overHot and o.overHot.bar then pcall(o.overHot.bar.SetAlpha, o.overHot.bar, liveOverHot and 0 or 1) end
+            end
+        else
+            BIT.SmoothBridge.HideOwner(o)
+            restoreHealNativeAlpha(o)
+        end
+    end
+    if not BIT.BarFX then return end
+    -- Particles mean your healing is landing (an active HoT/bandage/food ticking, or a direct heal cast of yours);
+    -- never for resting HP, secret-zero placeholders, or other healers' share alone.
+    local wantPart = allow and settings.particlesFx == true and (hasHot or hasPlainDirect)
+    if not wantPart then
+        if o.particlesFx then o.particlesFx:SetEnabled(false) end
+        o.fxHadHot = hasHot and true or false
+        return
+    end
+    local anchorLayer = (hasHot and o.hot) or (hasPlainDirect and o) or (hasDirect and o) or (hasOthers and o.others) or o
+    local anchorBar = anchorLayer.bar or o.bar
+    local anchorTex = anchorBar and anchorBar:GetStatusBarTexture() or nil
+    if not anchorTex then
+        if o.particlesFx then o.particlesFx:SetEnabled(false) end
+        return
+    end
+    local dir = BIT.BarFX.Direction(o.vertical == true, o.reversed == true)
+    local partParent = isPlate and (o.parent or healthBar) or o.fxHost or healthBar
+    local partLayerHost = isPlate and (o.hot and o.hot.bar or o.bar) or healthBar
+    if not o.particlesFx then
+        -- Unclipped non-protected host (o.fxHost / plate widget host): labelHost hides when Show a number is off.
+        -- Plate: o.hot.bar (+22) + 7 = +29 (above Smooth Animated Bars overheal +27, below labelHost +31). Unit frame: healthBar + 12 (below labelHost +14).
+        local okP, part = pcall(BIT.BarFX.AttachParticles, partParent, { layerHost = partLayerHost, barHost = healthBar, visibilityHost = visHost, anchorTex = anchorTex, direction = dir, poolSize = capped and 10 or 16, levelOffset = isPlate and 7 or 12, clampToBar = (overLayer == nil), preview = o.sample == true })
+        if okP then o.particlesFx = part end
+    end
+    if o.particlesFx then
+        local fxTex = anchorTex
+        local colId, opId = hasHot and settings.hotColor or settings.fillColor, hasHot and settings.hotOpacity or settings.fillOpacity
+        local hr, hg, hb = colorOf(colId, opId)
+        o.particlesFx.preview = (o.sample == true)
+        o.particlesFx.clampToBar = (overLayer == nil)
+        o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost)
+        o.particlesFx:SetAnchor(fxTex, dir)
+        o.particlesFx:SetStyle(styleKey, hr, hg, hb, 1)
+        o.particlesFx:SetEnabled(true)
+        -- A heal over time just put on you: one burst as it lands, then the gentle trail while it ticks.
+        if hasHot and not o.fxHadHot then o.particlesFx:Burst(5, 0.9) end
+        o.fxHadHot = hasHot and true or false
+    end
+end
+
+-- Nameplate overlays hang off the visible plate host rather than healthBar itself, so we must
+-- verify the health bar is actually visible (neither hidden under Platynator's hiddenFrame nor
+-- faded to alpha 0 by name-only / SmartFriendlyNameplates modes).
+local function visiblePlateBar(bar)
+    if not usableBar(bar) then return false end
+    if BIT.Plate and type(BIT.Plate.VisibleHealthBar) == "function" then
+        return BIT.Plate.VisibleHealthBar(bar) == true
+    end
+    if plainAsk(bar.IsVisible, bar) == false then return false end
+    local alpha = plainAsk(bar.GetEffectiveAlpha, bar)
+    return type(alpha) ~= "number" or alpha > 0
 end
 
 -- One unit's incoming heals on one health bar. Secret-safe: the reading (plain or secret) is
@@ -855,6 +1046,11 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
         o = overlayFor(healthBar, plate)
     end
     if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+        if o then o.snap = true end
+        hideOverlay(o)
+        return
+    end
+    if plate ~= nil and not visiblePlateBar(healthBar) then
         if o then o.snap = true end
         hideOverlay(o)
         return
@@ -1090,14 +1286,14 @@ local function nameplateHealthBar(plate)
     if not usableBar(plate) then return nil end
     if BIT.Plate and type(BIT.Plate.HealthBar) == "function" then
         local bar = BIT.Plate.HealthBar(plate)
-        if type(bar) == "table" then return usableBar(bar) end
+        return visiblePlateBar(bar) and bar or nil
     end
     local uf = plate.UnitFrame
     if type(uf) == "table" then
         local container = uf.HealthBarsContainer
         local bar = (type(container) == "table" and (container.healthBar or container.HealthBar))
             or uf.healthBar or uf.HealthBar
-        if type(bar) == "table" then return usableBar(bar) end
+        if visiblePlateBar(bar) then return bar end
     end
     return nil
 end
@@ -1180,7 +1376,7 @@ local function nameplateBars()
     if BIT.Plate and type(BIT.Plate.TargetDisplayBar) == "function" then
         local bar = BIT.Plate.TargetDisplayBar()
         local host = type(BIT.Plate.TargetDisplayHost) == "function" and BIT.Plate.TargetDisplayHost() or nil
-        if type(bar) == "table" and host and not seenBars[bar] then
+        if visiblePlateBar(bar) and host and not seenBars[bar] then
             seenBars[bar] = true
             pushPlateEntry(out, "target", bar, host)
         end
@@ -1198,12 +1394,23 @@ end
 local manaOverlay -- { clip, bar, host }
 
 local function usableManaBar(bar)
-    return type(bar) == "table" and ask(bar.IsForbidden, bar) ~= true and ask(bar.IsVisible, bar) == true
-        and ask(bar.GetObjectType, bar) == "StatusBar"
+    return type(bar) == "table" and plainAsk(bar.IsForbidden, bar) ~= true and plainAsk(bar.IsVisible, bar) == true
+        and plainAsk(bar.GetObjectType, bar) == "StatusBar"
 end
 
 local function playerManaBar()
-    if BIT.Plate and BIT.Plate.PowerBar then return BIT.Plate.PowerBar("player") end
+    if BIT.Plate and BIT.Plate.PowerBar then
+        local bar = BIT.Plate.PowerBar("player")
+        if usableManaBar(bar) then return bar end
+    end
+    -- Additional unit-frame addon fallbacks for the drink mana bar (HydraUI, X-Perl).
+    local hydra = _G["HydraUI Player"]
+    if type(hydra) == "table" and usableManaBar(hydra.Power) then return hydra.Power end
+    local xperl = _G.XPerl_Player
+    if type(xperl) == "table" and type(xperl.statsFrame) == "table" and usableManaBar(xperl.statsFrame.manaBar) then
+        return xperl.statsFrame.manaBar
+    end
+    if usableManaBar(_G.XPerl_PlayerstatsFramemanaBar) then return _G.XPerl_PlayerstatsFramemanaBar end
     local frame = _G.PlayerFrame
     local content = type(frame) == "table" and frame.PlayerFrameContent
     local main = type(content) == "table" and content.PlayerFrameContentMain
@@ -1220,12 +1427,20 @@ local function hideMana()
             manaOverlay.shown = false
             pcall(setBarValue, manaOverlay.bar, 0, true)
         end
+        if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(manaOverlay) end
+        if manaOverlay._sabLive then
+            manaOverlay._sabLive = false
+            pcall(manaOverlay.bar.SetAlpha, manaOverlay.bar, 1)
+        end
+        if manaOverlay.particlesFx then manaOverlay.particlesFx:SetEnabled(false) end
         manaOverlay.clip:Hide()
     end
 end
 
-local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed, vertical)
-    if o.fill ~= fill or o.span ~= span or o.reversed ~= reversed or o.vertical ~= vertical then
+local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed, vertical, topIn, botIn)
+    topIn, botIn = topIn or 0, botIn or 0
+    if o.fill ~= fill or o.span ~= span or o.reversed ~= reversed or o.vertical ~= vertical
+        or o.topIn ~= topIn or o.botIn ~= botIn then
         o.bar:ClearAllPoints()
         o.bar:SetOrientation(vertical and "VERTICAL" or "HORIZONTAL")
         o.bar:SetReverseFill(reversed)
@@ -1240,15 +1455,15 @@ local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed,
             o.bar:SetHeight(span)
         else
             if reversed then
-                o.bar:SetPoint("TOPRIGHT", fill, "TOPLEFT")
-                o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT")
+                o.bar:SetPoint("TOPRIGHT", fill, "TOPLEFT", 0, -topIn)
+                o.bar:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT", 0, botIn)
             else
-                o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT")
-                o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+                o.bar:SetPoint("TOPLEFT", fill, "TOPRIGHT", 0, -topIn)
+                o.bar:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT", 0, botIn)
             end
             o.bar:SetWidth(span)
         end
-        o.fill, o.span, o.reversed, o.vertical = fill, span, reversed, vertical
+        o.fill, o.span, o.reversed, o.vertical, o.topIn, o.botIn = fill, span, reversed, vertical, topIn, botIn
     end
     if o.alpha ~= alpha then
         o.bar:SetStatusBarColor(0.3, 0.6, 1, alpha)
@@ -1267,6 +1482,8 @@ local function applyManaOverlay(o, fill, span, alpha, amount, maxMana, reversed,
 end
 
 local function updateMana()
+    local powerType = plainAsk(UnitPowerType, "player")
+    if powerType ~= nil and powerType ~= 0 then return hideMana() end
     local amount = settings and settings.player ~= false and settings.showDrink ~= false and ns.Hots
         and ns.Hots.ManaFor("player", ns.HotHorizon()) or nil
     if not amount then return hideMana() end
@@ -1293,9 +1510,9 @@ local function updateMana()
         o.clip:ClearAllPoints()
         o.clip:SetAllPoints(host)
         if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(o.bar, host, true) end
-        o.host, o.fill, o.span, o.reversed, o.vertical = host, nil, nil, nil, nil
+        o.host, o.fill, o.span, o.reversed, o.vertical, o.topIn, o.botIn = host, nil, nil, nil, nil, nil, nil
     end
-    -- Sit strictly above CastPrediction's ManaCost overlay (level + 4 / + 5) to avoid frame-level ties.
+    -- Mana bar ladder: CastPrediction ManaCost (+2/+3/+4), HealPrediction Drink (+6/+7/+8/+9).
     local lvl = math.min(plainLevel(host) + 6, 9999)
     if o.level ~= lvl then
         o.clip:SetFrameLevel(lvl)
@@ -1306,11 +1523,76 @@ local function updateMana()
     local vertical = not isSecret(orientation) and orientation == "VERTICAL"
     local span = vertical and healthBarHeight(host) or healthBarWidth(host)
     local reversed = plainAsk(host.GetReverseFill, host) == true
-    local ok = pcall(applyManaOverlay, o, fill, span, alpha, amount, maxMana, reversed, vertical)
+    local topIn, botIn = 0, 0
+    if not vertical and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
+        topIn, botIn = BIT.UI.BarMask.UnmaskedInset(host)
+    end
+    local texId = (settings.hotTexture == "fx_caustics" or settings.fillTexture == "fx_caustics") and "fx_caustics" or "flat"
+    if o.drinkTex ~= texId then
+        local path, tiled = resolveTextureEntry(texId)
+        o.bar:SetStatusBarTexture(path)
+        local mFill = o.bar:GetStatusBarTexture()
+        if mFill then
+            if tiled then
+                mFill:SetTexture(path, "REPEAT", "REPEAT")
+                mFill:SetHorizTile(true)
+                mFill:SetVertTile(true)
+            else
+                mFill:SetHorizTile(false)
+                mFill:SetVertTile(false)
+            end
+        end
+        if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.Refresh(o.bar) end
+        o.drinkTex = texId
+        o.alpha = nil
+    end
+    local ok = pcall(applyManaOverlay, o, fill, span, alpha, amount, maxMana, reversed, vertical, topIn, botIn)
     if not ok then
-        o.fill, o.span, o.alpha, o.reversed, o.vertical = nil, nil, nil, nil, nil
+        o.fill, o.span, o.alpha, o.reversed, o.vertical, o.topIn, o.botIn = nil, nil, nil, nil, nil, nil, nil
     end
     o.clip:SetShown(ok)
+    local sabLive = false
+    if BIT.SmoothBridge then
+        local s = o._sabSpec
+        if not s then s = {}; o._sabSpec = s end
+        local rawStrata = ask(host.GetFrameStrata, host)
+        s.active = ok and not vertical
+        s.parent = o.clip
+        s.anchorBar = o.bar
+        s.copyFrom = o.bar
+        s.reverse = reversed
+        s.vertical = vertical
+        s.theme = "nagrand"
+        s.r, s.g, s.b, s.alpha = 0.3, 0.6, 1, alpha
+        s.maskBar = host
+        s.level = math.min(lvl + 2, 9999)
+        s.strata = (not isSecret(rawStrata) and type(rawStrata) == "string") and rawStrata or nil
+        s.spill = false
+        sabLive = BIT.SmoothBridge.SyncBar(o, "drink", s)
+    end
+    if o._sabLive ~= sabLive then
+        o._sabLive = sabLive
+        pcall(o.bar.SetAlpha, o.bar, sabLive and 0 or 1)
+    end
+    if BIT.BarFX then
+        local drinkTex = ok and o.bar:GetStatusBarTexture() or nil
+        local dir = BIT.BarFX.Direction(vertical, reversed)
+        if ok and settings.particlesFx == true and drinkTex then
+            if not o.particlesFx then
+                -- Mana bar ladder: Drink clip (+6), bar (+7), Smooth Animated Bars (+8), particles (+10).
+                local okP, part = pcall(BIT.BarFX.AttachParticles, host, { barHost = host, anchorTex = drinkTex, direction = dir, style = "drink", poolSize = 8, levelOffset = 10 })
+                if okP then o.particlesFx = part end
+            end
+            if o.particlesFx then
+                o.particlesFx:SetHost(host, nil, host)
+                o.particlesFx:SetAnchor(drinkTex, dir)
+                o.particlesFx:SetStyle("drink", 0.62, 0.88, 1, 1)
+                o.particlesFx:SetEnabled(true)
+            end
+        elseif o.particlesFx then
+            o.particlesFx:SetEnabled(false)
+        end
+    end
 end
 
 local seenScratch = {}
@@ -1399,6 +1681,13 @@ local function updateAll(incremental)
                 end
             end
         end
+        -- Immediately hide any plate overlay whose health bar turned hidden / name-only / alpha 0.
+        for healthBar, o in pairs(overlays) do
+            if o.isPlate and o.shown and not o.sample and not visiblePlateBar(healthBar) then
+                o.snap = true
+                hideOverlay(o)
+            end
+        end
     end
     if hasDirtyUnits then
         clearMap(dirtyUnits)
@@ -1441,10 +1730,10 @@ local function migrateSettings(s)
         s.showText = true
         s.textDefaultVersion = 1
     end
-    -- "Show overheal outside the bar" is on by default; saved values from when it was off follow once.
-    if s.overhealDefaultVersion ~= 1 then
-        if s.overheal == false then s.overheal = true end
-        s.overhealDefaultVersion = 1
+    -- "Show overheal outside the bar" is off by default; saved values from when it was on follow once.
+    if s.overhealDefaultVersion ~= 2 then
+        if s.overheal == true then s.overheal = false end
+        s.overhealDefaultVersion = 2
     end
 end
 
@@ -1456,6 +1745,12 @@ frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+frame:RegisterEvent("PLAYER_DEAD")
+if type(frame.RegisterUnitEvent) == "function" then
+    pcall(frame.RegisterUnitEvent, frame, "UNIT_DISPLAYPOWER", "player")
+else
+    pcall(frame.RegisterEvent, frame, "UNIT_DISPLAYPOWER")
+end
 for event in pairs(UNIT_EVENTS) do frame:RegisterEvent(event) end
 
 local platesDirty = false
@@ -1477,15 +1772,35 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         return
     end
     if not settings then return end
+    if event == "PLAYER_DEAD" then
+        hideMana()
+        return
+    end
+    if event == "UNIT_DISPLAYPOWER" then
+        if isSecret(arg1) or arg1 ~= "player" then return end
+        local powerType = plainAsk(UnitPowerType, "player")
+        if powerType ~= nil and powerType ~= 0 then hideMana() end
+        return
+    end
     if event == "NAME_PLATE_UNIT_REMOVED" then
-        if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
-            and not isSecret(arg1) and type(arg1) == "string" then
-            local plate = ask(C_NamePlate.GetNamePlateForUnit, arg1)
-            local bar = nameplateHealthBar(plate)
-            if bar then
-                local o = overlays[bar]
-                if o then o.snap = true; o.unit = nil end
+        if not isSecret(arg1) and type(arg1) == "string" then
+            local rawPlate = (type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function")
+                and ask(C_NamePlate.GetNamePlateForUnit, arg1) or nil
+            local plate = (not isSecret(rawPlate) and type(rawPlate) == "table") and rawPlate or nil
+            local bar = plate and nameplateHealthBar(plate) or nil
+            local o = bar and overlays[bar] or nil
+            if o then
+                o.snap = true; o.unit = nil
                 hideOverlay(o)
+            else
+                -- Platynator / Plater may hide its display before our handler runs, leaving
+                -- nameplateHealthBar nil or returning a different bar: clear any overlay bound to this plate or unit.
+                for _, ov in pairs(overlays) do
+                    if ov.isPlate and ((plate and ov.plate == plate) or ov.unit == arg1) then
+                        ov.snap = true; ov.unit = nil
+                        hideOverlay(ov)
+                    end
+                end
             end
         end
         if settings.nameplates then platesDirty = true; plateDirtySweep = true end
@@ -1722,6 +2037,7 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
         o.compact = false
         setLabel(o, healthBar, incoming, shownHot, everyone)
         o.shown = true
+        ns._syncHealBarFX(o, healthBar, hasDirect, shownHot ~= nil and shownHot > 0, hasOthers, hasDirect)
     end)
     return ok
 end
@@ -1736,6 +2052,15 @@ ns._settings = function() return settings end
 ns._defaults = function() return DEFAULTS end
 ns._updateAll = updateAll
 ns.DEFAULTS = DEFAULTS
+
+if BIT.SmoothBridge then
+    BIT.SmoothBridge.RegisterRefresh(function()
+        if settings then
+            updateAll(false)
+            updateMana()
+        end
+    end)
+end
 
 if BIT.RegisterWaker then
     BIT.RegisterWaker("HealPrediction", function()

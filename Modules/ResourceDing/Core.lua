@@ -117,6 +117,7 @@ local defaults = {
   shardOffset = -52, -- the warlock diamonds' own offset: dots and diamonds move independently
   shards = true,         -- a warlock's Soul Shard coming in plays the sound (Shards.lua)
   shardDiamonds = true,  -- and they show as purple diamonds under the target's nameplate
+  animateMarks = false,  -- crystal levitation/bursts on shards & pop/finisher surge on combo dots
   mana = true,           -- a sound when mana climbs to manaPercent (Mana.lua); manaPercent is
   manaSound = "ready",   -- set per class when the settings load: 80 for a warlock, 100 for others
 }
@@ -130,12 +131,16 @@ local function initializeDatabase()
     if type(UsefulPlatesAndTooltips_ResourceDingDB) ~= "table" then UsefulPlatesAndTooltips_ResourceDingDB = {} end
     store = UsefulPlatesAndTooltips_ResourceDingDB
   end
+  local hadAnimateMarks = (store.animateMarks ~= nil)
   for key, value in pairs(defaults) do
     local saved = store[key]
     if type(saved) ~= type(value) or (type(value) == "number"
       and (saved ~= saved or saved == math.huge or saved == -math.huge)) then
       store[key] = value
     end
+  end
+  if not hadAnimateMarks and BIT.Presets and type(BIT.Presets.Get) == "function" and BIT.Presets.Get() == "juicy" then
+    store.animateMarks = true
   end
   if not Addon.SOUNDS[store.sound] then store.sound = defaults.sound end
   if type(store.dotOffset) ~= "number" then store.dotOffset = defaults.dotOffset

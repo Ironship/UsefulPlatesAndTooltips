@@ -22,8 +22,9 @@ local QUIET_AFTER_WORLD = 3 -- seconds to let the post-loading count settle
 
 local count, lastMaximum, quietUntil = nil, nil, 0
 local unreadable = false -- the last check read a secret count: keep the latch, show no row
-local row, more
+local row, more, shardFx
 local diamonds = {}
+local lastAnimatedShown = nil
 
 local function shardOpacity(style)
   if type(style) == "table" and type(style.opacity) == "number" then return style.opacity end
@@ -155,10 +156,11 @@ local function healthBarOf(plate)
 end
 
 local function hide()
+  if shardFx then shardFx:SetEnabled(false) end
   if not row then return end
   row:Hide()
   if row:GetParent() ~= UIParent then row:SetParent(UIParent) end
-  row._host, row._bar = nil, nil
+  row._host, row._bar, row._plate = nil, nil, nil
 end
 
 local cachedShardStyle
@@ -191,8 +193,11 @@ function Addon.RefreshShards()
   local shown = math.min(count, MAX_DIAMONDS)
   local step = Addon.ShardStep(size)
   local artStyle = BIT and BIT.Art and type(BIT.Art.Get) == "function" and BIT.Art.Get() or "2d"
+  local animOn = Addon.db.animateMarks == true and BIT.BarFX ~= nil
+  -- Disable ShardFX BEFORE static repaint when toggling off so _resetDiamonds() doesn't clobber fresh paint/glows.
+  if shardFx and not animOn then shardFx:SetEnabled(false) end
   local needLayout = row._shown ~= shown or row._count ~= count or row._size ~= size
-    or row._styleRev ~= shardStyleRev or row._art ~= artStyle
+    or row._styleRev ~= shardStyleRev or row._art ~= artStyle or row._animOn ~= animOn
   if needLayout then
     local style = shardStyle()
     for i = 1, MAX_DIAMONDS do
@@ -216,24 +221,40 @@ function Addon.RefreshShards()
     more:ClearAllPoints()
     more:SetPoint("LEFT", row, "LEFT", span + 4, 0)
     row:SetSize(span, size)
-    row._shown, row._count, row._size, row._styleRev, row._art = shown, count, size, shardStyleRev, artStyle
+    row._shown, row._count, row._size, row._styleRev, row._art, row._animOn = shown, count, size, shardStyleRev, artStyle, animOn
   end
   local host = (BIT.Plate and BIT.Plate.WidgetHost and BIT.Plate.WidgetHost(plate)) or plate
   local shardOffset = tonumber(Addon.db.shardOffset) or -52
   if shardOffset ~= shardOffset then shardOffset = -52 end
   if shardOffset < -140 then shardOffset = -140 elseif shardOffset > 80 then shardOffset = 80 end
   local healthBar = healthBarOf(plate)
-  if not healthBar then row:Hide(); return end
+  if not healthBar then return hide() end
   if row._host ~= host then
     row:SetParent(host)
     row._host, row._bar = host, nil
   end
+  row._plate = plate
   if row._bar ~= healthBar or row._offset ~= shardOffset then
     row:ClearAllPoints()
     row:SetPoint("TOP", healthBar, "BOTTOM", 0, -shardOffset)
     row._bar, row._offset = healthBar, shardOffset
   end
   row:Show()
+  if BIT.BarFX and type(BIT.BarFX.AttachShardFX) == "function" then
+    if animOn and not shardFx then
+      shardFx = BIT.BarFX.AttachShardFX(row, diamonds, { size = size, levelOffset = 4 })
+    end
+    if shardFx then
+      local op = shardOpacity(shardStyle())
+      if shardFx.SetOpacity then shardFx:SetOpacity(op) elseif shardFx.frame then shardFx.frame:SetAlpha(op) end
+      shardFx:SetState(shown, size)
+      shardFx:SetEnabled(animOn)
+      if animOn and lastAnimatedShown ~= nil and shown > lastAnimatedShown then
+        shardFx:TriggerGain(shown)
+      end
+    end
+  end
+  lastAnimatedShown = shown
 end
 
 function Addon.CheckShards(silent)
@@ -256,6 +277,8 @@ function Addon.CheckShards(silent)
   end
   if wasUnreadable or n ~= before or before == nil then
     Addon.RefreshShards()
+    -- Keep lastAnimatedShown synced even when no nameplate is shown so targeting later doesn't play a stale gain burst.
+    lastAnimatedShown = math.min(n, MAX_DIAMONDS)
   end
 end
 
@@ -281,10 +304,18 @@ local function start()
     end
     pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
   end
-  events:SetScript("OnEvent", function(_, event, _, powerToken)
+  events:SetScript("OnEvent", function(_, event, unit, powerToken)
     if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT")
         and not isSecret(powerToken) and type(powerToken) == "string" and powerToken ~= "SOUL_SHARDS" then
       return
+    end
+    if event == "NAME_PLATE_UNIT_REMOVED" and not isSecret(unit) and type(unit) == "string"
+        and C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+      local plate = plain(C_NamePlate.GetNamePlateForUnit, unit)
+      if plate and row and (plate == row._plate or plate == row._host) then
+        hide()
+        return
+      end
     end
     if event == "PLAYER_ENTERING_WORLD" then
       quietUntil = GetTime() + QUIET_AFTER_WORLD

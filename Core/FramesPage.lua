@@ -117,7 +117,67 @@ local function build(content)
   reset:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
   card:SetHeight(cy + 34)
 
-  content:SetHeight(-y + card:GetHeight() + 12)
+  local totalH = -y + card:GetHeight() + 12
+  if BIT.SmoothBridge then
+    local sabCard = CreateFrame("Frame", nil, content, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    sabCard:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -10)
+    sabCard:SetPoint("RIGHT", -10, 0)
+    UI.Backdrop(sabCard, 0.09)
+
+    local sy = 10
+    local sHead = UI.Header(sabCard, "SMOOTH ANIMATED BARS")
+    sHead:SetPoint("TOPLEFT", 10, -sy)
+    sHead:SetPoint("RIGHT", -10, 0)
+    sy = sy + 26
+
+    local updateStatus
+    local toggleRow = BIT.Looks.Rows.Check(sabCard, "Render overlays through Smooth Animated Bars",
+      function() return BIT.SmoothBridge.UserEnabled() end,
+      function(val)
+        BIT.SmoothBridge.SetUserEnabled(val)
+        if updateStatus then updateStatus() end
+      end,
+      { tooltip = "When Smooth Animated Bars is installed with 'Other Addons' Bars' enabled, DoesItDiePlus feeds its "
+          .. "DoT, Cast, Heal, Overheal and Mana Cost bars into Smooth Animated Bars' liquid renderer while keeping "
+          .. "DoesItDiePlus's accurate tracking, kill skulls and particles." })
+    toggleRow:SetPoint("TOPLEFT", sabCard, "TOPLEFT", 4, -sy)
+    sy = sy + ROW
+
+    local status = sabCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    status:SetPoint("TOPLEFT", sabCard, "TOPLEFT", 12, -sy - 2)
+    status:SetPoint("RIGHT", sabCard, "RIGHT", -12, 0)
+    status:SetJustifyH("LEFT")
+    status:SetWordWrap(true)
+
+    updateStatus = function()
+      if not BIT.SmoothBridge.IsInstalled() then
+        status:SetTextColor(0.65, 0.65, 0.65)
+        status:SetText(BIT.L("Smooth Animated Bars is not installed. Enable it alongside DoesItDiePlus to use its liquid rendering on DoT, Cast and Heal bars."))
+      elseif not BIT.SmoothBridge.UserEnabled() then
+        status:SetTextColor(0.85, 0.75, 0.45)
+        status:SetText(BIT.L("Bridge paused. DoesItDiePlus is rendering its own bars."))
+      else
+        local conflicts = BIT.SmoothBridge.Conflicts()
+        if #conflicts == 0 then
+          status:SetTextColor(0.45, 0.95, 0.55)
+          status:SetText(BIT.L("Connected: Smooth Animated Bars is rendering DoesItDiePlus overlays using DoesItDiePlus tracking data."))
+        else
+          status:SetTextColor(1.0, 0.78, 0.35)
+          status:SetText(table.concat(conflicts, "\n"))
+        end
+      end
+      local sh = math.max(24, (status:GetStringHeight() or 24) + 14)
+      sabCard:SetHeight(sy + sh + 8)
+      content:SetHeight(totalH + sabCard:GetHeight() + 10)
+    end
+    sabCard:SetScript("OnShow", updateStatus)
+    BIT.SmoothBridge.RegisterRefresh(function()
+      if sabCard:IsShown() then updateStatus() end
+    end)
+    updateStatus()
+  else
+    content:SetHeight(totalH)
+  end
 end
 
 BIT.RegisterTab("Frames", {

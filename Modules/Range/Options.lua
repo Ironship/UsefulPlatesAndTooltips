@@ -24,8 +24,9 @@ local DISABLED_ALPHA = 0.35
 -- One click each: the two marks and the dimming. The size, the height and the measuring spell
 -- are the player's own and stay as they are.
 local PRESETS = {
-  { id = "minimal", label = "Minimal", values = { showIn = false, showOut = true, dimIcons = false } },
-  { id = "classic", label = "Classic", values = { showIn = true, showOut = true, dimIcons = true } },
+  { id = "minimal", label = "Minimal", values = { showIn = false, showOut = true, dimIcons = false, size = 18 } },
+  { id = "classic", label = "Classic", values = { showIn = false, showOut = true, dimIcons = true, size = 22 } },
+  { id = "juicy", label = "Juicy", values = { showIn = true, showOut = true, dimIcons = true, size = 22 } },
   { id = "bare", label = "Bare", values = { showIn = false, showOut = false, dimIcons = false } },
 }
 
@@ -298,14 +299,14 @@ local function buildTabs()
     { tooltip = "The green checkmark over your target while one of the measuring spells reaches it." })
   iconTab:checkbox("showOut", "Red X out of range",
     { tooltip = "The red X over your target while none of the measuring spells reaches it." })
+  local shown = function(s) return s.showIn or s.showOut end
   iconTab:checkbox("frameFirst", "Beside the target frame, even with a nameplate",
-    { tooltip = "The mark sits beside the target frame instead of above the target's nameplate. "
+    { enabledIf = shown, tooltip = "The mark sits beside the target frame instead of above the target's nameplate. "
       .. "Without a target frame on screen it stays above the nameplate." })
   iconTab:checkbox("besideFrame", "Beside the target frame without a nameplate",
-    { tooltip = "Without a nameplate (nameplates off, the target off screen) the mark sits beside "
+    { enabledIf = shown, tooltip = "Without a nameplate (nameplates off, the target off screen) the mark sits beside "
       .. "the target frame instead." })
   iconTab:gap()
-  local shown = function(s) return s.showIn or s.showOut end
   iconTab:slider("size", "Mark size", 12, 64, 2,
     { enabledIf = shown, tooltip = "The mark's size in pixels." })
   iconTab:choice("position", "Nameplate position", POSITIONS,
@@ -364,6 +365,14 @@ if BIT.Art and type(BIT.Art.Subscribe) == "function" then
   BIT.Art.Subscribe(function()
     update()
     updatePreview()
+  end)
+end
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+  BIT.Presets.Subscribe(function()
+    if window then
+      refreshControls()
+      updatePreview()
+    end
   end)
 end
 

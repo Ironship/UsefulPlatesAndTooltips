@@ -495,29 +495,52 @@ function Style.Resolve(moduleName, legacy)
 
   local function clearBorder(holder)
     local edges = holder._edges
-    if not edges then return end
-    for i = 1, 4 do edges[i]:Hide() end
+    if edges then
+      for i = 1, 4 do edges[i]:Hide() end
+    end
+    if holder._borderFrame then holder._borderFrame:Hide() end
   end
 
-  local function paintBorder(holder, border, c, alpha)
+  local function paintBorder(holder, border, c, alpha, raised)
     if not border or border <= 0 then return clearBorder(holder) end
+    local w = type(holder.GetWidth) == "function" and holder:GetWidth() or 0
+    local h = type(holder.GetHeight) == "function" and holder:GetHeight() or 0
+    local eff = border
+    if type(w) == "number" and w > 0 then eff = math.min(eff, w * 0.5) end
+    if type(h) == "number" and h > 0 then eff = math.min(eff, h * 0.5) end
+    if eff <= 0 then return clearBorder(holder) end
+    local host = holder
+    if raised then
+      local bf = holder._borderFrame
+      if not bf then
+        local createOverlayFrame = (BIT and BIT.CreateOverlayFrame) or CreateFrame
+        bf = createOverlayFrame("Frame", nil, holder)
+        bf:SetAllPoints(holder)
+        holder._borderFrame = bf
+      end
+      local lvl = type(holder.GetFrameLevel) == "function" and holder:GetFrameLevel()
+      if type(lvl) == "number" and type(bf.SetFrameLevel) == "function" then
+        bf:SetFrameLevel(math.min(lvl + 2, 9999))
+      end
+      bf:Show()
+      host = bf
+    end
     local edges = holder._edges
     if not edges then
-      edges = BIT.CreateSpanOutline(holder, holder)
+      edges = BIT.CreateSpanOutline(host, holder)
       holder._edges = edges
     end
-    edges[1]:SetHeight(border)
-    edges[2]:SetHeight(border)
-    edges[3]:SetWidth(border)
-    edges[4]:SetWidth(border)
+    edges[1]:SetHeight(eff)
+    edges[2]:SetHeight(eff)
+    edges[3]:SetWidth(eff)
+    edges[4]:SetWidth(eff)
     for i = 1, 4 do
       edges[i]:SetColorTexture(c[1], c[2], c[3], alpha)
       edges[i]:Show()
     end
   end
 
-  local function paint(holder, style, c, alpha)
-    paintBorder(holder, style.border, c, alpha)
+  local function paintFill(holder, c, alpha)
     local segTex = artTexture("segment", MARKER_SEGMENT)
     if segTex and segTex ~= WHITE then
       holder.fill:SetTexture(segTex)
@@ -525,6 +548,11 @@ function Style.Resolve(moduleName, legacy)
     else
       holder.fill:SetColorTexture(c[1], c[2], c[3], alpha)
     end
+  end
+
+  local function paint(holder, style, c, alpha)
+    paintBorder(holder, style.border, c, alpha)
+    paintFill(holder, c, alpha)
   end
 
   local function toSquare(holder)
@@ -555,6 +583,8 @@ function Style.Resolve(moduleName, legacy)
     local thick = math.max(1, style.thickness * style.scale)
     local gap = math.max(0, style.gap * style.scale)
     local len = math.max(1, style.length * style.scale)
+
+    if style.shape ~= "bar" then clearBorder(container) end
 
     if style.shape == "dots" then
       local borderPx = math.max(0, style.border * style.scale)
@@ -644,15 +674,17 @@ function Style.Resolve(moduleName, legacy)
 
     if style.shape == "bar" then
       local fill, rest = markers[1], markers[2]
-      local width = len
+      -- Span the full slot rail (totalCount * (len + gap) - gap) so Bar stays readable instead of a 1-slot stub.
+      local width = totalCount > 0 and math.max(len, totalCount * (len + gap) - gap) or len
       container:SetSize(width, thick)
-      local fillW = totalCount > 0 and math.max(0, len * activeCount / totalCount) or 0
+      local fillW = totalCount > 0 and math.max(0, width * activeCount / totalCount) or 0
       if fill then
         fill:SetShown(fillW > 0.5)
         fill:SetSize(fillW, thick)
         fill:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
         toSquare(fill)
-        paint(fill, style, c, activeAlpha)
+        clearBorder(fill)
+        paintFill(fill, c, activeAlpha)
         if rest then
           rest:SetShown(fillW < width - 0.5)
           rest:SetSize(math.max(0, width - fillW), thick)
@@ -660,9 +692,12 @@ function Style.Resolve(moduleName, legacy)
           -- The remainder is always the inactive share, even when a sub-half-pixel
           -- active fill is hidden. Keep its quarter-alpha contract at every width.
           toSquare(rest)
-          paint(rest, style, c, dimAlpha)
+          clearBorder(rest)
+          paintFill(rest, c, dimAlpha)
         end
       end
+      -- One clean outer border on a raised child frame above fill/rest (never behind child frames, no double seam).
+      paintBorder(container, style.border, c, activeCount > 0 and activeAlpha or dimAlpha, true)
       for i = 3, #markers do markers[i]:SetShown(false) toSquare(markers[i]) end
       pcall(function()
         for i = 1, #markers do
@@ -1052,10 +1087,10 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
 
   -- The shared rows (Core/LookRows.lua): the same slider, drop-down and check box as every module's own options.
   -- Rows indent their own labels by +6 px, so anchoring them at 0 aligns labels flush with x = 6 headers/buttons.
-  local function slider(label, minv, maxv, step, key, display, suffix)
+  local function slider(label, minv, maxv, step, key, display, suffix, enabledIf)
     local row = BIT.Looks.Rows.Slider(panel, label, minv, maxv, step,
       function() return currentStyle()[key] end,
-      function(v) commit(key, v) end, { display = display, suffix = suffix })
+      function(v) commit(key, v) end, { display = display, suffix = suffix, enabledIf = enabledIf })
     row:SetPoint("TOPLEFT", 0, y)
     y = y - row:GetHeight()
     controls.sliders[key] = row
@@ -1085,7 +1120,11 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
   if capabilities.geometry then
     slider("Thickness", 1, 64, 1, "thickness", nil, " px")
     slider("Gap", 0, 32, 1, "gap", nil, " px")
-    slider("Length", 1, 128, 1, "length", nil, " px")
+    local lengthUsed = function()
+      local sh = currentStyle().shape
+      return sh == "segments" or sh == "bar"
+    end
+    slider("Length", 1, 128, 1, "length", nil, " px", lengthUsed)
   end
 
   if capabilities.scale then slider("Scale", 0.5, 3, 0.05, "scale", function(v) return string.format("%.2fx", v) end) end

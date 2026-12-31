@@ -1,0 +1,454 @@
+"""Generates procedural animated school fill textures and FX/particle sprites.
+
+    python tools/make_fx_textures.py
+
+Outputs:
+  - Core/Textures/Fill/Fill_fx_*.tga  (seamless 128x64 school fill textures for Core/Looks.lua & Core/BarFX.lua)
+  - Core/Textures/FX/*.tga            (crisp particle/rim/glow/shard/plus/leaf/star/skull sprites for Core/BarFX.lua)
+
+Pure Python standard library (uncompressed 32-bit TGA, top-left origin).
+Visual FX concepts and glassy bubble formula adapted from
+Smooth Animated Bars (MIT License, Copyright (c) 2026 Jordan, see Core/LICENSE-SmoothAnimatedBars.txt).
+"""
+import math
+import os
+import struct
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+FILL_OUT = os.path.join(ROOT, "Core", "Textures", "Fill")
+FX_OUT = os.path.join(ROOT, "Core", "Textures", "FX")
+
+
+def clamp(v, lo=0.0, hi=1.0):
+    if v < lo:
+        return lo
+    if v > hi:
+        return hi
+    return v
+
+
+def smoothstep(a, b, x):
+    if b == a:
+        return 0.0
+    t = clamp((x - a) / (b - a))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def save_tga(directory, filename, w, h, fn):
+    os.makedirs(directory, exist_ok=True)
+    data = bytearray(w * h * 4)
+    idx = 0
+    for y in range(h):
+        for x in range(w):
+            out = fn(x, y, w, h)
+            if len(out) == 4:
+                rr, gg, bb, aa = out
+            else:
+                rr = gg = bb = out[0]
+                aa = out[1]
+            data[idx] = int(round(clamp(bb) * 255))
+            data[idx + 1] = int(round(clamp(gg) * 255))
+            data[idx + 2] = int(round(clamp(rr) * 255))
+            data[idx + 3] = int(round(clamp(aa) * 255))
+            idx += 4
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, w, h, 32, 0x28)
+    with open(os.path.join(directory, filename), "wb") as f:
+        f.write(header)
+        f.write(data)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic periodic 2D noise & seamless Voronoi helpers
+# ---------------------------------------------------------------------------
+
+def _hash2(ix, iy, seed):
+    n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFFFF) / float(0xFFFFFF)
+
+
+def pnoise(u, v, px, py, seed=1):
+    """Periodic bilinear value noise on [0, 1)^2 with integer periods (px, py)."""
+    x = (u % 1.0) * px
+    y = (v % 1.0) * py
+    ix = int(math.floor(x))
+    iy = int(math.floor(y))
+    fx = x - ix
+    fy = y - iy
+    sx = fx * fx * (3.0 - 2.0 * fx)
+    sy = fy * fy * (3.0 - 2.0 * fy)
+    x0 = ix % px
+    x1 = (ix + 1) % px
+    y0 = iy % py
+    y1 = (iy + 1) % py
+    n00 = _hash2(x0, y0, seed)
+    n10 = _hash2(x1, y0, seed)
+    n01 = _hash2(x0, y1, seed)
+    n11 = _hash2(x1, y1, seed)
+    nx0 = n00 + (n10 - n00) * sx
+    nx1 = n01 + (n11 - n01) * sx
+    return nx0 + (nx1 - nx0) * sy
+
+
+def fbm(u, v, px, py, octaves=4, seed=1):
+    total = 0.0
+    amp = 0.5
+    norm = 0.0
+    for i in range(octaves):
+        total += amp * pnoise(u, v, px << i, py << i, seed + i * 19)
+        norm += amp
+        amp *= 0.5
+    return total / norm
+
+
+def worley_edge(u, v, px, py, seed=7):
+    """Returns (d1, d2 - d1) for periodic Voronoi cells: d2 - d1 is ~0 on cell borders."""
+    x = (u % 1.0) * px
+    y = (v % 1.0) * py
+    ix = int(math.floor(x))
+    iy = int(math.floor(y))
+    d1 = 1e9
+    d2 = 1e9
+    for dy in (-1, 0, 1):
+        cy = iy + dy
+        wy = cy % py
+        for dx in (-1, 0, 1):
+            cx = ix + dx
+            wx = cx % px
+            ox = _hash2(wx, wy, seed)
+            oy = _hash2(wx, wy, seed + 131)
+            px_pt = cx + 0.12 + 0.76 * ox
+            py_pt = cy + 0.12 + 0.76 * oy
+            dist = math.hypot(x - px_pt, y - py_pt)
+            if dist < d1:
+                d2 = d1
+                d1 = dist
+            elif dist < d2:
+                d2 = dist
+    return d1, d2 - d1
+
+
+# ---------------------------------------------------------------------------
+# Seamless animated school fill textures (Core/Textures/Fill/Fill_fx_*.tga)
+# ---------------------------------------------------------------------------
+
+def tex_fx_flames(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    warp = fbm(u, v, 4, 2, octaves=3, seed=11) * 0.22
+    n1 = fbm(u + warp, v * 1.0 - warp * 0.5, 6, 3, octaves=4, seed=23)
+    n2 = fbm(u * 1.0 - warp * 0.6, v + 0.35, 8, 4, octaves=3, seed=47)
+    ridge = 1.0 - abs(2.0 * n1 - 1.0)
+    tongue = clamp(ridge ** 1.5 * 0.72 + n2 * 0.45)
+    lum = 0.65 + 0.35 * smoothstep(0.35, 0.92, tongue)
+    alpha = clamp(0.24 + 0.76 * smoothstep(0.18, 0.88, tongue))
+    return lum, alpha
+
+
+def tex_fx_nebula(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    wx = fbm(u, v, 4, 2, octaves=3, seed=53)
+    wy = fbm(u + 0.4, v + 0.2, 4, 2, octaves=3, seed=71)
+    swirl = fbm(u + (wx - 0.5) * 0.32, v + (wy - 0.5) * 0.32, 4, 2, octaves=4, seed=89)
+    vein = 1.0 - abs(2.0 * swirl - 1.0)
+    val = clamp(swirl * 0.52 + (vein ** 2.0) * 0.62)
+    lum = 0.55 + 0.45 * smoothstep(0.32, 0.92, val)
+    alpha = clamp(0.26 + 0.74 * smoothstep(0.16, 0.85, val))
+    return lum, alpha
+
+
+def tex_fx_caustics(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    warp = (fbm(u, v, 4, 2, octaves=2, seed=101) - 0.5) * 0.08
+    _, e1 = worley_edge(u + warp, v - warp, 6, 3, seed=107)
+    _, e2 = worley_edge(u - warp * 0.7 + 0.17, v + warp + 0.31, 8, 4, seed=149)
+    web1 = 1.0 - smoothstep(0.0, 0.16, e1)
+    web2 = 1.0 - smoothstep(0.0, 0.18, e2)
+    web = clamp(web1 * 0.78 + web2 * 0.48)
+    base = fbm(u, v, 4, 2, octaves=3, seed=173) * 0.32
+    lum = 0.68 + 0.32 * web
+    alpha = clamp(0.22 + base + 0.72 * web)
+    return lum, alpha
+
+
+def tex_fx_frost(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    d1, edge = worley_edge(u, v, 8, 4, seed=211)
+    facet = 1.0 - smoothstep(0.0, 0.11, edge)
+    glint = smoothstep(0.58, 0.95, 1.0 - d1)
+    sheen = 0.5 + 0.5 * math.sin((u * 4.0 + v * 2.0) * math.pi * 2.0)
+    val = clamp(facet * 0.82 + glint * 0.35 + sheen * 0.14)
+    lum = 0.72 + 0.28 * val
+    alpha = clamp(0.24 + 0.74 * val)
+    return lum, alpha
+
+
+def tex_fx_blood(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    wx = (fbm(u, v, 4, 2, octaves=3, seed=251) - 0.5) * 0.22
+    n = fbm(u + wx, v + wx * 0.4, 5, 3, octaves=4, seed=277)
+    d1, edge = worley_edge(u + wx * 0.4, v, 5, 3, seed=307)
+    ribbon = 1.0 - abs(2.0 * n - 1.0)
+    vein = 1.0 - smoothstep(0.0, 0.14, edge)
+    val = clamp(ribbon * 0.55 + vein * 0.35 + (1.0 - d1) * 0.22)
+    lum = 0.52 + 0.48 * smoothstep(0.25, 0.9, val)
+    alpha = clamp(0.32 + 0.68 * smoothstep(0.15, 0.85, val))
+    return lum, alpha
+
+
+def tex_fx_cracks(x, y, w, h):
+    u = x / float(w)
+    v = y / float(h)
+    _, e1 = worley_edge(u, v, 6, 3, seed=331)
+    _, e2 = worley_edge(u + 0.23, v + 0.41, 10, 5, seed=359)
+    crack1 = 1.0 - smoothstep(0.0, 0.08, e1)
+    crack2 = 1.0 - smoothstep(0.0, 0.07, e2)
+    glass = 0.38 + 0.24 * math.sin((v * 2.0 - 0.25) * math.pi)
+    val = clamp(crack1 * 0.9 + crack2 * 0.55)
+    lum = 0.72 + 0.28 * val
+    alpha = clamp(glass * 0.45 + 0.78 * val)
+    return lum, alpha
+
+
+# ---------------------------------------------------------------------------
+# FX / Particle sprites (Core/Textures/FX/*.tga)
+# ---------------------------------------------------------------------------
+
+def sprite_spark(x, y, w, h):
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    # Slightly elongated glowing ember/spark droplet
+    dx = nx * 1.35
+    dy = ny * 0.95
+    r = math.hypot(dx, dy)
+    core = math.exp(-r * r * 6.5)
+    halo = math.exp(-r * r * 2.4) * 0.55
+    alpha = clamp((core + halo) * (1.0 - smoothstep(0.72, 1.0, r)))
+    return 1.0, alpha
+
+
+def sprite_mote(x, y, w, h):
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    r = math.hypot(nx, ny)
+    alpha = clamp(math.exp(-r * r * 3.8) * (1.0 - smoothstep(0.75, 1.0, r)))
+    return 1.0, alpha
+
+
+def sprite_plus(x, y, w, h):
+    nx = abs((x + 0.5) / w * 2.0 - 1.0)
+    ny = abs((y + 0.5) / h * 2.0 - 1.0)
+    arm_w = 0.24
+    arm_l = 0.74
+    # Signed distance to rounded cross
+    d_h = max(nx - arm_l, ny - arm_w)
+    d_v = max(nx - arm_w, ny - arm_l)
+    d = min(d_h, d_v)
+    body = 1.0 - smoothstep(-0.04, 0.08, d)
+    # Soft outer halo fading cleanly to 0 before texture borders + crisp inner core
+    border_fade = 1.0 - smoothstep(0.78, 0.98, max(nx, ny))
+    halo = (1.0 - smoothstep(0.0, 0.32, d)) * 0.35 * border_fade
+    lum = 0.88 + 0.12 * (1.0 - smoothstep(0.0, 0.22, math.hypot(nx, ny)))
+    return lum, clamp(max(body, halo))
+
+
+def sprite_leaf(x, y, w, h):
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    # Rotate 35 degrees for graceful drifting leaf look
+    ang = -0.6
+    rx = nx * math.cos(ang) - ny * math.sin(ang)
+    ry = nx * math.sin(ang) + ny * math.cos(ang)
+    # Almond/leaf contour: wider in middle, tapered tips along rx in [-0.78, 0.78]
+    t = rx / 0.78
+    if abs(t) >= 1.0:
+        return 1.0, 0.0
+    half_w = 0.44 * math.sqrt(max(0.0, 1.0 - t * t)) * (1.0 - 0.18 * t)
+    d = abs(ry) - half_w
+    alpha = 1.0 - smoothstep(-0.04, 0.09, d)
+    vein = 1.0 - smoothstep(0.0, 0.07, abs(ry))
+    lum = 0.82 + 0.18 * vein
+    return lum, clamp(alpha)
+
+
+def sprite_star(x, y, w, h):
+    nx = abs((x + 0.5) / w * 2.0 - 1.0)
+    ny = abs((y + 0.5) / h * 2.0 - 1.0)
+    r = math.hypot(nx, ny)
+    # Sharp 4-point star flare
+    ray_x = math.exp(-ny * 9.0) * math.exp(-nx * 2.2)
+    ray_y = math.exp(-nx * 9.0) * math.exp(-ny * 2.2)
+    core = math.exp(-r * r * 10.0)
+    alpha = clamp((core * 0.95 + (ray_x + ray_y) * 0.85) * (1.0 - smoothstep(0.8, 1.0, r)))
+    return 1.0, alpha
+
+
+def sprite_shard(x, y, w, h):
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    # Asymmetric crystalline diamond/shard convex polygon (exact half-space SDF: zero border X-streaks)
+    verts = [(0.0, -0.82), (0.46, -0.10), (0.14, 0.84), (-0.42, 0.12)]
+    signed = -1e9
+    for i in range(len(verts)):
+        x1, y1 = verts[i]
+        x2, y2 = verts[(i + 1) % len(verts)]
+        ex, ey = x2 - x1, y2 - y1
+        elen = math.hypot(ex, ey)
+        sd = ((nx - x1) * ey - (ny - y1) * ex) / elen
+        if sd > signed:
+            signed = sd
+    alpha = 1.0 - smoothstep(-0.04, 0.08, signed)
+    # Bright specular edge highlight on one facet
+    facet = 0.72 + 0.28 * smoothstep(-0.3, 0.35, nx - ny * 0.5)
+    rim = (1.0 - smoothstep(0.0, 0.14, abs(signed))) * 0.25
+    return clamp(facet + rim), clamp(alpha)
+
+
+def sprite_bubble(x, y, w, h):
+    """Glassy bubble adapted from Smooth Animated Bars (MIT): bottom-right transmission rim,
+    faint interior body, top-left specular crescent, and bottom-right inner glint."""
+    c = (w - 1) / 2.0
+    dx = (x - c) / c
+    dy = (y - c) / c
+    d = math.hypot(dx, dy)
+    lit = 0.55 + 0.45 * max(0.0, (dx + dy) / 1.41421356)
+    ring = math.exp(-((d - 0.8) / 0.14) ** 2) * lit
+    body = 0.2 * min(1.0, max(0.0, (0.8 - d) / 0.15))
+    hl = math.exp(-(math.hypot((dx + 0.3) / 1.3, dy + 0.34) / 0.24) ** 2)
+    glint = 0.7 * math.exp(-(math.hypot(dx - 0.4, dy - 0.38) / 0.12) ** 2)
+    a = min(1.0, ring * 0.9 + body + hl + glint)
+    if d > 0.95:
+        a *= max(0.0, 1.0 - (d - 0.95) / 0.05)
+    return 1.0, a
+
+
+def sprite_rim(x, y, w, h):
+    # Bright vertical crescent highlight peaking near u = 0.70, curving gently at top/bottom
+    u = (x + 0.5) / float(w)
+    v = (y + 0.5) / float(h) * 2.0 - 1.0
+    curve = 0.70 - 0.14 * (v * v)
+    dist = abs(u - curve)
+    line = math.exp(-((dist / 0.12) ** 2))
+    tail = smoothstep(0.05, curve, u) * (1.0 - smoothstep(curve, 0.98, u)) * 0.35
+    vfade = 1.0 - 0.28 * (v * v)
+    alpha = clamp((line + tail) * vfade)
+    return 1.0, alpha
+
+
+def sprite_glow(x, y, w, h):
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    r = math.hypot(nx, ny)
+    alpha = clamp(((1.0 - smoothstep(0.0, 1.0, r)) ** 2.1))
+    return 1.0, alpha
+
+
+FILLS = [
+    ("Fill_fx_flames.tga", 128, 64, tex_fx_flames),
+    ("Fill_fx_nebula.tga", 128, 64, tex_fx_nebula),
+    ("Fill_fx_caustics.tga", 128, 64, tex_fx_caustics),
+    ("Fill_fx_frost.tga", 128, 64, tex_fx_frost),
+    ("Fill_fx_blood.tga", 128, 64, tex_fx_blood),
+    ("Fill_fx_cracks.tga", 128, 64, tex_fx_cracks),
+]
+
+def sprite_poison_skull_2d(x, y, w, h):
+    """Crisp stylized 2D toxic skull sprite (64x64) with outer venom glow, angled eyes, nose and teeth."""
+    raw_nx = (x + 0.5) / w * 2.0 - 1.0
+    raw_ny = (y + 0.5) / h * 2.0 - 1.0
+    nx = raw_nx
+    ny = raw_ny + 0.05  # shift slightly upward so jaw glow has full margin above bottom border
+
+    # Cranium dome (upper rounded ellipse) + jaw box (lower tapered rectangle)
+    cranium = math.hypot(nx / 0.68, (ny + 0.14) / 0.58) - 1.0
+    jaw_w = 0.42 - max(0.0, ny - 0.18) * 0.16
+    jaw_dx = abs(nx) - jaw_w
+    jaw_dy = max(0.08 - ny, ny - 0.72)
+    jaw = math.hypot(max(0.0, jaw_dx), max(0.0, jaw_dy)) + min(0.0, max(jaw_dx, jaw_dy)) - 0.08
+    # Cheekbone tuck for unmistakable skull silhouette
+    silhouette = min(cranium, jaw)
+
+    body = 1.0 - smoothstep(-0.04, 0.05, silhouette)
+    outline = (1.0 - smoothstep(0.0, 0.07, abs(silhouette))) * 0.85
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(abs(raw_nx), abs(raw_ny)))
+    outer_glow = (1.0 - smoothstep(0.0, 0.34, max(0.0, silhouette))) * 0.42 * border_fade
+
+    # Subtle venom shading across cranium (bright pale green-white top -> deeper toxic lime bottom)
+    shade = clamp(0.96 - (ny + 0.7) * 0.18 - (nx * nx) * 0.16)
+    rr = clamp(0.76 * shade + 0.12)
+    gg = clamp(1.00 * shade + 0.04)
+    bb = clamp(0.58 * shade)
+
+    # Dark menacing angled eye sockets
+    eye_l = math.hypot((nx + 0.25) / 0.17, (ny - 0.02 + (nx + 0.25) * 0.24) / 0.15)
+    eye_r = math.hypot((nx - 0.25) / 0.17, (ny - 0.02 - (nx - 0.25) * 0.24) / 0.15)
+    eyes = max(1.0 - smoothstep(0.78, 1.05, eye_l), 1.0 - smoothstep(0.78, 1.05, eye_r))
+    # Tiny toxic glowing pupils inside the dark sockets
+    pupil_l = math.exp(-(((nx + 0.24) / 0.065) ** 2 + ((ny - 0.02) / 0.065) ** 2))
+    pupil_r = math.exp(-(((nx - 0.24) / 0.065) ** 2 + ((ny - 0.02) / 0.065) ** 2))
+    pupils = clamp(pupil_l + pupil_r)
+
+    # Inverted heart / triangle nasal cavity
+    nose_h = clamp((ny - 0.14) / 0.20)
+    nose_w = 0.02 + 0.11 * nose_h
+    nose = (1.0 - smoothstep(nose_w - 0.025, nose_w + 0.025, abs(nx))) * smoothstep(0.11, 0.16, ny) * (1.0 - smoothstep(0.32, 0.37, ny))
+
+    # Teeth grooves along lower jaw
+    teeth_band = smoothstep(0.46, 0.51, ny) * (1.0 - smoothstep(0.70, 0.75, ny))
+    tooth_gaps = 0.0
+    for tx in (-0.20, 0.0, 0.20):
+        tooth_gaps = max(tooth_gaps, 1.0 - smoothstep(0.022, 0.048, abs(nx - tx)))
+    teeth_cut = teeth_band * tooth_gaps
+    mouth_line = (1.0 - smoothstep(0.015, 0.04, abs(ny - 0.48))) * (1.0 - smoothstep(0.28, 0.36, abs(nx)))
+
+    dark_cut = clamp(max(eyes, nose, teeth_cut * 0.92, mouth_line * 0.85))
+
+    # Dark outline around the skull so it pops crisply on any bright or dark bar
+    out_r, out_g, out_b = 0.08, 0.22, 0.05
+    glow_r, glow_g, glow_b = 0.46, 1.00, 0.18
+
+    if body > 0.01:
+        # Composite skull body, dark sockets/teeth, glowing lime pupils, and dark border
+        br = rr * (1.0 - dark_cut * 0.92) + 0.05 * dark_cut
+        bg = gg * (1.0 - dark_cut * 0.86) + 0.12 * dark_cut
+        bb2 = bb * (1.0 - dark_cut * 0.94) + 0.03 * dark_cut
+        br = clamp(br + pupils * 0.58)
+        bg = clamp(bg + pupils * 0.95)
+        bb2 = clamp(bb2 + pupils * 0.12)
+        # Blend dark outer edge rim
+        edge_w = clamp(outline * 0.75)
+        fr = br * (1.0 - edge_w) + out_r * edge_w
+        fg = bg * (1.0 - edge_w) + out_g * edge_w
+        fb = bb2 * (1.0 - edge_w) + out_b * edge_w
+        fa = clamp(max(body, outer_glow))
+        return fr, fg, fb, fa
+
+    if outer_glow > 0.01:
+        return glow_r, glow_g, glow_b, outer_glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
+SPRITES = [
+    ("Spark.tga", 32, 32, sprite_spark),
+    ("Mote.tga", 32, 32, sprite_mote),
+    ("Plus.tga", 32, 32, sprite_plus),
+    ("Leaf.tga", 32, 32, sprite_leaf),
+    ("Star.tga", 32, 32, sprite_star),
+    ("Shard.tga", 32, 32, sprite_shard),
+    ("Bubble.tga", 64, 64, sprite_bubble),
+    ("Rim.tga", 32, 64, sprite_rim),
+    ("Glow.tga", 64, 64, sprite_glow),
+    ("PoisonSkull2D.tga", 64, 64, sprite_poison_skull_2d),
+]
+
+if __name__ == "__main__":
+    for name, w, h, fn in FILLS:
+        save_tga(FILL_OUT, name, w, h, fn)
+    for name, w, h, fn in SPRITES:
+        save_tga(FX_OUT, name, w, h, fn)
+    print("wrote %d school fill textures to %s and %d FX sprites to %s" % (
+        len(FILLS), os.path.normpath(FILL_OUT), len(SPRITES), os.path.normpath(FX_OUT)))

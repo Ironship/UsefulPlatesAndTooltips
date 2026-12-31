@@ -28,26 +28,29 @@ local SIMULATION_STEP = 0.5 -- seconds
 -- Presets style both the target marker and nameplates; accuracy settings are left alone.
 local PRESETS = {
     { id = "minimal", label = "Minimal", values = {
-        showSkull = true, skullIcon = "cross", skullSize = 40, skullPulse = false,
-        showMarkers = true, fillTexture = "flat", fillColor = "purple", fillOpacity = 35, dotColors = "single",
-        outlineStyle = "solid", outlineThickness = 1, outlineColor = "purple", outlineOpacity = 100,
-        smoothMotion = true, flashOnApply = false, pulseOutline = false,
-        showSpark = false, showGlow = false, showShine = false, scrollStripes = false, showLabel = false,
+        showSkull = true, skullIcon = "skull", skullSize = 48, skullPulse = false,
+        showMarkers = true, fillTexture = "flat", fillColor = "red", fillOpacity = 45, dotColors = "each",
+        segmentDividers = false, outlineStyle = "none", pulseOutline = false,
+        smoothMotion = true, flashOnApply = false,
+        showSpark = false, showGlow = false, showShine = false, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "classic", label = "Classic", values = {
-        showSkull = true, skullIcon = "skull", skullSize = 48, skullPulse = true,
-        showMarkers = true, fillTexture = "smooth", fillColor = "red", fillOpacity = 60, dotColors = "single",
-        outlineStyle = "dashed", dashLength = 4, outlineThickness = 2, outlineColor = "gold", outlineOpacity = 100,
-        smoothMotion = true, flashOnApply = true, pulseOutline = false,
-        showSpark = true, showGlow = false, showShine = false, scrollStripes = false, showLabel = false,
-    } },
-    { id = "juicy", label = "Juicy", values = {
-        showSkull = true, skullIcon = "shades", skullSize = 64, skullPulse = true,
+        showSkull = true, skullIcon = "skull2d", skullSize = 72, skullPulse = true,
         showMarkers = true, fillTexture = "stripes", fillColor = "red", fillOpacity = 100, dotColors = "each",
         segmentDividers = true, outlineStyle = "dashed", dashLength = 4, outlineThickness = 1, outlineColor = "red",
         outlineOpacity = 85, smoothMotion = true, flashOnApply = true, pulseOutline = true,
         showSpark = true, showGlow = true, glowSize = 7, showShine = true, shineInterval = 3, scrollStripes = true,
-        showLabel = false,
+        particlesFx = false, showLabel = false,
+    } },
+    { id = "juicy", label = "Juicy", values = {
+        showSkull = true, skullIcon = "skull2d", skullSize = 72, skullPulse = true,
+        showMarkers = true, fillTexture = "fx_nebula", fillColor = "red", fillOpacity = 100, dotColors = "each",
+        plateFillTexture = "fx_nebula", plateOutlineStyle = "none",
+        segmentDividers = true, outlineStyle = "none", dashLength = 4, outlineThickness = 1, outlineColor = "red",
+        outlineOpacity = 85, smoothMotion = true, flashOnApply = true, pulseOutline = false,
+        showSpark = true, showGlow = true, glowSize = 7, showShine = true, shineInterval = 3, scrollStripes = false,
+        particlesFx = true, showLabel = false,
     } },
     { id = "glass", label = "Glass", values = {
         showSkull = true, skullIcon = "boss", skullSize = 44, skullPulse = false,
@@ -55,21 +58,23 @@ local PRESETS = {
         outlineStyle = "solid", outlineThickness = 1, outlineColor = "ice", outlineOpacity = 90,
         smoothMotion = true, flashOnApply = false, pulseOutline = false,
         showSpark = false, showGlow = true, glowSize = 4, showShine = true, shineInterval = 4, scrollStripes = false,
-        showLabel = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "neon", label = "Neon", values = {
         showSkull = true, skullIcon = "skull", skullSize = 56, skullPulse = true,
         showMarkers = true, fillTexture = "scanlines", fillColor = "magenta", fillOpacity = 90, dotColors = "single",
         outlineStyle = "dashed", dashLength = 4, outlineThickness = 2, outlineColor = "cyan", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = true, pulseOutline = true,
-        showSpark = true, showGlow = true, glowSize = 10, showShine = false, scrollStripes = false, showLabel = false,
+        showSpark = true, showGlow = true, glowSize = 10, showShine = false, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "blood", label = "Blood", values = {
         showSkull = true, skullIcon = "skull", skullSize = 56, skullPulse = true,
         showMarkers = true, fillTexture = "cylinder", fillColor = "crimson", fillOpacity = 95, dotColors = "single",
         outlineStyle = "solid", outlineThickness = 1, outlineColor = "maroon", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = true, pulseOutline = false,
-        showSpark = true, showGlow = false, showShine = false, scrollStripes = false, showLabel = false,
+        showSpark = true, showGlow = false, showShine = false, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "frost", label = "Frost", values = {
         showSkull = true, skullIcon = "cross", skullSize = 44, skullPulse = false,
@@ -77,28 +82,31 @@ local PRESETS = {
         outlineStyle = "solid", outlineThickness = 1, outlineColor = "sky", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = false, pulseOutline = false,
         showSpark = false, showGlow = true, glowSize = 5, showShine = true, shineInterval = 5, scrollStripes = false,
-        showLabel = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "toxic", label = "Toxic", values = {
         showSkull = true, skullIcon = "check", skullSize = 48, skullPulse = true,
         showMarkers = true, fillTexture = "waves", fillColor = "lime", fillOpacity = 80, dotColors = "single",
         outlineStyle = "dashed", dashLength = 4, outlineThickness = 1, outlineColor = "forest", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = true, pulseOutline = true,
-        showSpark = false, showGlow = true, glowSize = 6, showShine = false, scrollStripes = false, showLabel = false,
+        showSpark = false, showGlow = true, glowSize = 6, showShine = false, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "carbon", label = "Carbon", values = {
         showSkull = true, skullIcon = "boss", skullSize = 48, skullPulse = false,
         showMarkers = true, fillTexture = "carbon", fillColor = "charcoal", fillOpacity = 95, dotColors = "single",
         outlineStyle = "solid", outlineThickness = 1, outlineColor = "gold", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = false, pulseOutline = false,
-        showSpark = false, showGlow = false, showShine = true, shineInterval = 6, scrollStripes = false, showLabel = false,
+        showSpark = false, showGlow = false, showShine = true, shineInterval = 6, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "ember", label = "Ember", values = {
         showSkull = true, skullIcon = "skull", skullSize = 52, skullPulse = true,
         showMarkers = true, fillTexture = "bevel", fillColor = "amber", fillOpacity = 90, dotColors = "single",
         outlineStyle = "solid", outlineThickness = 2, outlineColor = "orange", outlineOpacity = 100,
         smoothMotion = true, flashOnApply = true, pulseOutline = true,
-        showSpark = true, showGlow = true, glowSize = 7, showShine = false, scrollStripes = false, showLabel = false,
+        showSpark = true, showGlow = true, glowSize = 7, showShine = false, scrollStripes = false,
+        particlesFx = false, showLabel = false,
     } },
     { id = "debug", label = "Debug", values = {
         showSkull = true, skullIcon = "cross", skullPulse = false,
@@ -106,6 +114,7 @@ local PRESETS = {
         outlineStyle = "solid", outlineThickness = 1, outlineColor = "white", outlineOpacity = 100,
         smoothMotion = false, flashOnApply = true, pulseOutline = false,
         showSpark = false, showGlow = false, showShine = false, scrollStripes = false,
+        particlesFx = false,
         showLabel = true, labelPosition = "left", labelSize = 10, labelColor = "white",
     } },
 }
@@ -267,23 +276,33 @@ local function startSimulation()
     local step = 0
     simulation = C_Timer.NewTicker(SIMULATION_STEP, function()
         step = step + 1
+        local doFlash, dealt, lead = false, 0, nil
         if step == 1 then
             preview.dots[1].damage = 32
-            ns.playFlash()
+            doFlash = true
         elseif step == 5 then
             preview.dots[2].damage = 50
-            ns.playFlash()
+            doFlash = true
         else
-            local dealt = 0
             for _, dot in ipairs(preview.dots) do
                 local tick = math.min(dot.damage, dot.tick)
                 dot.damage = dot.damage - tick
                 dealt = dealt + tick
+                if dot.damage > 0 and (not lead or dot.school == 1) then
+                    lead = dot
+                end
             end
             preview.health = math.max(0, preview.health - dealt)
         end
+        -- Sync the preview & BarFX BEFORE firing flash/combat splashes so freshly enabled emitters respond immediately.
         updatePreview()
         refreshControls()
+        if doFlash then
+            ns.playFlash()
+        elseif dealt > 0 and ns._onTargetCombatFX then
+            lead = lead or preview.dots[1]
+            ns._onTargetCombatFX(step % 4 == 0, lead and lead.school)
+        end
         if preview.health <= 0 or (step > 5 and previewTotal() <= 0) then stopSimulation() end
     end)
     window.simulateButton:SetText(BIT.L("Stop"))
@@ -427,15 +446,20 @@ local function copyMarkerStyleToPlates()
 end
 
 local function applyPreset(preset)
+    -- Global presets (minimal / classic / juicy) keep their own tuned target + nameplate settings
+    -- so clicking them here matches /upt preset identically; extra presets copy the target look to plates.
+    local canonical = BIT.Presets and type(BIT.Presets.ModuleValues) == "function"
+        and BIT.Presets.ModuleValues(preset.id, "DoTInfo") or nil
+    local source = canonical or preset.values
     local mapIcon = BIT.Art and type(BIT.Art.MapKillIcon) == "function" and BIT.Art.MapKillIcon or nil
     local style = mapIcon and BIT.Art.Get() or nil
-    for key, value in pairs(preset.values) do
+    for key, value in pairs(source) do
         if mapIcon and (key == "skullIcon" or key == "plateIcon") then
             value = mapIcon(value, style)
         end
         db()[key] = value
     end
-    copyMarkerStyleToPlates()
+    if not canonical then copyMarkerStyleToPlates() end
     changed()
     ns.print(string.format(BIT.L("%s preset applied to the target frame and nameplates."), BIT.L(preset.label)))
 end
@@ -446,6 +470,9 @@ end
 
 local function markersOn(settings) return settings.showMarkers end
 local function targetMarkersOn(settings) return settings.showMarkers and settings.targetMarkers ~= false end
+local function anyBarMarkerOn(settings)
+    return settings.showMarkers and (settings.targetMarkers ~= false or settings.focusMode ~= "off" or settings.nameplateMode ~= "off")
+end
 local function isDashed(settings) return targetMarkersOn(settings) and settings.outlineStyle == "dashed" end
 local function hasOutline(settings) return targetMarkersOn(settings) and settings.outlineStyle ~= "none" end
 local function singleColor(settings) return targetMarkersOn(settings) and settings.dotColors == "single" end
@@ -576,8 +603,11 @@ local function buildTabs()
     effects:checkbox("showShine", "Shine sweep", { enabledIf = targetMarkersOn })
     effects:slider("shineInterval", "Shine every", 2, 10, 1,
         { suffix = "s", enabledIf = function(s) return targetMarkersOn(s) and s.showShine end })
-    effects:checkbox("scrollStripes", "Scroll stripes", { tooltip = "Animates the diagonal stripes fill.",
+    effects:checkbox("scrollStripes", "Scroll stripes", { tooltip = "Animates the diagonal stripes fill (Single color + Diagonal stripes only).",
         enabledIf = function(s) return targetMarkersOn(s) and s.fillTexture == "stripes" and singleColor(s) end })
+    effects:gap()
+    effects:checkbox("particlesFx", "School particles & crit gush", { enabledIf = anyBarMarkerOn,
+        tooltip = "Emits lightweight school particles on target, focus and enemy nameplate DoT bars (bleed heartbeat & blood crit gush, poison venom motes, fire embers, shadow wisps)." })
 
     local text = addTab("Text")
     text:checkbox("showLabel", "Show text",
@@ -1028,6 +1058,14 @@ end
 
 if BIT.Art and type(BIT.Art.Subscribe) == "function" then
     BIT.Art.Subscribe(function()
+        if window then
+            updatePreview()
+            refreshControls()
+        end
+    end)
+end
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+    BIT.Presets.Subscribe(function()
         if window then
             updatePreview()
             refreshControls()

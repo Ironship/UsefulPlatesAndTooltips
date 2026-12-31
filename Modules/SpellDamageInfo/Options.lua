@@ -588,6 +588,11 @@ if BIT.RegisterTab then
       BIT.UI.TabSummary(parent, BIT.L("The damage and healing from each spell's description on your action buttons and in its tooltip."))
       buildContent(BIT.UI.TAB_TOP or 44)
       changed()
+      if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+        BIT.Presets.Subscribe(function()
+          if window then changed() end
+        end)
+      end
     end,
     buildPreview = buildSDIPreview,
     previewRender = renderSDIPreview,

@@ -63,35 +63,52 @@ local function createOverlay(parent)
   overlay = { clip = clip, bar = bar }
 end
 
+local function syncOverlayLayer(host)
+  if not overlay then return end
+  local strata = read(host.GetFrameStrata, host)
+  local level = read(host.GetFrameLevel, host)
+  if type(strata) == "string" and strata ~= overlay.layerStrata and overlay.clip.SetFrameStrata then
+    overlay.clip:SetFrameStrata(strata)
+    overlay.layerStrata = strata
+  end
+  if type(level) == "number" and level ~= overlay.layerLevel then
+    -- Unified mana bar ladder: CastPrediction ManaCost (+2/+3/+4), HealPrediction Drink (+6/+7/+8/+9).
+    overlay.clip:SetFrameLevel(math.min(level + 2, 9999))
+    if overlay.bar and type(overlay.bar.SetFrameLevel) == "function" then
+      overlay.bar:SetFrameLevel(math.min(level + 3, 9999))
+    end
+    overlay.layerLevel = level
+  end
+end
+
 local function applyBuild(host, inCombat, protected)
   if not (inCombat and protected) then
     overlay.clip:SetParent(host)
   end
   overlay.clip:ClearAllPoints()
   overlay.clip:SetAllPoints(host)
-  local strata = read(host.GetFrameStrata, host)
-  if type(strata) == "string" and overlay.clip.SetFrameStrata then
-    overlay.clip:SetFrameStrata(strata)
-  end
-  local level = read(host.GetFrameLevel, host)
-  if type(level) == "number" then
-    -- Strictly above HealPrediction's updateMana overlay (level + 2 / +3).
-    overlay.clip:SetFrameLevel(level + 4)
-    if overlay.bar and type(overlay.bar.SetFrameLevel) == "function" then
-      overlay.bar:SetFrameLevel(level + 5)
-    end
+  overlay.layerStrata, overlay.layerLevel = nil, nil
+  syncOverlayLayer(host)
+  if BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.ApplyToBar) == "function" then
+    BIT.UI.BarMask.ApplyToBar(overlay.bar, host, true)
   end
 end
 
 local function build(host)
-  if overlay and overlay.host == host then return overlay end
-  if not overlay then
-    if InCombatLockdown and InCombatLockdown() then return nil end
-    local parent = (read(host.IsProtected, host) == true) and UIParent or host
-    createOverlay(parent)
-  end
   local inCombat = InCombatLockdown and InCombatLockdown()
   local protected = read(host.IsProtected, host) == true
+  if overlay and overlay.host == host then
+    local curParent = overlay.clip.GetParent and overlay.clip:GetParent() or nil
+    if curParent == host or (inCombat and protected) then
+      syncOverlayLayer(host)
+      return overlay
+    end
+  end
+  if not overlay then
+    if inCombat then return nil end
+    local parent = protected and UIParent or host
+    createOverlay(parent)
+  end
   if inCombat and protected and overlay.clip.GetParent and overlay.clip:GetParent() ~= UIParent then
     return nil
   end
@@ -102,14 +119,26 @@ local function build(host)
   return overlay
 end
 
+local lastCost
+
 local function hide()
-  if overlay then overlay.clip:Hide() end
+  lastCost = nil
+  if overlay then
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(overlay) end
+    if overlay._sabLive then
+      overlay._sabLive = false
+      pcall(overlay.bar.SetAlpha, overlay.bar, 1)
+    end
+    overlay.clip:Hide()
+  end
 end
 
-local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost)
+local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn)
+  topIn, botIn = topIn or 0, botIn or 0
   if o.geoFill ~= fill or o.geoOrient ~= orient or o.geoHostRev ~= hostRev
-    or o.geoSegRev ~= segRev or o.geoSpan ~= spanSize then
+    or o.geoSegRev ~= segRev or o.geoSpan ~= spanSize or o.geoTop ~= topIn or o.geoBot ~= botIn then
     o.geoFill, o.geoOrient, o.geoHostRev, o.geoSegRev, o.geoSpan = fill, orient, hostRev, segRev, spanSize
+    o.geoTop, o.geoBot = topIn, botIn
     o.bar:ClearAllPoints()
     if o.bar.SetOrientation then o.bar:SetOrientation(orient) end
     if o.bar.SetReverseFill then o.bar:SetReverseFill(segRev) end
@@ -122,8 +151,8 @@ local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost)
     else
       local fillEdge = hostRev and "LEFT" or "RIGHT"
       local barEdge = segRev and "RIGHT" or "LEFT"
-      o.bar:SetPoint("TOP" .. barEdge, fill, "TOP" .. fillEdge)
-      o.bar:SetPoint("BOTTOM" .. barEdge, fill, "BOTTOM" .. fillEdge)
+      o.bar:SetPoint("TOP" .. barEdge, fill, "TOP" .. fillEdge, 0, -topIn)
+      o.bar:SetPoint("BOTTOM" .. barEdge, fill, "BOTTOM" .. fillEdge, 0, botIn)
       o.bar:SetWidth(spanSize)
     end
   end
@@ -151,8 +180,41 @@ local function show(cost)
     and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge then
     spanSize = spanSize * (hostScale / ownScale)
   end
-  local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost)
-  if ok then o.clip:Show() else hide() end
+  local topIn, botIn = 0, 0
+  if orient ~= "VERTICAL" and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
+    topIn, botIn = BIT.UI.BarMask.UnmaskedInset(host)
+  end
+  local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn)
+  if ok then
+    lastCost = cost
+    o.clip:Show()
+    local sabLive = false
+    if BIT.SmoothBridge then
+      local s = o._sabSpec
+      if not s then s = {}; o._sabSpec = s end
+      local barLvl = read(o.bar.GetFrameLevel, o.bar)
+      local strata = read(o.clip.GetFrameStrata, o.clip)
+      s.active = orient ~= "VERTICAL"
+      s.parent = o.clip
+      s.anchorBar = o.bar
+      s.copyFrom = o.bar
+      s.reverse = segRev
+      s.vertical = orient == "VERTICAL"
+      s.theme = "tidal"
+      s.r, s.g, s.b, s.alpha = COLOR[1], COLOR[2], COLOR[3], COLOR[4]
+      s.maskBar = host
+      s.level = (type(barLvl) == "number") and math.min(barLvl + 1, 9999) or nil
+      s.strata = (type(strata) == "string") and strata or nil
+      s.spill = false
+      sabLive = BIT.SmoothBridge.SyncBar(o, "mana", s)
+    end
+    if o._sabLive ~= sabLive then
+      o._sabLive = sabLive
+      pcall(o.bar.SetAlpha, o.bar, sabLive and 0 or 1)
+    end
+  else
+    hide()
+  end
 end
 
 -- The spell on the cast bar, when the event's own spell id is withheld.
@@ -181,9 +243,9 @@ frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
     return
   end
   if event == "PLAYER_ENTERING_WORLD" then
-    if not overlay and not (InCombatLockdown and InCombatLockdown()) then
+    if not (InCombatLockdown and InCombatLockdown()) then
       local host = playerManaBar()
-      if host then build(host) else createOverlay(UIParent) end
+      if host then build(host) elseif not overlay then createOverlay(UIParent) end
     end
     shownCast = nil
     return hide()
@@ -208,3 +270,9 @@ frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
   local cost = spellID and manaCost(spellID)
   if cost then show(cost) else hide() end
 end)
+
+if BIT.SmoothBridge then
+  BIT.SmoothBridge.RegisterRefresh(function()
+    if lastCost and overlay and overlay.clip:IsShown() then show(lastCost) end
+  end)
+end

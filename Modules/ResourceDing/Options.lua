@@ -140,6 +140,10 @@ function applySetting(key, value, quiet)
   elseif key == "shardDiamonds" then
     db.shardDiamonds = value
     Addon.RefreshMarks()
+  elseif key == "animateMarks" then
+    db.animateMarks = value
+    if Addon.RefreshDots then Addon.RefreshDots() end
+    if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "mana" then
     db.mana = value
     if Addon.ResetMana then Addon.ResetMana() end
@@ -200,7 +204,7 @@ function updateLivePreview()
   end
 
   local shards = previewIsShards()
-  local showDots = db.enabled and db.dots and not shards
+  local showDots = db.enabled and db.dots and points > 0 and not shards
   local showDiamonds = db.enabled and db.shardDiamonds and points > 0 and shards
   -- Center the ensemble (the plate with the dots and diamonds hanging off its bar, whose
   -- offsets are the user's own sliders) in the scene. The rows seat their top 30 below the
@@ -219,6 +223,12 @@ function updateLivePreview()
     sceneH = type(sceneH) == "number" and sceneH or 132
     scene.plate.frame:SetPoint("TOP", scene, "TOP", 0, -(sceneH / 2 - 18 + (above - below) / 2))
   end
+  local sceneVisible = type(scene.IsVisible) ~= "function" or scene:IsVisible() ~= false
+  local animOn = sceneVisible and db.animateMarks == true and BIT.BarFX ~= nil
+  -- Disable preview FX BEFORE repainting static dots/diamonds when toggling off or hidden.
+  if scene.dotFx and not (showDots and animOn) then scene.dotFx:SetEnabled(false) end
+  if scene.shardFx and not (showDiamonds and animOn) then scene.shardFx:SetEnabled(false) end
+
   scene.dotsRow:SetShown(showDots)
   scene.dotsRow:ClearAllPoints()
   scene.dotsRow:SetPoint("TOP", scene.healthBar, "BOTTOM", 0, -dotOffset)
@@ -243,7 +253,7 @@ function updateLivePreview()
         dot.overlay:SetMinMaxValues(MAX_POINTS - 1, MAX_POINTS)
         dot.overlay:SetValue(points)
       end
-      if dot.glow and dot.glow.SetShown then dot.glow:SetShown(i == points) end
+      if dot.glow and dot.glow.SetShown and not animOn then dot.glow:SetShown(i == points) end
       Addon.PaintCircleDot(dot, style, i, MAX_POINTS, points >= MAX_POINTS)
     end
   end
@@ -271,6 +281,40 @@ function updateLivePreview()
     end
   end
 
+  if BIT.BarFX then
+    local op = (type(style) == "table" and type(style.opacity) == "number") and style.opacity or 1
+    if showDots and animOn and type(BIT.BarFX.AttachDotFX) == "function" then
+      if not scene.dotFx then
+        scene.dotFx = BIT.BarFX.AttachDotFX(scene.dotsRow, scene.dots, { size = size, levelOffset = 4 })
+      end
+      if scene.dotFx.SetOpacity then scene.dotFx:SetOpacity(op) elseif scene.dotFx.frame then scene.dotFx.frame:SetAlpha(op) end
+      scene.dotFx:SetState(MAX_POINTS, points, size, points >= MAX_POINTS)
+      scene.dotFx:SetEnabled(true)
+      if scene._prevDotPts ~= nil and points > scene._prevDotPts then
+        scene.dotFx:TriggerGain(points, points >= MAX_POINTS)
+      end
+      scene._prevDotPts = points
+    elseif scene.dotFx then
+      scene.dotFx:SetEnabled(false)
+      scene._prevDotPts = points
+    end
+    if showDiamonds and animOn and type(BIT.BarFX.AttachShardFX) == "function" then
+      if not scene.shardFx then
+        scene.shardFx = BIT.BarFX.AttachShardFX(scene.shardsRow, scene.diamonds, { size = size, levelOffset = 4 })
+      end
+      if scene.shardFx.SetOpacity then scene.shardFx:SetOpacity(op) elseif scene.shardFx.frame then scene.shardFx.frame:SetAlpha(op) end
+      scene.shardFx:SetState(points, size)
+      scene.shardFx:SetEnabled(true)
+      if scene._prevShardPts ~= nil and points > scene._prevShardPts then
+        scene.shardFx:TriggerGain(points)
+      end
+      scene._prevShardPts = points
+    elseif scene.shardFx then
+      scene.shardFx:SetEnabled(false)
+      scene._prevShardPts = points
+    end
+  end
+
   local caption
   if shards then
     caption = points >= MAX_POINTS and BIT.L("Sample: %d of %d soul shards (full)") or BIT.L("Sample: %d of %d soul shards")
@@ -292,6 +336,13 @@ local function buildLivePreview(pane)
   -- client's own atlases), so the dots sit under a plate that reads like the game's own HUD.
   local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 132)
   scene:SetPoint("TOP", pane, "TOP", 0, -44)
+  scene:HookScript("OnHide", function()
+    if scene.dotFx then scene.dotFx:SetEnabled(false) end
+    if scene.shardFx then scene.shardFx:SetEnabled(false) end
+  end)
+  scene:HookScript("OnShow", function()
+    updateLivePreview()
+  end)
   local plate = BIT.UI.Preview.Nameplate(scene, { width = 190, health = 62 })
   plate.frame:SetPoint("TOP", scene, "TOP", 0, -48)
   scene.plate = plate
@@ -432,6 +483,9 @@ local function buildTabs()
     { enabledIf = function(db) return db.enabled ~= false and (db.dots or db.shardDiamonds) end, tooltip = "How big the circles and the shard diamonds are." })
   dots:slider("dotOffset", "Dot height above the bar", -140, 80, 1,
     { up = true, enabledIf = function(db) return db.enabled ~= false and db.dots end, tooltip = "How high the dots sit above the health bar. Positive is up, negative is under the bar. The same seat as the hunter rail." })
+  dots:checkbox("animateMarks", "Animate combo dots & shards",
+    { enabledIf = function(db) return db.enabled ~= false and (db.dots or db.shardDiamonds) end,
+      tooltip = "Pops and sparks on each new combo point, celebratory surge at full points, and levitating shimmering crystals on warlock Soul Shards." })
   plateClashRow = dots:note(BIT.L("Nameplate lanes"))
   if plateClashRow and plateClashRow.text and BIT.Plate and type(BIT.Plate.ClashText) == "function" then
     plateClashRow.text:SetText(BIT.Plate.ClashText())
@@ -446,7 +500,10 @@ local function buildTabs()
     { enabledIf = function(db) return db.enabled ~= false end,
       tooltip = "Each Soul Shard as a purple diamond below the target's health bar." })
   shards:slider("shardOffset", "Shard height above the bar", -140, 80, 1,
-    { up = true, enabledIf = function(db) return db.enabled ~= false and db.shardDiamonds end, tooltip = "How high the diamonds sit above the health bar. Positive is up, negative is under the bar; they move independently of the dots." })
+    { up = true, enabledIf = function(db) return db.enabled ~= false and db.shardDiamonds end, tooltip = "How high the diamonds sit above the target's health bar. Positive is up, negative is under the bar; they move independently of the dots." })
+  shards:checkbox("animateMarks", "Animate soul shards & combo dots",
+    { enabledIf = function(db) return db.enabled ~= false and (db.shardDiamonds or db.dots) end,
+      tooltip = "Levitating crystal shimmer, facet glints and violet bursts when a Soul Shard lands (also animates combo dots)." })
   shards:gap()
 
   local mana = addTab("Mana")
@@ -467,7 +524,8 @@ local function buildTabs()
   sound:checkbox("combatOnly", "Only play while in combat",
     { tooltip = "A full bar out of combat stays quiet; it dings the moment combat starts.",
       enabledIf = function(db) return db.enabled end })
-  sound:sound("sound", "Sound", "UsefulPlatesAndTooltips_ResourceDingSoundDropdown")
+  sound:sound("sound", "Sound", "UsefulPlatesAndTooltips_ResourceDingSoundDropdown",
+    { enabledIf = function(db) return db.enabled and (db.fullSound or db.shards) end })
   sound:action("Hear it", "Test sound", Addon.PlaySelectedSound)
 
   local names, seen = {}, {}
@@ -718,5 +776,11 @@ BIT.RegisterTab("ResourceDing", {
 })
 if BIT.Art and type(BIT.Art.Subscribe) == "function" then
   BIT.Art.Subscribe(function() updateLivePreview() end)
+end
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+  BIT.Presets.Subscribe(function()
+    if refreshControls then refreshControls() end
+    if updateLivePreview then updateLivePreview() end
+  end)
 end
 BIT.tabWords.ding = "ResourceDing"

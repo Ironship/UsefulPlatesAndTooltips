@@ -24,6 +24,7 @@ local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
 local host = createOverlayFrame("Frame", nil, UIParent)
 host:SetAllPoints(UIParent)
 local widgets, lastBar
+local layerCheckedAt, layerBar, topStrata, topLevel, slowLayerLogged = -math.huge, nil, nil, nil, false
 
 -- For /dotinfo marker: the focus widgets and the bar they were last drawn on.
 function ns.focusState() return widgets, lastBar end
@@ -34,8 +35,104 @@ local focusLook = setmetatable({}, { __index = function(_, key)
     return ns.db[key]
 end })
 
+local function setFocusNativeAlpha(w, sabLive)
+    if w._sabLive == sabLive then return end
+    w._sabLive = sabLive
+    local a = sabLive and 0 or 1
+    if w.fill then w.fill:SetAlpha(a) end
+    if w.segments then
+        for i = 1, #w.segments do
+            w.segments[i].texture:SetAlpha(a)
+            w.segments[i].divider:SetAlpha(a)
+        end
+    end
+end
+
 local function hide()
-    if widgets then ns.barMarker.hide(widgets) end
+    if widgets then
+        if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(widgets) end
+        if BIT.TextOverlay and lastBar then BIT.TextOverlay.Release(lastBar, "dot_focus") end
+        setFocusNativeAlpha(widgets, false)
+        if widgets.particlesFx then
+            if widgets.particlesFx.Stop then widgets.particlesFx:Stop() else widgets.particlesFx:SetEnabled(false) end
+        end
+        ns.barMarker.hide(widgets)
+    end
+end
+
+-- Lightweight BarFX + optional Smooth Animated Bars bridge on the focus frame (works on Blizzard, ElvUI, DaylightUI, HydraUI, EllesmereUI, X-Perl).
+local function syncFocusBarFX(w, bar, entries, total, maxHealth)
+    if not ns.db or not w or not w.marker then return end
+    local db = ns.db
+    local active = not w.hidden and not w.refused and db.showMarkers ~= false
+    local sabLive = false
+    if BIT.SmoothBridge then
+        local fr, fg, fb = 1, 0.2, 0.2
+        if type(ns.colorOf) == "function" then
+            fr, fg, fb = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
+        end
+        local s = w._sabSpec
+        if not s then s = {}; w._sabSpec = s end
+        if not w._sabColorFn and type(ns.dotColor) == "function" then
+            w._sabColorFn = function(e) return ns.dotColor(e, ns.db.plateDotColors) end
+        end
+        local clipHost = w.clip or w.marker
+        s.active = active and total ~= nil and total > 0
+        s.parent = clipHost
+        s.anchorBar = w.marker
+        s.entries = entries
+        s.total = total
+        s.maxHealth = maxHealth
+        s.reverse = w.reverse == true
+        s.dotColors = db.plateDotColors
+        s.colorFn = w._sabColorFn
+        s.fillR, s.fillG, s.fillB = fr, fg, fb
+        s.alpha = (db.plateFillOpacity or 80) / 100
+        s.maskBar = bar
+        s.level = topLevel and math.min(topLevel + 12, MAX_LEVEL - 6) or ((clipHost:GetFrameLevel() or 0) + 1)
+        s.strata = topStrata
+        sabLive = BIT.SmoothBridge.SyncDoTs(w, s)
+    end
+    setFocusNativeAlpha(w, sabLive)
+    if BIT.TextOverlay and bar then
+        if active and total ~= nil and total > 0 then
+            BIT.TextOverlay.Hold(bar, "dot_focus", topStrata, topLevel and math.min(topLevel + 15, MAX_LEVEL - 3) or ((w.clip and w.clip:GetFrameLevel() or 0) + 4))
+        else
+            BIT.TextOverlay.Release(bar, "dot_focus")
+        end
+    end
+    if not BIT.BarFX then return end
+    local wantPart = active and db.particlesFx == true
+    if not wantPart then
+        if w.particlesFx then w.particlesFx:SetEnabled(false) end
+        return
+    end
+    local span = w.marker:GetStatusBarTexture()
+    if not span then return end
+    local vert, rev = BIT.BarFX.BarAxis(w.marker)
+    local dir = BIT.BarFX.Direction(vert, rev)
+    local lead = entries and entries[1] or nil
+    if entries then
+        for i = 1, #entries do
+            if entries[i].school == 1 then lead = entries[i] break end
+        end
+    end
+    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
+    local pr, pg, pb = 1, 0.2, 0.2
+    if db.plateDotColors ~= "single" and lead and type(ns.dotColor) == "function" then
+        local lc = ns.dotColor(lead, db.plateDotColors)
+        pr, pg, pb = lc[1], lc[2], lc[3]
+    elseif type(ns.colorOf) == "function" then
+        pr, pg, pb = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
+    end
+    if not w.particlesFx then
+        -- Sits at w.marker (+10) + 5 = +15, strictly above cueLayer (+14) and below iconWindow (+16).
+        w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = bar, visibilityHost = bar, anchorTex = span, direction = dir, poolSize = 10, levelOffset = 5 })
+    end
+    w.particlesFx:SetHost(w.marker, nil, bar, bar)
+    w.particlesFx:SetAnchor(span, dir)
+    w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
+    w.particlesFx:SetEnabled(true)
 end
 
 local function shown(bar)
@@ -51,7 +148,6 @@ end
 -- Highest strata/level anywhere in the focus frame: the bar's own level isn't enough, since Blizzard's focus frame
 -- (like the target frame) has art layered far above its health bar, and can re-layer it any time.
 local STRATA_RANK = BIT.STRATA_RANK
-local layerCheckedAt, layerBar, topStrata, topLevel, slowLayerLogged = -math.huge, nil, nil, nil, false
 local MAX_LAYER_FRAMES = 300 -- other addons can hang many frames under a unit frame (Does It Die PR #40)
 local SLOW_LAYER_MS = 10
 
@@ -97,7 +193,7 @@ local function updateLayering(w, bar, now)
             if sawSecret then
                 -- Secret strata/levels in Forever cannot be compared (DoesItDie PR #56): add a safe margin above them.
                 if (STRATA_RANK[strata] or 0) < STRATA_RANK.HIGH then strata = "HIGH" end
-                level = math.min(level + 1000, MAX_LEVEL - 12)
+                level = math.min(level + 1000, MAX_LEVEL - 18)
             end
             if strata ~= topStrata or level ~= topLevel then
                 topStrata, topLevel = strata, level
@@ -116,12 +212,15 @@ local function updateLayering(w, bar, now)
     w.focusBarLevel, w.focusBarStrata, w.focusTopStrata, w.focusTopLevel = w.barLevel, w.barStrata, topStrata, topLevel
     w.marker:SetFrameStrata(topStrata)
     if w.clip then w.clip:SetFrameStrata(topStrata) end
+    if w.cueLayer then w.cueLayer:SetFrameStrata(topStrata) end
     w.iconWindow:SetFrameStrata(topStrata)
-    -- Above CastPrediction's focus overlay (topLevel + 2..6), matching target-frame ordering.
-    w.marker:SetFrameLevel(math.min(topLevel + 8, MAX_LEVEL - 4))
-    if w.clip then w.clip:SetFrameLevel(math.min(topLevel + 9, MAX_LEVEL - 3)) end
-    w.iconWindow:SetFrameLevel(math.min(topLevel + 10, MAX_LEVEL - 2))
-    w.iconBar:SetFrameLevel(math.min(topLevel + 11, MAX_LEVEL - 1))
+    -- Above CastPrediction's focus overlay (topLevel + 1..8): marker (+10), clip (+11),
+    -- Smooth Animated Bars (+12/+13), cueLayer (+14), particlesFx (+15), and kill icon (+16/+17) cleanly separated.
+    w.marker:SetFrameLevel(math.min(topLevel + 10, MAX_LEVEL - 8))
+    if w.clip then w.clip:SetFrameLevel(math.min(topLevel + 11, MAX_LEVEL - 7)) end
+    if w.cueLayer then w.cueLayer:SetFrameLevel(math.min(topLevel + 14, MAX_LEVEL - 4)) end
+    w.iconWindow:SetFrameLevel(math.min(topLevel + 16, MAX_LEVEL - 2))
+    w.iconBar:SetFrameLevel(math.min(topLevel + 17, MAX_LEVEL - 1))
 end
 
 -- The marker can only be moved onto the focus bar out of combat, and a marker that stays on the screen is never drawn on
@@ -162,13 +261,23 @@ local function refresh()
     -- the marker hangs on the focus bar itself (as on the target frame, see Core.lua applyMarkerParent)
     widgets = ns.barMarker.widgetsFor(host, bar, ns.db.markerParent ~= "screen" and bar or nil)
     widgets.pinned = true
-    ns.barMarker.draw(widgets, entries, total, UnitHealthMax("focus"), UnitHealth("focus"), focusLook, false, "focus")
+    local maxHP = UnitHealthMax("focus")
+    if not ns.barMarker.draw(widgets, entries, total, maxHP, UnitHealth("focus"), focusLook, false, "focus") then
+        return hide()
+    end
     local prevStrata = topStrata
     updateLayering(widgets, bar, GetTime())
     if topStrata ~= prevStrata and BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(frameHost or bar, topStrata) then
         return hide()
     end
+    syncFocusBarFX(widgets, bar, entries, total, maxHP)
+end
+
+if BIT.SmoothBridge then
+    BIT.SmoothBridge.RegisterRefresh(function()
+        if not ns.off then pcall(refresh) end
+    end)
 end
 
 local driver = CreateFrame("Frame")

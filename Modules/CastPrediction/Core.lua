@@ -106,7 +106,7 @@ local DEFAULTS = {
     killIconOffsetX = 0,
     killIconOffsetY = 0,
     -- The label
-    showLabel = true,
+    showLabel = false,
     labelMode = "amount",  -- amount | range | percent | percost
     labelPosition = "center",
     labelSize = 10,
@@ -135,6 +135,7 @@ local DEFAULTS = {
     finisherTexture = "fire_v", -- Flame (top to bottom): a texture with its own colours
     finisherColor = "school",
     finisherOpacity = 70,
+    particlesFx = false,
     manualPower = false,  -- use manualPowerValue instead of the client's spell power reading
     manualPowerValue = 0,
     debug = false,
@@ -1346,6 +1347,60 @@ local function colorOf(id, opacityPercent)
     return rgb[1], rgb[2], rgb[3], (opacityPercent or 100) / 100
 end
 
+-- Lightning / storm spells use electric blue & lightning FX instead of poison green & poison skulls.
+ns._LIGHTNING_SPELLS = {
+    -- Lightning Bolt (Classic/Forever/TBC/WotLK/Retail ranks)
+    [403] = true, [529] = true, [548] = true, [915] = true, [943] = true,
+    [6041] = true, [10391] = true, [10392] = true, [15207] = true, [15208] = true,
+    [25448] = true, [25449] = true, [49237] = true, [49238] = true, [188196] = true,
+    -- Chain Lightning (all ranks)
+    [421] = true, [930] = true, [2860] = true, [10605] = true,
+    [25439] = true, [25442] = true, [49270] = true, [49271] = true, [188443] = true,
+    -- Other storm/lightning direct casts
+    [17364] = true, [51490] = true, [117014] = true, [117952] = true, [305483] = true,
+    [8042] = true, [8044] = true, [8045] = true, [8046] = true,
+    [10412] = true, [10413] = true, [10414] = true, [25454] = true, [49230] = true, [49231] = true,
+}
+ns._LIGHTNING_RGB = { 0.28, 0.76, 1.00 }
+
+function ns._isLightningSpell(state)
+    if type(state) ~= "table" then return false end
+    local sid = number(state.spellID)
+    if sid and ns._LIGHTNING_SPELLS[sid] then return true end
+    local sch = state.school
+    if sch == 8 or sch == "nature" or sch == "lightning" or sch == "storm" or sch == "stormstrike" then
+        if sch == "lightning" or sch == "storm" or sch == "stormstrike" then return true end
+        local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+        if cls == "SHAMAN" then return true end
+    end
+    return false
+end
+
+-- Resolves the BarFX tint color for a cast/channel/finisher: uses finisherColor on finisher previews
+-- and real spell-school RGB (electric storm blue for lightning spells; falling back to BarFX's school
+-- preset instead of white) for "school".
+local function resolveFxColor(colorId, opacityPercent, state)
+    if state and state.preview == true then
+        colorId, opacityPercent = settings.finisherColor, settings.finisherOpacity
+    end
+    if colorId == "school" then
+        if ns._isLightningSpell(state) then
+            local c = ns._LIGHTNING_RGB
+            return c[1], c[2], c[3], (opacityPercent or 75) / 100
+        end
+        local dot = BIT.modules and BIT.modules.DoTInfo
+        if dot and type(dot.dotColor) == "function" then
+            local school = state and state.school
+            local rgb = dot.dotColor({ school = SCHOOL_MASKS[school] or number(school) }, "school")
+            if type(rgb) == "table" and type(rgb[1]) == "number" then
+                return rgb[1], rgb[2], rgb[3], (opacityPercent or 75) / 100
+            end
+        end
+        return nil, nil, nil, (opacityPercent or 75) / 100
+    end
+    return colorOf(colorId, opacityPercent)
+end
+
 local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
 local CHANNEL_PATTERN = "Interface\\AddOns\\" .. ADDON_NAME .. "\\Modules\\DoTInfo\\Textures\\DashH2"
 -- A finisher preview has its own fill: horizontal lines, so it reads differently from a cast (solid), a channel
@@ -1361,10 +1416,15 @@ local function paintDamage(texture, color, opacity, state)
     if kind == "finisher" then color, opacity = settings.finisherColor, settings.finisherOpacity end
     local r, g, b, a = colorOf(color, opacity)
     local dot = BIT.modules and BIT.modules.DoTInfo
-    if color == "school" and dot and type(dot.dotColor) == "function" then
-        local school = state and state.school
-        local rgb = dot.dotColor({ school = SCHOOL_MASKS[school] or number(school) }, "school")
-        r, g, b = rgb[1], rgb[2], rgb[3]
+    if color == "school" then
+        if ns._isLightningSpell(state) then
+            local c = ns._LIGHTNING_RGB
+            r, g, b = c[1], c[2], c[3]
+        elseif dot and type(dot.dotColor) == "function" then
+            local school = state and state.school
+            local rgb = dot.dotColor({ school = SCHOOL_MASKS[school] or number(school) }, "school")
+            r, g, b = rgb[1], rgb[2], rgb[3]
+        end
     end
     -- Repainting a texture only when its look changed keeps the bar's shape mask on it between frames.
     local gradient, raw = entry and entry.gradient and true or false, entry and entry.raw and true or false
@@ -1666,14 +1726,32 @@ local function positionKill()
     positionFrameKill(killWindow, healthBar, skullAnchor)
 end
 
+local layerCheckedAt, lastStrata, lastLevel = 0, nil, nil
+
 function ns.setDisplayHost(host)
     previewHost = host
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(marker) end
+    if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "cast") end
+    if ns._castSabLive then
+        ns._castSabLive = false
+        fillLayer:SetAlpha(1)
+    end
+    local bfx = ns._barFX
+    if bfx then
+        if bfx.particles then
+            if bfx.particles.Stop then bfx.particles:Stop() else bfx.particles:SetEnabled(false) end
+        end
+    end
     updatePreviewHealth(host)
     healthBar = host and host.healthBar or nil
     skullAnchor = host and (host.portrait or host.layerFrame) or nil
     targetHost = host and host.layerFrame or nil
     appliedSignature = nil
     marker._geoHost = nil
+    -- Force an immediate layer resync on preview enter/exit so live casts never inherit FULLSCREEN strata.
+    layerCheckedAt = 0
+    lastStrata, lastLevel = nil, nil
+    ns._layerDirty = true
     -- attach() parents the clip to the target bar, hidden with no target: the preview's own mock bar
     -- would then show no fill. Back on UIParent here; attach() moves it again once the preview ends.
     if host and markerClip:GetParent() ~= UIParent then pcall(markerClip.SetParent, markerClip, UIParent) end
@@ -1734,7 +1812,6 @@ end
 local STRATA_RANK = BIT.STRATA_RANK or (BIT.Frames and BIT.Frames.STRATA_RANK) or {
     BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
 }
-local layerCheckedAt, lastStrata, lastLevel = 0, nil, nil
 -- Highest strata/level of the frame and of what is shown under it. A hidden frame draws nothing, so it cannot cover our
 -- marks, and counting it pulled them out of the unit frame's layer: Edit Mode keeps a hidden selection frame (MEDIUM,
 -- level 1000) under every Blizzard unit frame whose own art is LOW, and the marks followed it into the strata of the
@@ -1786,14 +1863,19 @@ local function updateLayering(now)
     if strata ~= lastStrata or level ~= lastLevel or ns._layerDirty then
         ns._layerDirty = false
         local frames = ns._targetLayerFrames
+        local offsets = ns._targetLayerOffsets
         if not frames then
+            -- Spacing leaves room for Smooth Animated Bars (+4, between fillLayer +3 and outlineLayer +6)
+            -- and bfx.particles (+8, between labelLayer +7 and killWindow +9), all strictly below DoTInfo (+11).
             frames = { markerClip, marker, fillLayer, outlineLayer, labelLayer, killWindow, killBar }
+            offsets = { 1, 2, 3, 6, 7, 9, 10 }
             ns._targetLayerFrames = frames
+            ns._targetLayerOffsets = offsets
         end
         for i = 1, #frames do
             local f = frames[i]
             f:SetFrameStrata(strata)
-            f:SetFrameLevel(math.min(level + i, 9999))
+            f:SetFrameLevel(math.min(level + offsets[i], 9999))
         end
         if strata ~= lastStrata or level ~= lastLevel then
             lastStrata, lastLevel = strata, level
@@ -1835,6 +1917,7 @@ local function applyAppearance(state)
         and app.castTexture == s.castTexture and app.channelTexture == s.channelTexture
         and app.finisherTexture == s.finisherTexture and app.finisherColor == s.finisherColor
         and app.finisherOpacity == s.finisherOpacity
+        and app.particlesFx == s.particlesFx
         and app.school == school and app.chan == chan and app.prev == prev and app.sid == sid then
         return
     end
@@ -1849,6 +1932,7 @@ local function applyAppearance(state)
     app.killIconOffsetX, app.killIconOffsetY = s.killIconOffsetX, s.killIconOffsetY
     app.castTexture, app.channelTexture = s.castTexture, s.channelTexture
     app.finisherTexture, app.finisherColor, app.finisherOpacity = s.finisherTexture, s.finisherColor, s.finisherOpacity
+    app.particlesFx = s.particlesFx
     app.school, app.chan, app.prev, app.sid = school, chan, prev, sid
 
     paintDamage(fillTex, settings.fillColor, settings.fillOpacity, state)
@@ -1929,9 +2013,76 @@ local function playFlash()
     if settings.showMarker then
         flashAnim:Stop()
         flashAnim:Play()
+        local bfx = ns._barFX
+        if bfx then
+            if bfx.particles and bfx.particles.enabled then bfx.particles:Burst(6, 1.0) end
+        end
     end
 end
 ns.playFlash = playFlash
+
+function ns._syncBarFX(state)
+    if not settings then return end
+    local on = settings.showMarker == true
+    local vert, rev = false, false
+    if BIT.BarFX then vert, rev = BIT.BarFX.BarAxis(marker)
+    else
+        vert = read(marker.GetOrientation, marker) == "VERTICAL"
+        rev = read(marker.GetReverseFill, marker) == true
+    end
+    local r, g, b, a = resolveFxColor(settings.fillColor, settings.fillOpacity, state)
+    local sabLive = false
+    if BIT.SmoothBridge then
+        local s = ns._targetSabSpec
+        if not s then s = {}; ns._targetSabSpec = s end
+        s.active = on and not previewHost and not vert
+        s.parent = markerClip
+        s.anchorBar = marker
+        s.copyFrom = marker
+        s.reverse = rev
+        s.vertical = vert
+        s.theme = (settings.fillColor == "school")
+            and BIT.SmoothBridge.ThemeForSchool(state and state.school or nil, false, true, ns._isLightningSpell(state))
+            or nil
+        s.r, s.g, s.b, s.alpha = r, g, b, a
+        s.maskBar = healthBar
+        s.level = lastLevel and math.min(lastLevel + 4, 9999) or ((read(fillLayer.GetFrameLevel, fillLayer) or 0) + 1)
+        s.strata = lastStrata
+        s.spill = false
+        sabLive = BIT.SmoothBridge.SyncBar(marker, "cast", s)
+    end
+    if ns._castSabLive ~= sabLive then
+        ns._castSabLive = sabLive
+        fillLayer:SetAlpha(sabLive and 0 or 1)
+    end
+    if BIT.TextOverlay and healthBar then
+        if on and not previewHost then
+            BIT.TextOverlay.Hold(healthBar, "cast", lastStrata, lastLevel and math.min(lastLevel + 8, 9998) or ((read(fillLayer.GetFrameLevel, fillLayer) or 0) + 5))
+        else
+            BIT.TextOverlay.Release(healthBar, "cast")
+        end
+    end
+    if not BIT.BarFX then return end
+    local wantPart = on and settings.particlesFx == true
+    local bfx = ns._barFX
+    if not wantPart then
+        if bfx and bfx.particles then bfx.particles:SetEnabled(false) end
+        return
+    end
+    if not bfx then bfx = {}; ns._barFX = bfx end
+    local dir = BIT.BarFX.Direction(vert, rev)
+    local styleKey = ns._isLightningSpell(state) and "lightning"
+        or BIT.BarFX.SchoolKey(state and state.school or nil, false, true)
+    if not bfx.particles then
+        -- Sits at marker (+2) + 6 = +8: strictly above labelLayer (+7) and below killWindow (+9).
+        bfx.particles = BIT.BarFX.AttachParticles(labelLayer, { layerHost = marker, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 6, preview = previewHost ~= nil })
+    end
+    bfx.particles.preview = (previewHost ~= nil)
+    bfx.particles:SetHost(labelLayer, marker, healthBar)
+    bfx.particles:SetAnchor(span, dir)
+    bfx.particles:SetStyle(styleKey, r, g, b, 1)
+    bfx.particles:SetEnabled(true)
+end
 
 ns._displayShown = true
 local function hideAll()
@@ -1941,6 +2092,18 @@ local function hideAll()
     markerClip:Hide()
     labelLayer:Hide()
     killWindow:Hide()
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(marker) end
+    if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "cast") end
+    if ns._castSabLive then
+        ns._castSabLive = false
+        fillLayer:SetAlpha(1)
+    end
+    local bfx = ns._barFX
+    if bfx then
+        if bfx.particles then
+            if bfx.particles.Stop then bfx.particles:Stop() else bfx.particles:SetEnabled(false) end
+        end
+    end
 end
 
 -- Draws one marker. damage may be plain (preview); maxHealth and health may be secret: they only
@@ -1966,6 +2129,7 @@ local function drawMarker(damage, maxHealth, health, state)
     marker:SetShown(settings.showMarker)
     labelLayer:SetShown(settings.showMarker)
     killWindow:SetShown(settings.showKillIcon and state.kill ~= false)
+    ns._syncBarFX(state)
     if settings.showLabel then
         local text = labelText(state, maxHealth)
         if text ~= ns._lastLabelText then
@@ -2134,7 +2298,9 @@ local function initBarOverlay(w, parent)
     w.span = w.marker:GetStatusBarTexture()
     w.fill = w.marker:CreateTexture(nil, "ARTWORK")
     coverSpan(w.fill, w.span)
-    w.edges = createSpanOutline(w.marker, w.span, 1, 7)
+    w.outlineLayer = createOverlayFrame("Frame", nil, w.clip)
+    w.outlineLayer:SetAllPoints(w.marker)
+    w.edges = createSpanOutline(w.outlineLayer, w.span, 1, 7)
 end
 
 local function createFrameWidgets(bar)
@@ -2171,14 +2337,18 @@ local function keepFrameWidgetsAbove(w, host, now)
         w.layerDirty = false
         w.layerStrata, w.layerLevel = strata, level
         local frames = w.layerFrames
+        local offsets = w.layerOffsets
         if not frames then
-            frames = { w.clip, w.marker, w.labelLayer, w.killWindow, w.killBar }
+            -- Spacing leaves room for Smooth Animated Bars (+3, above w.marker +2), w.outlineLayer (+4), and w.particlesFx (+6, below w.killWindow +7).
+            frames = { w.clip, w.marker, w.outlineLayer, w.labelLayer, w.killWindow, w.killBar }
+            offsets = { 1, 2, 4, 5, 7, 8 }
             w.layerFrames = frames
+            w.layerOffsets = offsets
         end
         for i = 1, #frames do
             local f = frames[i]
             f:SetFrameStrata(strata)
-            f:SetFrameLevel(math.min(level + i + 1, 9999))
+            f:SetFrameLevel(math.min(level + offsets[i], 9999))
         end
     end
 end
@@ -2189,6 +2359,81 @@ local function hideFrameWidgets(w)
     w.clip:Hide()
     w.labelLayer:Hide()
     w.killWindow:Hide()
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(w.marker) end
+    if BIT.TextOverlay and w._textBar then BIT.TextOverlay.Release(w._textBar, "cast_focus"); w._textBar = nil end
+    if w._sabLive then
+        w._sabLive = false
+        if w.fill then w.fill:SetAlpha(1) end
+    end
+    if w.particlesFx then
+        if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
+    end
+end
+
+local function syncFocusCastFX(w, unit, bar, state)
+    if not settings then return end
+    local allow = unit == "focus" and settings.showMarker == true
+    local vert, rev = false, false
+    if BIT.BarFX then vert, rev = BIT.BarFX.BarAxis(w.marker)
+    else
+        vert = read(w.marker.GetOrientation, w.marker) == "VERTICAL"
+        rev = read(w.marker.GetReverseFill, w.marker) == true
+    end
+    local r, g, b, a = resolveFxColor(settings.fillColor, settings.fillOpacity, state)
+    local sabLive = false
+    if BIT.SmoothBridge then
+        local s = w._sabSpec
+        if not s then s = {}; w._sabSpec = s end
+        s.active = allow and not vert
+        s.parent = w.clip
+        s.anchorBar = w.marker
+        s.copyFrom = w.marker
+        s.reverse = rev
+        s.vertical = vert
+        s.theme = (settings.fillColor == "school")
+            and BIT.SmoothBridge.ThemeForSchool(state and state.school or nil, false, true, ns._isLightningSpell(state))
+            or nil
+        s.r, s.g, s.b, s.alpha = r, g, b, a
+        s.maskBar = bar
+        s.level = w.layerLevel and math.min(w.layerLevel + 3, 9999) or ((read(w.marker.GetFrameLevel, w.marker) or 0) + 1)
+        s.strata = w.layerStrata
+        s.spill = false
+        sabLive = BIT.SmoothBridge.SyncBar(w.marker, "cast", s)
+    end
+    if w._sabLive ~= sabLive then
+        w._sabLive = sabLive
+        if w.fill then w.fill:SetAlpha(sabLive and 0 or 1) end
+    end
+    if BIT.TextOverlay and bar then
+        if allow then
+            w._textBar = bar
+            BIT.TextOverlay.Hold(bar, "cast_focus", w.layerStrata, w.layerLevel and math.min(w.layerLevel + 6, 9998) or ((read(w.marker.GetFrameLevel, w.marker) or 0) + 4))
+        else
+            BIT.TextOverlay.Release(bar, "cast_focus")
+            w._textBar = nil
+        end
+    end
+    if not BIT.BarFX then return end
+    local wantPart = allow and settings.particlesFx == true
+    if not wantPart then
+        if w.particlesFx then w.particlesFx:SetEnabled(false) end
+        return
+    end
+    local dir = BIT.BarFX.Direction(vert, rev)
+    local styleKey = ns._isLightningSpell(state) and "lightning"
+        or BIT.BarFX.SchoolKey(state and state.school or nil, false, true)
+    if not w.particlesFx then
+        -- Parent to non-protected UIParent (never protected FocusFrame bar, which throws in combat);
+        -- layerHost = w.marker (+2) + 4 = +6 sits strictly above labelLayer (+5) and below killWindow (+7).
+        local okP, part = pcall(BIT.BarFX.AttachParticles, UIParent, { layerHost = w.marker, barHost = bar, visibilityHost = bar, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 4 })
+        if okP then w.particlesFx = part end
+    end
+    if w.particlesFx then
+        w.particlesFx:SetHost(UIParent, w.marker, bar, bar)
+        w.particlesFx:SetAnchor(w.span, dir)
+        w.particlesFx:SetStyle(styleKey, r, g, b, 1)
+        w.particlesFx:SetEnabled(true)
+    end
 end
 
 ns._frameState = {}
@@ -2288,6 +2533,7 @@ local function drawFrameWidgets(w, entry, now)
         and BIT.Plate.DotKillDamage(unit, false) or 0
     setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value, w.killWindow, w.killIcon, dotLethal)
     w.killWindow:SetShown(settings.showKillIcon)
+    syncFocusCastFX(w, unit, bar, state)
 end
 
 ns._seenFrameBars = {}
@@ -2335,7 +2581,7 @@ end
 -- Nameplates: the same marker, drawn on the target's own plate
 ---------------------------------------------------------------------------------------------
 
-local widgetsByPlate = {}
+local widgetsByPlate = setmetatable({}, { __mode = "k" })
 
 local function createPlateWidgets(plate, healthBar)
     local host = BIT.Plate.WidgetHost(plate)
@@ -2402,6 +2648,90 @@ local function hidePlateWidgets(w)
     w.marker:Hide()
     w.clip:Hide()
     w.iconWindow:Hide()
+    if BIT.SmoothBridge then BIT.SmoothBridge.HideOwner(w.marker) end
+    if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "cast") end
+    if w._sabLive then
+        w._sabLive = false
+        if w.fill then w.fill:SetAlpha(1) end
+    end
+    if w.particlesFx then
+        if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
+    end
+end
+
+function ns._syncPlateBarFX(w, state)
+    if not settings then return end
+    local on = settings.showMarker == true
+    local vert, rev = false, false
+    if BIT.BarFX then vert, rev = BIT.BarFX.BarAxis(w.marker)
+    else
+        vert = read(w.marker.GetOrientation, w.marker) == "VERTICAL"
+        rev = read(w.marker.GetReverseFill, w.marker) == true
+    end
+    local r, g, b, a = resolveFxColor(settings.plateFillColor, settings.plateFillOpacity, state)
+    local isPrev = (previewPlate ~= nil and w.plate == previewPlate.plate)
+    local sabLive = false
+    if BIT.SmoothBridge then
+        if not w._sabEvict then
+            w._sabEvict = function()
+                if w._sabLive then
+                    w._sabLive = false
+                    if w.fill then w.fill:SetAlpha(1) end
+                end
+            end
+        end
+        if on and not isPrev and not vert and BIT.SmoothBridge.ClaimPlate(w.marker, true, w._sabEvict) then
+            local s = w._sabSpec
+            if not s then s = {}; w._sabSpec = s end
+            s.active = true
+            s.parent = w.clip
+            s.anchorBar = w.marker
+            s.copyFrom = w.marker
+            s.reverse = rev
+            s.vertical = vert
+            s.theme = (settings.plateFillColor == "school")
+                and BIT.SmoothBridge.ThemeForSchool(state and state.school or nil, false, true, ns._isLightningSpell(state))
+                or nil
+            s.r, s.g, s.b, s.alpha = r, g, b, a
+            s.maskBar = nil
+            s.level = w.barLevel and math.min(w.barLevel + 6, 9999) or ((read(w.marker.GetFrameLevel, w.marker) or 0) + 1)
+            s.strata = w.barStrata
+            s.spill = false
+            sabLive = BIT.SmoothBridge.SyncBar(w.marker, "cast", s)
+        else
+            BIT.SmoothBridge.HideOwner(w.marker)
+        end
+    end
+    if w._sabLive ~= sabLive then
+        w._sabLive = sabLive
+        if w.fill then w.fill:SetAlpha(sabLive and 0 or 1) end
+    end
+    if BIT.TextOverlay and w.healthBar then
+        if on and not isPrev then
+            BIT.TextOverlay.Hold(w.healthBar, "cast", w.barStrata, math.min((w.barLevel or CFG.FALLBACK_PLATE_LEVEL) + 35, 9999), w.plate)
+        else
+            BIT.TextOverlay.Release(w.healthBar, "cast")
+        end
+    end
+    if not BIT.BarFX then return end
+    local wantPart = on and settings.particlesFx == true
+    if not wantPart then
+        if w.particlesFx then w.particlesFx:SetEnabled(false) end
+        return
+    end
+    local dir = BIT.BarFX.Direction(vert, rev)
+    local styleKey = ns._isLightningSpell(state) and "lightning"
+        or BIT.BarFX.SchoolKey(state and state.school or nil, false, true)
+    local visHost = (not isPrev) and w.healthBar or nil
+    if not w.particlesFx then
+        -- Parent to unclipped plate widget host; marker (+5) + 3 = +8 sits strictly above Smooth Animated Bars (+6) and below DoTInfo (+9).
+        w.particlesFx = BIT.BarFX.AttachParticles(w.host, { layerHost = w.marker, barHost = w.healthBar, visibilityHost = visHost, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 3, preview = isPrev })
+    end
+    w.particlesFx.preview = isPrev
+    w.particlesFx:SetHost(w.host, w.marker, w.healthBar, visHost)
+    w.particlesFx:SetAnchor(w.span, dir)
+    w.particlesFx:SetStyle(styleKey, r, g, b, 1)
+    w.particlesFx:SetEnabled(true)
 end
 
 -- Above the plate's health bar, in its strata, on every draw: the client re-levels plates while
@@ -2418,14 +2748,18 @@ local function keepPlateAbove(w)
     if strata then
         w.clip:SetFrameStrata(strata)
         w.marker:SetFrameStrata(strata)
+        if w.outlineLayer then w.outlineLayer:SetFrameStrata(strata) end
         w.iconWindow:SetFrameStrata(strata)
         w.iconBar:SetFrameStrata(strata)
     end
-    -- The icon sits well above: plate overlays (+5..+26) and decorations must not cover it.
-    w.clip:SetFrameLevel(math.min(level + 5, 9999))
-    w.marker:SetFrameLevel(math.min(level + 6, 9999))
-    w.iconWindow:SetFrameLevel(math.min(level + 28, 9999))
-    w.iconBar:SetFrameLevel(math.min(level + 29, 9999))
+    -- Unified plate ladder: CastPrediction bar (+4..+8: clip +4, marker +5, Smooth Animated Bars +6, outline +7, particles +8),
+    -- DoTInfo (+9..+18), HealPrediction (+19..+31), Execute (+32/+33), ShieldsInfo edge (+34/+35),
+    -- CastPrediction kill icon (+36/+37), DoTInfo kill icon (+38/+39).
+    w.clip:SetFrameLevel(math.min(level + 4, 9999))
+    w.marker:SetFrameLevel(math.min(level + 5, 9999))
+    if w.outlineLayer then w.outlineLayer:SetFrameLevel(math.min(level + 7, 9999)) end
+    w.iconWindow:SetFrameLevel(math.min(level + 36, 9999))
+    w.iconBar:SetFrameLevel(math.min(level + 37, 9999))
 end
 
 local function drawPlate(w, damage, maxHealth, health, state)
@@ -2440,6 +2774,7 @@ local function drawPlate(w, damage, maxHealth, health, state)
     w.marker:SetShown(settings.showMarker)
     w.clip:SetShown(settings.showMarker)
     w.displayDamage = settings.showMarker and damage or 0
+    ns._syncPlateBarFX(w, state)
     local minimum = number(state and state.min) or damage
     local dotLethal = state and state.dotLethal or 0
     setKillValue(w.iconBar, health, minimum, w.iconWindow, w.icon, dotLethal)
@@ -2457,11 +2792,14 @@ local function widgetsFor(plate, healthBar)
             w.clip:SetParent(host)
             w.marker._geoHost = nil
             w.iconWindow:SetParent(host)
+            w.barLevel, w.barStrata = nil, nil
         end
         if w.healthBar ~= healthBar then
+            if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "cast") end
             w.healthBar = healthBar
             w.marker._geoHost = nil
             w.signature = nil
+            w.barLevel, w.barStrata = nil, nil
         end
         return w
     end
@@ -2551,6 +2889,7 @@ local function refreshPlates(now, unit)
                 state.school, state.channel, state.preview = cast.view.school, cast.channel, cast.preview
                 state.spellID, state.min, state.dotLethal = cast.spellID, cast.prediction.min, dotLethal
                 if healthBar then
+                    seenPlates[plate] = true
                     drawPlate(widgetsFor(plate, healthBar), cast.prediction.value, UnitHealthMax(unit),
                         UnitHealth(unit), state)
                 end
@@ -2830,6 +3169,11 @@ function ns.ensureDB()
         if settings.outlineStyle == "solid" then settings.outlineStyle = "none" end
         if settings.plateOutlineStyle == "solid" then settings.plateOutlineStyle = "none" end
         settings.outlineDefaultVersion = 1
+    end
+    -- Cast damage text defaults to off to keep health bars clean; existing profiles follow once.
+    if settings.labelDefaultVersion ~= 1 then
+        if settings.showLabel == true then settings.showLabel = false end
+        settings.labelDefaultVersion = 1
     end
     -- Keep nameplateMode consistent with showKillIcon defaulting to off.
     if settings.nameplateModeDefaultVersion ~= 1 then
@@ -3219,6 +3563,12 @@ if BIT.Art and type(BIT.Art.Subscribe) == "function" then
         if settings and type(BIT.Art.MapKillIcon) == "function" and settings.killIcon then
             settings.killIcon = BIT.Art.MapKillIcon(settings.killIcon, style)
         end
+        if settings then safeRefresh() end
+    end)
+end
+
+if BIT.SmoothBridge then
+    BIT.SmoothBridge.RegisterRefresh(function()
         if settings then safeRefresh() end
     end)
 end
