@@ -93,6 +93,8 @@ local widgetsByPlate = setmetatable({}, { __mode = "k" }) -- Blizzard nameplate 
 local refusedBars = setmetatable({}, { __mode = "k" })    -- bars that refused SetPoint/SetAllPoints
 local pendingMarkerReveals = {}                           -- newly shown markers revealed on the next frame
 local animatingPlates = {}                                -- plates/focus bars currently gliding (smoothMotion)
+local animatedPlateFX = setmetatable({}, { __mode = "k" }) -- nameplates currently running BarFX (capped for AoE pulls)
+local MAX_ANIMATED_PLATES = 8
 local SMOOTH_RATE = 10
 local SMOOTH_SEED = 0.01                                  -- tiny initial width so fresh markers/gated twins activate on frame 0
 
@@ -198,6 +200,9 @@ local function createWidgets(plate, healthBar)
     w.span = w.marker:GetStatusBarTexture()
     w.clip = createOverlayFrame("Frame", nil, w.marker)
     w.clip:SetAllPoints(w.marker)
+    -- Cue layer sits inside w.clip (inherits overkill clip) at +18, strictly above segments so gold refresh cues & outlines stay crisp.
+    w.cueLayer = createOverlayFrame("Frame", nil, w.clip)
+    w.cueLayer:SetAllPoints(w.clip)
     w.fill = w.clip:CreateTexture(nil, "ARTWORK")
     coverSpan(w.fill, w.span)
 
@@ -220,16 +225,16 @@ local function createWidgets(plate, healthBar)
         divider:SetPoint("TOP", fillEnd, "TOPRIGHT")
         divider:SetPoint("BOTTOM", fillEnd, "BOTTOMRIGHT")
         divider:Hide()
-        local refresh = w.clip:CreateTexture(nil, "OVERLAY", nil, 3)
+        local refresh = w.cueLayer:CreateTexture(nil, "OVERLAY", nil, 3)
         refresh:SetColorTexture(1, 0.82, 0.2, 1)
         refresh:SetWidth(3)
         refresh:SetPoint("TOP", fillEnd, "TOPRIGHT")
         refresh:SetPoint("BOTTOM", fillEnd, "BOTTOMRIGHT")
         refresh:Hide()
         w.segments[i] = { bar = bar, fillEnd = fillEnd, texture = texture, divider = divider, refresh = refresh,
-            target = 0, shown = 0, idle = true }
+            target = 0, shown = 0, idle = true, _covered = false }
     end
-    w.refresh = w.clip:CreateTexture(nil, "OVERLAY", nil, 3)
+    w.refresh = w.cueLayer:CreateTexture(nil, "OVERLAY", nil, 3)
     w.refresh:SetColorTexture(1, 0.82, 0.2, 1)
     w.refresh:SetWidth(3)
     w.refresh:SetPoint("TOP", w.span, "TOPRIGHT")
@@ -239,7 +244,7 @@ local function createWidgets(plate, healthBar)
     w.edges = {}
     for _, points in ipairs({ { true, "TOPLEFT", "TOPRIGHT" }, { true, "BOTTOMLEFT", "BOTTOMRIGHT" },
         { false, "TOPLEFT", "BOTTOMLEFT" }, { false, "TOPRIGHT", "BOTTOMRIGHT" } }) do
-        local edge = w.clip:CreateTexture(nil, "OVERLAY")
+        local edge = w.cueLayer:CreateTexture(nil, "OVERLAY")
         edge:SetPoint(points[2], w.span, points[2])
         edge:SetPoint(points[3], w.span, points[3])
         if points[1] then edge:SetHeight(OUTLINE_THICKNESS) else edge:SetWidth(OUTLINE_THICKNESS) end
@@ -254,6 +259,38 @@ local function createWidgets(plate, healthBar)
     w.iconBar:SetPoint("RIGHT", w.iconWindow, "RIGHT")
     w.icon = w.iconBar:CreateTexture(nil, "OVERLAY")
     w.icon:SetPoint("RIGHT", w.iconBar:GetStatusBarTexture(), "RIGHT")
+    -- Matching 2D breathing pulse (alpha + subtle 0.88 scale + 1 px float, 100% C++ AnimationGroup).
+    if type(w.icon.CreateAnimationGroup) == "function" then
+        local okP, pulse = pcall(w.icon.CreateAnimationGroup, w.icon)
+        if okP and type(pulse) == "table" then
+            pcall(pulse.SetLooping, pulse, "BOUNCE")
+            local okA, a = pcall(pulse.CreateAnimation, pulse, "Alpha")
+            if okA and type(a) == "table" then
+                pcall(a.SetFromAlpha, a, 1)
+                pcall(a.SetToAlpha, a, 0.68)
+                pcall(a.SetDuration, a, 0.7)
+                pcall(a.SetSmoothing, a, "IN_OUT")
+            end
+            local okS, s = pcall(pulse.CreateAnimation, pulse, "Scale")
+            if okS and type(s) == "table" then
+                if type(s.SetScaleFrom) == "function" and type(s.SetScaleTo) == "function" then
+                    pcall(s.SetScaleFrom, s, 1, 1)
+                    pcall(s.SetScaleTo, s, 0.88, 0.88)
+                elseif type(s.SetScale) == "function" then
+                    pcall(s.SetScale, s, 0.88, 0.88)
+                end
+                pcall(s.SetDuration, s, 0.7)
+                pcall(s.SetSmoothing, s, "IN_OUT")
+            end
+            local okT, t = pcall(pulse.CreateAnimation, pulse, "Translation")
+            if okT and type(t) == "table" and type(t.SetOffset) == "function" then
+                pcall(t.SetOffset, t, 0, 1.0)
+                pcall(t.SetDuration, t, 0.7)
+                pcall(t.SetSmoothing, t, "IN_OUT")
+            end
+            w.iconPulse = pulse
+        end
+    end
     -- the weapon icon beside the skull's logic: lit by the DoTs plus one swing (SwingIcon.lua)
     w.swing = ns.SwingIcon and ns.SwingIcon.New(w.iconWindow, w.iconBar) or nil
 
@@ -276,14 +313,17 @@ local function keepAbove(w)
     if strata then
         w.marker:SetFrameStrata(strata)
         w.clip:SetFrameStrata(strata)
+        if w.cueLayer then w.cueLayer:SetFrameStrata(strata) end
         w.iconWindow:SetFrameStrata(strata)
     end
-    -- Above CastPrediction's plate marker (+5/+6) and kill icon (+28/+29), below RogueAuras (+11)
-    -- for fill markers (+8/+9) and below Execute (+32/+33) for kill icons (+30/+31).
-    w.marker:SetFrameLevel(math.min(level + 8, 9999))
-    w.clip:SetFrameLevel(math.min(level + 9, 9999))
-    w.iconWindow:SetFrameLevel(math.min(level + 30, 9999))
-    w.iconBar:SetFrameLevel(math.min(level + 31, 9999))
+    -- Unified plate ladder: CastPrediction (+4..+8), DoTInfo marker/clip (+9/+10), RogueAuras (+11..+15),
+    -- cueLayer (+18), particles (+19), HealPrediction (+20..+31),
+    -- Execute (+32/+33), ShieldsInfo edge (+34/+35), CastPrediction kill (+36/+37), DoTInfo kill (+38/+39).
+    w.marker:SetFrameLevel(math.min(level + 9, 9999))
+    w.clip:SetFrameLevel(math.min(level + 10, 9999))
+    if w.cueLayer then w.cueLayer:SetFrameLevel(math.min(level + 18, 9999)) end
+    w.iconWindow:SetFrameLevel(math.min(level + 38, 9999))
+    w.iconBar:SetFrameLevel(math.min(level + 39, 9999))
 end
 
 -- Nameplates have their own look (plate* settings), separate from the target marker: enemy plates are red.
@@ -291,7 +331,7 @@ local STYLE_KEYS = {
     "plateFillTexture", "plateFillColor", "plateFillOpacity", "plateDotColors", "plateOutlineStyle",
     "plateDashLength", "plateOutlineThickness", "plateOutlineColor", "plateOutlineOpacity", "plateIcon",
     "nameplateIconSize", "nameplateIconPosition", "plateIconOffsetX", "plateIconOffsetY", "plateFillDirection",
-    "swingKill", "hideOverkill", "plateMarkerHeight", "plateMarkerAnchor",
+    "swingKill", "hideOverkill", "plateMarkerHeight", "plateMarkerAnchor", "skullPulse",
 }
 
 -- Pushes the look settings onto one plate's widgets when any of them changed since the last time.
@@ -403,6 +443,90 @@ local function applyStyle(w, db)
     end
 end
 
+local function disablePlateFX(w)
+    if w.particlesFx then
+        if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
+    end
+    animatedPlateFX[w] = nil
+end
+
+local function currentTargetPlate()
+    if not (C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function") then return nil end
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+    return (ok and not isSecret(plate) and type(plate) == "table") and plate or nil
+end
+
+-- Lightweight BarFX on enemy nameplates (target plate always wins a slot).
+local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit)
+    if w.pinned then return end -- Focus.lua owns BarFX on its pinned widget set
+    local targetPlate = (unit ~= nil) and currentTargetPlate() or nil
+    local isTarget = (unit == nil) or (targetPlate ~= nil and w.plate == targetPlate)
+    if BIT.TextOverlay and w.healthBar then
+        if showMarker and unit ~= nil then
+            BIT.TextOverlay.Hold(w.healthBar, "dot", w.barStrata, math.min((w.barLevel or FALLBACK_LEVEL) + 35, 9999), w.plate)
+        else
+            BIT.TextOverlay.Release(w.healthBar, "dot")
+        end
+    end
+    if not BIT.BarFX or not db then return end
+    local wantPart = showMarker and db.particlesFx == true
+    if not wantPart then
+        disablePlateFX(w)
+        return
+    end
+    w.fxUnit = unit
+    if not animatedPlateFX[w] then
+        local count, victim = 0, nil
+        for other in pairs(animatedPlateFX) do
+            if other.hidden then
+                animatedPlateFX[other] = nil
+            else
+                count = count + 1
+                if not victim and not (targetPlate ~= nil and other.plate == targetPlate) then victim = other end
+            end
+        end
+        if count >= MAX_ANIMATED_PLATES then
+            if isTarget and victim then
+                disablePlateFX(victim)
+            else
+                disablePlateFX(w)
+                return
+            end
+        end
+    end
+    local span = w.span or w.marker:GetStatusBarTexture()
+    if not span then
+        disablePlateFX(w)
+        return
+    end
+    local vert, rev = BIT.BarFX.BarAxis(w.marker)
+    local dir = BIT.BarFX.Direction(vert, rev)
+    local lead = entries and entries[1] or nil
+    if entries then
+        for i = 1, #entries do
+            if entries[i].school == 1 then lead = entries[i] break end
+        end
+    end
+    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
+    local pr, pg, pb = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
+    if db.plateDotColors ~= "single" and lead then
+        local lc = ns.dotColor(lead, db.plateDotColors)
+        pr, pg, pb = lc[1], lc[2], lc[3]
+    end
+    local isPrev = (unit == nil)
+    local visHost = (not isPrev) and w.healthBar or nil
+    if not w.particlesFx then
+        -- Level +10 above w.marker (+9 -> +19): strictly above cueLayer (+18) and below HealPrediction (+20).
+        w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = w.healthBar, visibilityHost = visHost, anchorTex = span, direction = dir, poolSize = 8, levelOffset = 10, preview = isPrev })
+    end
+    w.particlesFx.preview = isPrev
+    w.particlesFx:SetHost(w.marker, nil, w.healthBar, visHost)
+    w.particlesFx:SetAnchor(span, dir)
+    w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
+    w.particlesFx:SetEnabled(true)
+    animatedPlateFX[w] = true
+end
+
 local function hideWidgets(w)
     if w.hidden then return end
     w.hidden = true
@@ -410,6 +534,8 @@ local function hideWidgets(w)
     w.markerReveal = nil
     pendingMarkerReveals[w] = nil
     animatingPlates[w] = nil
+    if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "dot") end
+    disablePlateFX(w)
     w.animScale, w.animTarget, w.animShown, w.animCount, w.animMaxHealth, w.animMoving = nil, 0, 0, 0, nil, false
     if w.gateItems then
         for _, item in pairs(w.gateItems) do item.damage = 0 end
@@ -432,6 +558,10 @@ local function hideWidgets(w)
     w.marker:Hide()
     w.iconWindow:Hide()
     w.iconArmed = nil
+    if w.iconPulse and w.iconPulseOn then
+        w.iconPulseOn = false
+        pcall(w.iconPulse.Stop, w.iconPulse)
+    end
 end
 
 local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
@@ -498,8 +628,9 @@ local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly,
             segment.bar:SetMinMaxValues(0, maxHealth)
             segment.bar:SetValue(segment.shown)
             segment.idle = false
+            segment._covered = covered
             segment.texture:SetShown(not covered)
-            segment.divider:SetShown(db.segmentDividers and i < count or false)
+            segment.divider:SetShown(db.segmentDividers and not covered and i < count or false)
             if segment.refresh then
                 segment.refresh:SetShown(entry.refreshDue and db.refreshCue ~= false or false)
             end
@@ -546,6 +677,7 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
         hideWidgets(w)
         return false
     end
+    local showMarker = db.showMarkers and not iconOnly and not daylightTint
     local perDot = db.plateDotColors ~= "single"
     local count = perDot and math.min(#entries, MAX_SEGMENTS) or 0
     local ok = pcall(drawPlateBody, w, entries, total, maxHealth, health, db, iconOnly, unit, daylightTint, perDot, count)
@@ -554,7 +686,6 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
         return false
     end
     w.hidden = false
-    local showMarker = db.showMarkers and not iconOnly and not daylightTint
     if showMarker then
         if not w.marker:IsShown() then
             -- Lay out a hidden -> shown StatusBar invisibly for one frame so stale/unlaid-out
@@ -572,6 +703,7 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
     end
     animatingPlates[w] = (showMarker and w.animMoving) and true or nil
     w.displayDamage = showMarker and (w.animShown or total) or 0
+    syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit)
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(w.plate, maxHealth) end
     -- UI-3: the kill icon is part of the marker set: with showMarkers off it
     -- must hide too, not linger alone on the plate.
@@ -581,12 +713,25 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
         and (not unit or not ns.shielded(unit, entries))) then
         w.iconWindow:Hide()
         w.iconArmed = nil
-    elseif w.iconArmed then
-        w.iconWindow:SetAlpha(1)
+        if w.iconPulse and w.iconPulseOn then
+            w.iconPulseOn = false
+            pcall(w.iconPulse.Stop, w.iconPulse)
+        end
     else
-        w.iconWindow:SetAlpha(0)
-        w.iconWindow:Show()
-        w.iconArmed = true
+        if w.iconArmed then
+            w.iconWindow:SetAlpha(1)
+        else
+            w.iconWindow:SetAlpha(0)
+            w.iconWindow:Show()
+            w.iconArmed = true
+        end
+        if w.iconPulse then
+            local wantPulse = db.skullPulse == true
+            if wantPulse ~= (w.iconPulseOn == true) then
+                w.iconPulseOn = wantPulse
+                if wantPulse then pcall(w.iconPulse.Play, w.iconPulse) else pcall(w.iconPulse.Stop, w.iconPulse) end
+            end
+        end
     end
     return true
 end
@@ -601,6 +746,7 @@ local function widgetsFor(plate, healthBar, hangOn)
         if w.host ~= host then
             w.host = host
             w.iconWindow:SetParent(host)
+            w.barLevel, w.barStrata = nil, nil
         end
         local want = hangOn or host
         if w.markerHost ~= want then
@@ -609,6 +755,8 @@ local function widgetsFor(plate, healthBar, hangOn)
             if not (restricted and type(InCombatLockdown) == "function" and InCombatLockdown()) then
                 w.marker:SetParent(want)
                 w.markerHost, w.hungOn = want, hangOn
+                w.barLevel, w.barStrata = nil, nil
+                fitMarker(w, true)
             end
         end
         if hangOn and BIT.OwnOverlays then BIT.OwnOverlays[w.marker] = true end
@@ -619,7 +767,9 @@ local function widgetsFor(plate, healthBar, hangOn)
         -- UI-1: the client recycles the plate frame between mobs with a new
         -- health bar object. Reuse the single widget set and re-anchor it
         -- instead of building a second set and leaking the first.
+        if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "dot") end
         w.healthBar = healthBar
+        w.barLevel, w.barStrata = nil, nil
         fitMarker(w, true)
         -- the icon is anchored to w.healthBar in applyStyle, which exits
         -- early when the style signature is unchanged: force it to re-run
@@ -700,6 +850,38 @@ end
 -- Exposed for Execute.lua's enemy nameplate execute icons.
 ns.plateHealthBar = findHealthBar
 ns.platePreview = function() return previewState and previewPlate or nil end
+
+local function fireCombatOnPlate(w, isCrit, key)
+    if not w or w.hidden then return end
+    local part = w.particlesFx and w.particlesFx.enabled and w.particlesFx or nil
+    local sameStyle = part and key ~= nil and part.styleKey == key
+    if isCrit then
+        if sameStyle then
+            if key == "bleed" then part:TriggerCrit() else part:Burst(4, 1.15) end
+        end
+    else
+        if sameStyle then part:Burst(2, 0.7) end
+    end
+end
+
+-- Fires DoT tick splashes and bleed crit gushes on the target's nameplate (Platynator's fixed target display too,
+-- and the /upt mock plate during Simulate).
+function ns._onPlateCombatFX(isCrit, school)
+    local key = BIT.BarFX and BIT.BarFX.SchoolKey(school, false) or nil
+    local w
+    if previewPlate and previewState then
+        w = widgetsByPlate[previewPlate.plate]
+    else
+        local plate = currentTargetPlate()
+        if plate then w = widgetsByPlate[plate] end
+    end
+    fireCombatOnPlate(w, isCrit, key)
+    if not (previewPlate and previewState) and BIT.Plate and type(BIT.Plate.TargetDisplayHost) == "function" then
+        local fixedHost = BIT.Plate.TargetDisplayHost()
+        local fw = fixedHost and widgetsByPlate[fixedHost] or nil
+        if fw and fw ~= w then fireCombatOnPlate(fw, isCrit, key) end
+    end
+end
 
 local function updatePreviewPlate(db)
     if type(previewPlate.healthBar.SetReverseFill) == "function" then

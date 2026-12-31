@@ -211,6 +211,7 @@ local DEFAULTS = {
     showShine = true,
     shineInterval = 3,
     scrollStripes = true,
+    particlesFx = false,
     -- Damage text
     showLabel = false,
     refreshCue = true, -- gold edge on Agony, Corruption and Shadow Word: Pain inside the refresh window
@@ -2072,6 +2073,7 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
     trace(string.format("TICK %s (amount hidden%s) on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName,
         isCrit and ", CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
+    if key == unitKey("target") and ns._onTargetCombatFX then ns._onTargetCombatFX(isCrit, best.school) end
     if nowShown then return key end
 end
 
@@ -2209,6 +2211,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
     trace(string.format("TICK %s %d%s on %s (tick %d/%d, expecting %.1f for this tick)%s", bestName, amount,
         isCrit and " CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
+    if key == unitKey("target") and ns._onTargetCombatFX then ns._onTargetCombatFX(isCrit, best.school) end
     if nowShown then return key end
 end
 
@@ -3047,6 +3050,18 @@ fx.shineMove:SetSmoothing("IN_OUT")
 -- hides exactly the edge you need to read). Invisible at rest; the punch animation fades it in and out.
 fx.sparkLayer = createOverlayFrame("Frame", nil, remainingBar)
 fx.sparkLayer:SetAllPoints()
+-- Keep gold refresh cues above fillLayer/clipLayer and outlineLayer (+17).
+for _, segment in ipairs(segments) do
+    if segment.refresh and type(segment.refresh.SetParent) == "function" then
+        pcall(segment.refresh.SetParent, segment.refresh, fx.sparkLayer)
+    end
+end
+if fillLayer.refreshMark and type(fillLayer.refreshMark.SetParent) == "function" then
+    pcall(fillLayer.refreshMark.SetParent, fillLayer.refreshMark, fx.sparkLayer)
+end
+if fx.flashTex and type(fx.flashTex.SetParent) == "function" then
+    pcall(fx.flashTex.SetParent, fx.flashTex, fx.sparkLayer)
+end
 
 fx.spark = fx.sparkLayer:CreateTexture(nil, "OVERLAY")
 fx.spark:SetTexture(TEXTURE_DIR .. "Spark")
@@ -3092,7 +3107,7 @@ local label = remainingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall
 local APPEARANCE_KEYS = {
     "showMarkers", "targetMarkers", "skullIcon", "skullSize", "skullPosition", "skullPulse", "skullOffsetX", "skullOffsetY",
     "swingKill", "hideOverkill",
-    "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes",
+    "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes", "particlesFx",
     "fillTexture", "fillColor", "fillOpacity", "dotColors", "markerHeight", "markerAnchor",
     "outlineStyle", "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "pulseOutline",
     "showLabel", "labelSize", "labelColor", "labelPosition",
@@ -3340,6 +3355,13 @@ local function applyAppearance()
     clipLayer:SetShown(markersOn)
     outlineLayer:SetShown(markersOn)
     fx.sparkLayer:SetShown(markersOn)
+    if not markersOn then
+        if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
+        ns._dotTextHeld = false
+    end
+    if not markersOn or not db.particlesFx then
+        if fx.particles then fx.particles:SetEnabled(false) end
+    end
 
     -- Text
     local fontPath = GameFontNormalSmall:GetFont()
@@ -3470,6 +3492,71 @@ local function playFlash()
             fx.sparkPunch:Play()
         end
     end
+    if fx.particles and fx.particles.enabled then fx.particles:Burst(6, 1.0) end
+end
+
+-- Only the player's own matched DoT ticks get here (never white hits or direct spells). A bleed's crit gushes blood;
+-- another school's crit bursts its own particles, never the bleed's.
+function ns._onTargetCombatFX(isCrit, school)
+    if ns._onPlateCombatFX then ns._onPlateCombatFX(isCrit, school) end
+    if not db or not remainingBar:IsShown() then return end
+    local key = BIT.BarFX and BIT.BarFX.SchoolKey(school, false) or nil
+    local part = fx.particles and fx.particles.enabled and fx.particles or nil
+    local sameStyle = part and key ~= nil and part.styleKey == key
+    if isCrit then
+        if sameStyle then
+            if key == "bleed" then part:TriggerCrit() else part:Burst(5, 1.2) end
+        end
+    else
+        if sameStyle then part:Burst(2, 0.7) end
+    end
+end
+
+function ns._syncTargetBarFX(entries, total, maxHealth)
+    if not db then return end
+    local markersOn = db.showMarkers and db.targetMarkers ~= false and not ns._daylightTint
+    local reverse = ns._markerReversed()
+    if BIT.TextOverlay and healthBar then
+        if markersOn and not previewHost and total ~= nil and total > 0 then
+            ns._dotTextHeld = true
+            local curStrata = ns._lastStrata or (type(clipLayer.GetFrameStrata) == "function" and clipLayer:GetFrameStrata() or nil)
+            local curLevel = ns._lastLevel
+            BIT.TextOverlay.Hold(healthBar, "dot", curStrata, curLevel and math.min(curLevel + 19, 9998) or ((clipLayer:GetFrameLevel() or 0) + 6))
+        else
+            ns._dotTextHeld = false
+            BIT.TextOverlay.Release(healthBar, "dot")
+        end
+    end
+    if not BIT.BarFX then return end
+    local wantPart = markersOn and db.particlesFx == true
+    if not wantPart then
+        if fx.particles then fx.particles:SetEnabled(false) end
+        return
+    end
+    local dir = BIT.BarFX.Direction(false, reverse)
+    local lead = entries and entries[1] or nil
+    -- Prefer a bleed entry if present so bleed heartbeat & crit gushes activate alongside magic DoTs.
+    if entries then
+        for i = 1, #entries do
+            if entries[i].school == SCHOOL_MASKS.Physical then lead = entries[i] break end
+        end
+    end
+    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
+    local pr, pg, pb = colorOf(db.fillColor, db.fillOpacity)
+    if db.dotColors ~= "single" and lead then
+        local lc = dotColor(lead)
+        pr, pg, pb = lc[1], lc[2], lc[3]
+    end
+    if not fx.particles then
+        -- Parent to unclipped remainingBar (not clipped fx.sparkLayer, which cuts tall embers/skulls and hides on lethal overkill).
+        -- Sits at outlineLayer (+17) + 2 = +19: strictly above fx.sparkLayer (+18) and below skullWindow (+20).
+        fx.particles = BIT.BarFX.AttachParticles(remainingBar, { layerHost = outlineLayer, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 2, preview = previewHost ~= nil })
+    end
+    fx.particles.preview = (previewHost ~= nil)
+    fx.particles:SetHost(remainingBar, outlineLayer, healthBar)
+    fx.particles:SetAnchor(span, dir)
+    fx.particles:SetStyle(styleKey, pr, pg, pb, 1)
+    fx.particles:SetEnabled(true)
 end
 
 local function findTargetPortrait()
@@ -3639,19 +3726,26 @@ local function updateLayering(now)
         layerCheckedAt = now - CFG.LAYER_CHECK_INTERVAL * 0.75
         return
     end
-    -- CastPrediction's frames sit on the same bar and are left out of the scan (BIT.OwnOverlays), at up to 7 above the top
-    -- it found: ours go above them, as they did when each saw the other's frames.
+    -- CastPrediction's frames sit on the same bar and are left out of the scan (BIT.OwnOverlays), at up to +10 above the top
+    -- it found: ours go at +11..+21 with fx.particles (+19) strictly below skullWindow (+20).
     if strata ~= lastStrata or level ~= lastLevel or ns._layerDirty then
         ns._layerDirty = false
         local frames = ns._layerFrames
+        local offsets = ns._layerOffsets
         if not frames then
             frames = { remainingBar, fillLayer, clipLayer, fx.spanClip, outlineLayer, fx.sparkLayer, skullWindow, skullBar }
+            offsets = { 11, 12, 13, 16, 17, 18, 20, 21 }
             ns._layerFrames = frames
+            ns._layerOffsets = offsets
         end
         for i = 1, #frames do
             local f = frames[i]
             f:SetFrameStrata(strata)
-            f:SetFrameLevel(math.min(level + 8 + i, 9999))
+            f:SetFrameLevel(math.min(level + offsets[i], 9999))
+        end
+        ns._lastStrata, ns._lastLevel = strata, level
+        if BIT.TextOverlay and healthBar and not previewHost and (ns._dotTextHeld or remainingBar:IsShown()) then
+            BIT.TextOverlay.Hold(healthBar, "dot", strata, math.min(level + 19, 9998))
         end
         if strata ~= lastStrata or level ~= lastLevel then
             lastStrata, lastLevel = strata, level
@@ -3667,6 +3761,11 @@ local function hideMarkers()
     for _, segment in ipairs(segments) do segment.bar:SetValue(0) end
     remainingBar:SetAlpha(1)
     remainingBar:Hide()
+    if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
+    ns._dotTextHeld = false
+    if fx.particles then
+        if fx.particles.Stop then fx.particles:Stop() else fx.particles:SetEnabled(false) end
+    end
     if (ns.Retail or ns.RogueNative) and (ns.Retail or ns.RogueNative).UpdatePoisonOffset then (ns.Retail or ns.RogueNative).UpdatePoisonOffset(TargetFrame) end
     ns._poisonOffsetPending = false
     fillLayer.refreshMark:Hide()
@@ -3814,9 +3913,11 @@ function ns._drawTargetBars(breakdown, damage, perDot)
         ns.SwingIcon.Draw(ns.swing, targetHP, ns.lethalDamage(breakdown, true))
     end
     if healthBar then
-        setMarkerScale(UnitHealthMax("target"))
+        local maxHP = UnitHealthMax("target")
+        setMarkerScale(maxHP)
         setMarkerValue(damage, unitKey("target"), updateSegments(perDot and breakdown or nil))
         fillLayer.refreshMark:SetShown((not perDot) and ns._anyRefreshDue(breakdown))
+        ns._syncTargetBarFX(breakdown, damage, maxHP)
     end
 end
 
@@ -3864,6 +3965,7 @@ local function refresh()
         local perDot = db.dotColors ~= "single"
         setMarkerValue(total, "preview", updateSegments(perDot and entries or nil))
         fillLayer.refreshMark:SetShown((not perDot) and ns._anyRefreshDue(entries))
+        ns._syncTargetBarFX(entries, total, 100)
         if db.showLabel then
             local text = perDot and breakdownText(entries)
                 or string.format(BIT.L("DoTs: %d"), math.floor(total + 0.5))
@@ -4368,6 +4470,11 @@ end
 function ns.setDisplayHost(host)
     trace(host and "PREVIEW on: drawing on the options window" or "PREVIEW off: back on the target frame")
     previewHost = host
+    if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
+    ns._dotTextHeld = false
+    if fx.particles then
+        if fx.particles.Stop then fx.particles:Stop() else fx.particles:SetEnabled(false) end
+    end
     layerCheckedAt = 0
     attach()
     updateLayering(GetTime()) -- once now, so the widgets don't keep the preview's strata until they next show

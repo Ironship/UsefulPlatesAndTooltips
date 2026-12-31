@@ -129,6 +129,7 @@ local sent = {}    -- [castGUID or spellID] = { key, name (player alias, realm i
 local lastSent = "none"
 local lastSentIdentity = "none"
 local active = {}  -- [GUID or player full name] = { [spell name or ID] = { total, duration, expiresAt } }
+local activeBandageUntil, activeBandageKey = 0, nil
 local reportedErrors = {}
 local function report(message)
     local db = ns._settings and ns._settings()
@@ -795,10 +796,37 @@ for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNI
         pcall(frame.RegisterEvent, frame, event)
     end
 end
+-- Returns the FX style key for a unit's active HoT / bandage / food ("bandage" | "food" | "nature_heal" | "holy").
+function Hots.StyleFor(unit)
+    local now = GetTime()
+    local key = unitIdentity(unit)
+    if activeBandageUntil and now < activeBandageUntil and (not activeBandageKey or activeBandageKey == key or unit == "player") then
+        return "bandage"
+    end
+    local bucket = key and active[key]
+    if type(bucket) == "table" then
+        for _, entry in pairs(bucket) do
+            if type(entry) == "table" and entry.expiresAt and entry.expiresAt > now then
+                if entry.consumable and entry.total then return "food" end
+            end
+        end
+    end
+    local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+    if cls == "DRUID" or cls == "SHAMAN" then return "nature_heal" end
+    return "holy"
+end
+
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
     "SPELL_TEXT_UPDATE", "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
     pcall(frame.RegisterEvent, frame, event)
+end
+for _, event in ipairs({ "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP" }) do
+    if type(frame.RegisterUnitEvent) == "function" then
+        pcall(frame.RegisterUnitEvent, frame, event, "player")
+    else
+        pcall(frame.RegisterEvent, frame, event)
+    end
 end
 function Hots.Disable()
     if frame and type(frame.UnregisterAllEvents) == "function" then
@@ -883,6 +911,24 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         return
     elseif event == "UNIT_SPELLCAST_SENT" then
         Hots.OnSent(arg2, arg3, arg4) -- unit, target, castGUID, spellID
+    elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+        local spellID = arg3
+        if not isSecret(spellID) and type(spellID) == "number" then
+            local name = C_Spell and C_Spell.GetSpellName and ask(C_Spell.GetSpellName, spellID)
+                or (GetSpellInfo and ask(GetSpellInfo, spellID))
+            local desc = C_Spell and C_Spell.GetSpellDescription and ask(C_Spell.GetSpellDescription, spellID)
+                or (GetSpellDescription and ask(GetSpellDescription, spellID))
+            local isBandage = (type(name) == "string" and name:lower():find("bandage", 1, true) ~= nil)
+                or (type(desc) == "string" and desc:lower():find("bandage", 1, true) ~= nil)
+                or (type(desc) == "string" and desc:lower():find("heals ", 1, true) ~= nil and desc:lower():find(" over ", 1, true) ~= nil and type(name) == "string" and name:lower():find("first aid", 1, true) ~= nil)
+            if isBandage then
+                activeBandageUntil = GetTime() + 8.5
+                activeBandageKey = unitIdentity("target") or unitIdentity("player")
+                if ns.MarkHotDirty then ns.MarkHotDirty() end
+            end
+        end
+    elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+        activeBandageUntil, activeBandageKey = 0, nil
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         Hots.OnSucceeded(arg2, arg3)  -- unit, castGUID, spellID
     else

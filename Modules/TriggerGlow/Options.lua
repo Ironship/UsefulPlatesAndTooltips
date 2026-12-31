@@ -475,6 +475,12 @@ if BIT.RegisterTab then
       reset:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -10, 10)
       refreshControls()
       refreshSample()
+      if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+        BIT.Presets.Subscribe(function()
+          refreshControls()
+          refreshSample()
+        end)
+      end
     end,
     buildPreview = function(pane)
       local sample = CreateFrame("Frame", nil, pane)

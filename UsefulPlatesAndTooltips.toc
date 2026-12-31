@@ -49,6 +49,9 @@ Core\Looks.lua
 Core\LookRows.lua
 Core\Frames.lua
 Core\Preview.lua
+Core\BarFX.lua
+Core\TextOverlay.lua
+Core\Presets.lua
 
 # SpellDamageInfo, from the addon of that name
 Modules\SpellDamageInfo\Locale.lua

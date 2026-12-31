@@ -49,18 +49,56 @@ end
 local BarMask = {}
 BIT.UI.BarMask = BarMask
 
+-- File-local zero-allocation helpers for BarMask.Find / BarMask.UnmaskedInset (called on hot paths).
+local function usableMask(m)
+  if m ~= nil and not (BIT.IsSecret and BIT.IsSecret(m))
+      and (type(m) == "table" or type(m) == "userdata")
+      and type(m.GetObjectType) == "function" then
+    return m
+  end
+  return nil
+end
+
+local function findMaskBody(healthBar)
+  -- Blizzard puts HealthBarMask on the container (HealthBarsContainer) and ManaBarMask on ManaBar itself (or ManaBarArea).
+  local direct = usableMask(healthBar.HealthBarMask) or usableMask(healthBar.ManaBarMask)
+  if direct then return direct end
+  local parent = type(healthBar.GetParent) == "function" and healthBar:GetParent() or nil
+  if type(parent) == "table" then
+    local pm = usableMask(parent.HealthBarMask) or usableMask(parent.ManaBarMask)
+    if pm then return pm end
+  end
+  -- Fallback: read the mask Blizzard attached directly to the bar's fill texture (catches any other masked HUD bar).
+  local fill = type(healthBar.GetStatusBarTexture) == "function" and healthBar:GetStatusBarTexture() or nil
+  if type(fill) == "table" and type(fill.GetMaskTexture) == "function" then
+    return usableMask(fill:GetMaskTexture(1))
+  end
+  return nil
+end
+
 function BarMask.Find(healthBar)
-  local ok, mask = pcall(function()
-    local parent = healthBar:GetParent()
-    local m = parent and parent.HealthBarMask or nil
-    if m ~= nil and not (BIT.IsSecret and BIT.IsSecret(m))
-        and (type(m) == "table" or type(m) == "userdata")
-        and type(m.GetObjectType) == "function" then
-      return m
-    end
-  end)
+  if (BIT.IsSecret and BIT.IsSecret(healthBar)) or type(healthBar) ~= "table" then return nil end
+  local ok, mask = pcall(findMaskBody, healthBar)
   if ok and mask ~= nil then return mask end
   return nil
+end
+
+local function unmaskedInsetBody(bar)
+  local fill = type(bar.GetStatusBarTexture) == "function" and bar:GetStatusBarTexture() or nil
+  if type(fill) ~= "table" or type(fill.GetAtlas) ~= "function" then return 0, 0 end
+  local atlas = fill:GetAtlas()
+  if (BIT.IsSecret and BIT.IsSecret(atlas)) or type(atlas) ~= "string" then return 0, 0 end
+  if atlas:find("PortraitOn%-Bar%-Health", 1) then return 4, 2 end
+  if atlas:find("PortraitOn%-Bar%-", 1) then return 2, 1.5 end
+  return 0, 0
+end
+
+-- Vertical top/bottom padding when a Blizzard Camelot/HUD bar uses a padded PortraitOn-Bar-* atlas with no MaskTexture.
+function BarMask.UnmaskedInset(bar)
+  if (BIT.IsSecret and BIT.IsSecret(bar)) or type(bar) ~= "table" or BarMask.Find(bar) ~= nil then return 0, 0 end
+  local ok, top, bot = pcall(unmaskedInsetBody, bar)
+  if ok and type(top) == "number" and type(bot) == "number" then return top, bot end
+  return 0, 0
 end
 
 -- Put the health bar's mask on a fill texture, replacing the mask it took from a previous bar.
@@ -229,10 +267,10 @@ function P.TargetFrame(parent, opts)
   if opts.text ~= false then
     local barText = P.fontOr("TextStatusBarText", "GameFontHighlightSmall")
     out.healthPercent = healthBar:CreateFontString(nil, "OVERLAY", barText)
-    out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 3, 0)
+    out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 5, -1)
     out.healthPercent:SetText(string.format("%d%%", math.floor(health + 0.5)))
     out.healthValue = healthBar:CreateFontString(nil, "OVERLAY", barText)
-    out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -3, 0)
+    out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -5, -1)
     out.healthValue:SetText("88")
   end
   return out
@@ -279,7 +317,7 @@ function P.PlayerFrame(parent, opts)
   end
   local nameText = mock:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   nameText:SetSize(117, 12)
-  nameText:SetPoint("TOPLEFT", mock, "TOPLEFT", 77, -26)
+  nameText:SetPoint("TOPLEFT", mock, "TOPLEFT", 88, -26)
   nameText:SetJustifyH("LEFT")
   nameText:SetText(name)
 
@@ -303,13 +341,28 @@ function P.PlayerFrame(parent, opts)
   healthBar.uptBarInset = { 4, 2 } -- the same Camelot interior geometry as the target frame (Plate.BarInset)
   local out = { frame = mock, healthBar = healthBar, bar = healthBar, portrait = portrait, name = nameText,
     host = { healthBar = healthBar, portrait = portrait, layerFrame = opts.layerFrame } }
+  if opts.mana ~= nil then
+    -- Seats inside the bronze mana slot of UI-HUD-UnitFrame-Player-PortraitOn (-c60) without overlapping its bezel.
+    local manaBar = CreateFrame("StatusBar", nil, mock)
+    manaBar:SetPoint("TOPLEFT", healthBar, "BOTTOMLEFT", 2, -2)
+    manaBar:SetPoint("TOPRIGHT", healthBar, "BOTTOMRIGHT", -3, -2)
+    manaBar:SetHeight(8)
+    manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    manaBar:SetStatusBarColor(0.12, 0.42, 0.96)
+    manaBar:SetMinMaxValues(0, 100)
+    manaBar:SetValue(tonumber(opts.mana) or 68)
+    local manaBack = manaBar:CreateTexture(nil, "BACKGROUND")
+    manaBack:SetAllPoints(manaBar)
+    manaBack:SetColorTexture(0.04, 0.06, 0.14, 0.9)
+    out.manaBar = manaBar
+  end
   if opts.text ~= false then
     local barText = P.fontOr("TextStatusBarText", "GameFontHighlightSmall")
     out.healthPercent = healthBar:CreateFontString(nil, "OVERLAY", barText)
-    out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 3, 0)
+    out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 5, -1)
     out.healthPercent:SetText(string.format("%d%%", math.floor(health + 0.5)))
     out.healthValue = healthBar:CreateFontString(nil, "OVERLAY", barText)
-    out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -3, 0)
+    out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -5, -1)
     out.healthValue:SetText("100")
   end
   return out

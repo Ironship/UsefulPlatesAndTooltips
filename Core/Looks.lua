@@ -547,7 +547,7 @@ end
 -- Textures
 ---------------------------------------------------------------------------------------------
 
-local TILED_GROUPS = { Patterns = true, Organic = true, Material = true }
+local TILED_GROUPS = { Patterns = true, Organic = true, Material = true, Animated = true }
 local function fill(id, label, file, group)
     return { id = id, label = label, path = FILL_DIR .. "Fill_" .. file, tiled = TILED_GROUPS[group] == true, group = group }
 end
@@ -637,6 +637,13 @@ local BUILTIN = {
     fill("tiles", "Beveled tiles", "tiles", "Material"),
     fill("rivets", "Rivets", "rivets", "Material"),
     fill("louvers", "Louvers", "louvers", "Material"),
+    -- seamless animated school fills (Core/Textures/Fill/Fill_fx_*.tga, tools/make_fx_textures.py)
+    fill("fx_flames", "Animated flames", "fx_flames", "Animated"),
+    fill("fx_nebula", "Animated shadow mist", "fx_nebula", "Animated"),
+    fill("fx_caustics", "Animated liquid caustics", "fx_caustics", "Animated"),
+    fill("fx_frost", "Animated frost crystals", "fx_frost", "Animated"),
+    fill("fx_blood", "Animated blood flow", "fx_blood", "Animated"),
+    fill("fx_cracks", "Animated shield glass", "fx_cracks", "Animated"),
     -- their own colours: the fill color does not tint these, only the opacity applies
     color("rainbow", "Rainbow", "Colorful (own colors)"),
     color("fire", "Fire", "Colorful (own colors)"),
@@ -859,8 +866,8 @@ end
 -- One header row per group, groups in one fixed order whatever order a module's list (or the catalog) lists them in. Entries
 -- without a group stay first, in their own order; a group nobody knows comes after the known ones.
 local GROUP_ORDER = { ["Stylized 2D"] = 1, ["Pixel Art"] = 2, Classic = 3,
-    Basic = 1, Blizzard = 2, Soft = 3, ["Bar shapes"] = 4, Patterns = 5, Organic = 6, Material = 7,
-    ["Colorful (own colors)"] = 8, ["Shield art"] = 9, ["Shared media"] = 10 }
+    Basic = 1, Blizzard = 2, Soft = 3, Animated = 4, ["Bar shapes"] = 5, Patterns = 6, Organic = 7, Material = 8,
+    ["Colorful (own colors)"] = 9, ["Shield art"] = 10, ["Shared media"] = 11 }
 
 local function withHeaders(list)
     local grouped = false

@@ -47,6 +47,8 @@ local DEFAULTS = {
   numberPosition = "center", -- where on the bar: "left", "center" or "right" (center clears TargetFrame HP %)
   numberSize = 10,          -- its font size
   fillTexture = "stripes", -- the fill art the overlay wears (FILL_TEXTURES below)
+  shieldFx = false,         -- rim flash & sparks on ABSORB + glass shatter when shield breaks
+  weakenedSoul = false,     -- 15s ash -> ember -> gold recovery animation on player frame after PW:S
 }
 -- Retired keys (hud, numbers, scale, mirror, preview, locked, x, y) are not
 -- defaults anymore: BIT.Settings leaves saved values untouched, and this
@@ -87,9 +89,9 @@ end
 -- The style presets under the settings: they write only the fill art and its translucency
 -- (plain style numbers), never the frame switches, so a preset cannot turn a frame off.
 local PRESETS = {
-  { label = "Minimal", values = { fillTexture = "flat", overlayAlpha = 0.35 } },
-  { label = "Classic", values = { fillTexture = "smooth", overlayAlpha = 0.6 } },
-  { label = "Juicy", values = { fillTexture = "stripes", overlayAlpha = 0.5 } },
+  { id = "minimal", label = "Minimal", values = { fillTexture = "flat", overlayAlpha = 0.35, showNumber = false, shieldFx = false, weakenedSoul = false } },
+  { id = "classic", label = "Classic", values = { fillTexture = "stripes", overlayAlpha = 0.50, showNumber = true, numberPosition = "center", numberSize = 10, shieldFx = false, weakenedSoul = false } },
+  { id = "juicy", label = "Juicy", values = { fillTexture = "fx_cracks", overlayAlpha = 0.62, showNumber = true, numberPosition = "center", numberSize = 10, shieldFx = true, weakenedSoul = true } },
 }
 
 local settings
@@ -137,11 +139,36 @@ end
 -- overlay at the next pass anyway). Skip calling Hide (and creating closures) when already hidden.
 local function hideOverlay(overlay)
   if not overlay then return end
-  if overlay.healthBar then pendingSmooth[overlay.healthBar] = nil end
-  if not overlay.shown then return end
+  if overlay.healthBar then
+    pendingSmooth[overlay.healthBar] = nil
+    if BIT.TextOverlay then BIT.TextOverlay.Release(overlay.healthBar, "shield") end
+  end
+  local snapped = overlay.snap == true
+  if not overlay.shown then
+    overlay.snap = false
+    overlay.wasPlainActive = false
+    overlay.hadAbsorbHit = false
+    if overlay.particlesFx then
+      if snapped and overlay.particlesFx.Stop then overlay.particlesFx:Stop() else overlay.particlesFx:SetEnabled(false) end
+    end
+    return
+  end
+  local canShatter = not overlay.party or (type(overlay.unit) == "string"
+    and (overlay.unit == "player" or overlay.unit:match("^party%d+$") ~= nil or overlay.unit:match("^raid%d+$") ~= nil))
+  local brokeLive = (overlay.wasPlainActive or overlay.hadAbsorbHit) and not snapped and canShatter
   overlay.shown = false
+  overlay.wasActive = false
+  overlay.wasPlainActive = false
+  overlay.hadAbsorbHit = false
+  overlay.snap = false
   pcall(setBarValue, overlay.bar, 0, true)
   pcall(overlay.bar.Hide, overlay.bar)
+  if brokeLive and settings and settings.shieldFx == true and overlay.particlesFx then
+    overlay.particlesFx:SetEnabled(false)
+    overlay.particlesFx:TriggerShatter()
+  elseif overlay.particlesFx then
+    if snapped and overlay.particlesFx.Stop then overlay.particlesFx:Stop() else overlay.particlesFx:SetEnabled(false) end
+  end
 end
 
 -- The unit's health bar the module may draw on, or nil.
@@ -304,8 +331,12 @@ local function restyleOverlays()
         o.numStyleRev = nil
         pcall(styleNumber, o.number, style)
       end
+      if o.shown and o.healthBar then
+        pcall(M._syncShieldFX, o, o.unit, o.healthBar, false, o._fxSecret == true)
+      end
     end
   end
+  if M._syncWeakenedSoulState then pcall(M._syncWeakenedSoulState) end
 end
 
 local function onStyleChanged()
@@ -337,6 +368,11 @@ local function overlayFor(healthBar, plate)
       o.plate = true
       if o.parent ~= parent then
         pcall(o.bar.SetParent, o.bar, parent)
+        if o.fxHost then
+          pcall(o.fxHost.SetParent, o.fxHost, parent)
+          pcall(o.fxHost.ClearAllPoints, o.fxHost)
+          pcall(o.fxHost.SetAllPoints, o.fxHost, healthBar)
+        end
         o.parent = parent
         o.barLevel, o.barStrata, o.edgeMode = nil, nil, nil
       end
@@ -344,7 +380,7 @@ local function overlayFor(healthBar, plate)
     return o
   end
   if not isPlate and ask(InCombatLockdown) == true and ask(healthBar.IsProtected, healthBar) == true then return nil end
-  local ok, bar = pcall(function()
+  local ok, bar, fxHost = pcall(function()
     local createOverlayFrame = BIT.CreateOverlayFrame or CreateFrame
     local b = createOverlayFrame("StatusBar", nil, parent)
     b:SetAllPoints(healthBar)
@@ -355,15 +391,19 @@ local function overlayFor(healthBar, plate)
     if isSecret(level) or type(level) ~= "number" or level ~= level then level = 0 end
     b:SetFrameLevel(level + 1)
     styleOverlay(b)
-    -- The frame's own HealthBarMask keeps the fill inside the visible bar.
-    if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(b, healthBar, true) end
+    -- The frame's own HealthBarMask keeps the fill inside the visible bar; skip on plates so Platynator's edgeMask is never copied.
+    if not isPlate and BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(b, healthBar, true) end
     BIT.OwnOverlays = BIT.OwnOverlays or setmetatable({}, { __mode = "k" })
     BIT.OwnOverlays[b] = true
     b:Hide()
-    return b
+    -- Non-protected host for shield absorb/shatter particles so emitters attach safely in combat.
+    local fh = createOverlayFrame("Frame", nil, parent)
+    fh:SetAllPoints(healthBar)
+    BIT.OwnOverlays[fh] = true
+    return b, fh
   end)
   if not ok or type(bar) ~= "table" then return nil end
-  o = { bar = bar, parent = parent, healthBar = healthBar, unit = nil, plate = isPlate, party = false, current = false, edge = false, shown = false }
+  o = { bar = bar, fxHost = fxHost, parent = parent, healthBar = healthBar, unit = nil, plate = isPlate, party = false, current = false, edge = false, shown = false }
   overlays[healthBar] = o
   return o
 end
@@ -436,8 +476,8 @@ local function applyOverlayMode(o, edge, vertical)
   else
     bar:SetAllPoints(healthBar)
   end
-  -- The thin edge sits on the frame's border art; only the full overlay takes the mask.
-  if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, mode == "full") end
+  -- The thin edge sits on the frame's border art; only full unit-frame overlays take the mask (skip on plates).
+  if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, (not o.plate) and mode == "full") end
   o.edge = edge
   o.edgeMode = mode
 end
@@ -451,9 +491,9 @@ end
 local function syncBarLayer(o, healthBar, isPlate, edge)
   local level = ask(healthBar.GetFrameLevel, healthBar)
   if isSecret(level) or type(level) ~= "number" or level ~= level then level = 200 end
-  -- On plates: sit at +1 below DoT/Cast (+5..+9) and HealPrediction (+15..+25) in full mode,
-  -- or at +26 above them (and below kill icons at +28..+31) when yielding to a 4 px top edge.
-  local targetLevel = math.min(level + ((isPlate and edge) and 26 or 1), 9999)
+  -- On plates: sit at +1 below DoT/Cast (+5..+17) and HealPrediction (+19..+31) in full mode,
+  -- or at +34 above Execute (+32/+33) and below kill icons (+36..+39) when yielding to a 4 px top edge.
+  local targetLevel = math.min(level + ((isPlate and edge) and 34 or 1), 9999)
   if isPlate then
     local strata = ask(healthBar.GetFrameStrata, healthBar)
     if not isSecret(strata) and type(strata) == "string" and o.barStrata ~= strata
@@ -508,6 +548,7 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
   o.unit = unit
   o.plateRef = plateRef
   o.snap = false
+  local wasShown = o.shown
   -- Show freshly appearing shields at 0 on frame 0 and glide to absorb on frame 1 so C++ interpolates visibly.
   if not o.shown and not immediate and hasNativeSmooth() then
     setBarValue(o.bar, 0, true)
@@ -522,16 +563,148 @@ local function applyBar(o, unit, healthBar, absorb, maxHealth, plate)
       o.shown = true
     end
   end
+  o.wasActive = true
+  if not isSecret(absorb) then o.wasPlainActive = true end
+  if M._syncShieldFX then pcall(M._syncShieldFX, o, unit, healthBar, not wasShown, isSecret(absorb)) end
   paintNumber(o, o.bar, healthBar, absorb, (settings or DEFAULTS).showNumber and NUMBER_UNITS[unit] or false)
 end
 
-local function updateBar(unit, healthBar, enabled, plate)
+-- Shield Shatter / Absorb Flash + Weakened Soul (priests on Classic/Forever)
+local PRIMARY_SHIELD_UNITS = { player = true, target = true, focus = true }
+local soulFX, pwsSentGUID, pwsSentSelf = nil, nil, false
+local playerBar, targetBar, focusBar
+
+local function lookupSpellName(id)
+  if C_Spell and type(C_Spell.GetSpellName) == "function" then
+    local n = plainAsk(C_Spell.GetSpellName, id)
+    if type(n) == "string" and n ~= "" then return n end
+  end
+  if type(GetSpellInfo) == "function" then
+    local n = plainAsk(GetSpellInfo, id)
+    if type(n) == "string" and n ~= "" then return n end
+  end
+  return nil
+end
+
+local function isPowerWordShield(spellID)
+  if isSecret(spellID) or type(spellID) ~= "number" then return false end
+  if spellID == 17 then return true end
+  local pwsName = lookupSpellName(17)
+  if not pwsName then return false end
+  return lookupSpellName(spellID) == pwsName
+end
+
+local function syncWeakenedSoulFromAura()
+  if not soulFX or not settings or settings.player == false or settings.weakenedSoul ~= true then return end
+  if BIT.IsRetail and BIT.IsRetail() then soulFX:Stop(); soulFX:SetEnabled(false); return end
+  if plainAsk(UnitAffectingCombat, "player") == true then return end
+  local getter = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+  if type(getter) ~= "function" then return end
+  local ok, aura = pcall(getter, 6788)
+  if not ok or isSecret(aura) then return end
+  if type(aura) == "table" then
+    local exp = aura.expirationTime
+    if not isSecret(exp) and type(exp) == "number" and exp > 0 then
+      local rem = exp - GetTime()
+      if rem > 0.2 then soulFX:Start(rem) end
+    end
+  elseif soulFX.active then
+    soulFX:Stop()
+  end
+end
+
+function M._syncWeakenedSoulState()
+  if not BIT.BarFX then return end
+  -- Weakened Soul (15s PW:S lockout) only applies to priests on non-Retail clients.
+  local priest = BIT.PlayerClass and BIT.PlayerClass() == "PRIEST"
+  local retail = BIT.IsRetail and BIT.IsRetail()
+  local on = priest and not retail and settings and settings.player ~= false and settings.weakenedSoul == true
+  if not on then
+    if soulFX then soulFX:Stop(); soulFX:SetEnabled(false) end
+    return
+  end
+  local pBar = playerBar()
+  if not pBar then return end
+  if not soulFX then
+    if plainAsk(InCombatLockdown) == true and plainAsk(pBar.IsProtected, pBar) == true then return end
+    soulFX = BIT.BarFX.AttachWeakenedSoul(pBar, { enabled = true, levelOffset = 5 })
+  else
+    soulFX:SetHost(pBar)
+    soulFX:SetEnabled(true)
+  end
+  syncWeakenedSoulFromAura()
+end
+
+function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
+  if not settings then return end
+  local isPlate = o.plate == true
+  if BIT.TextOverlay and healthBar then
+    if o.shown and not o.edge then
+      local baseLvl = ask(healthBar.GetFrameLevel, healthBar)
+      if isSecret(baseLvl) or type(baseLvl) ~= "number" or baseLvl ~= baseLvl then baseLvl = 200 end
+      local rawStrata = isPlate and o.barStrata or ask(healthBar.GetFrameStrata, healthBar)
+      local strata = (not isSecret(rawStrata) and type(rawStrata) == "string") and rawStrata or nil
+      BIT.TextOverlay.Hold(healthBar, "shield", strata, math.min(baseLvl + (isPlate and 35 or 5), 9999), isPlate and o.plateRef or nil)
+    else
+      BIT.TextOverlay.Release(healthBar, "shield")
+    end
+  end
+  if not BIT.BarFX then return end
+  local isGroup = not isPlate and type(unit) == "string"
+    and (unit:match("^party%d+$") ~= nil or unit:match("^raid%d+$") ~= nil or (o.party == true and unit == "player"))
+  local capped = isPlate or isGroup
+  local allow = capped or (not o.party and type(unit) == "string" and PRIMARY_SHIELD_UNITS[unit] == true)
+  local wantFx = allow and settings.shieldFx == true
+  o._fxSecret = isSecretAbsorb == true
+  local fillTex = ask(o.bar.GetStatusBarTexture, o.bar)
+  local dir = BIT.BarFX.Direction(o.orientation == "VERTICAL", o.reverse == true)
+  local maskTarget = isPlate and nil or healthBar
+  local visHost = isPlate and healthBar or nil
+  if wantFx and fillTex then
+    local partParent = isPlate and (o.parent or healthBar) or o.fxHost or healthBar
+    local partLayerHost = isPlate and o.bar or healthBar
+    -- Full plate mode: o.bar (+1), particlesFx (+2). Edge plate mode: o.bar (+34), particlesFx (+35).
+    local partOffset = isPlate and 1 or 4
+    if not o.particlesFx then
+      -- Parent to non-protected o.fxHost (or unclipped plate widget host) so glass shatter shards stay visible after o.bar hides,
+      -- while anchoring crackTex & shards strictly to barHost = healthBar (never fullscreen TargetDisplayHost).
+      o.particlesFx = BIT.BarFX.AttachParticles(partParent, { layerHost = partLayerHost, barHost = healthBar, maskBar = maskTarget, visibilityHost = visHost, anchorTex = fillTex, direction = dir, style = "shield", poolSize = capped and 10 or 16, levelOffset = partOffset })
+    end
+    if o.particlesFx.levelOffset ~= partOffset then
+      o.particlesFx.levelOffset = partOffset
+      o.particlesFx.frame._bfxLvl = nil
+    end
+    o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost, maskTarget or false)
+    o.particlesFx:SetAnchor(fillTex, dir)
+    o.particlesFx:SetStyle("shield", nil, nil, nil, 1)
+    o.particlesFx:SetEnabled(true)
+  elseif o.particlesFx then
+    o.particlesFx:SetEnabled(false)
+  end
+end
+
+local function visiblePlateBar(bar)
+  if not usableBar(bar) then return false end
+  if BIT.Plate and type(BIT.Plate.VisibleHealthBar) == "function" then
+    return BIT.Plate.VisibleHealthBar(bar) == true
+  end
+  if plainAsk(bar.IsVisible, bar) == false then return false end
+  local alpha = plainAsk(bar.GetEffectiveAlpha, bar)
+  return type(alpha) ~= "number" or alpha > 0
+end
+
+local function updateBar(unit, healthBar, enabled, plate, isPartyFrame)
   local o = type(healthBar) == "table" and overlays[healthBar] or nil
   if not o and enabled and plate == nil and type(healthBar) == "table" and not isSecret(unit) and type(unit) == "string"
       and plainAsk(InCombatLockdown) ~= true then
     o = overlayFor(healthBar, plate)
   end
   if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+    if o then o.snap = true end
+    hideOverlay(o)
+    return
+  end
+  if plate ~= nil and not visiblePlateBar(healthBar) then
     if o then o.snap = true end
     hideOverlay(o)
     return
@@ -547,7 +720,6 @@ local function updateBar(unit, healthBar, enabled, plate)
     if o then
       o.unit = unit
       o.plateRef = type(plate) == "table" and plate or nil
-      o.snap = false
     end
     hideOverlay(o)
     return
@@ -558,7 +730,6 @@ local function updateBar(unit, healthBar, enabled, plate)
     if o then
       o.unit = unit
       o.plateRef = type(plate) == "table" and plate or nil
-      o.snap = false
     end
     hideOverlay(o)
     return
@@ -575,9 +746,11 @@ local function updateBar(unit, healthBar, enabled, plate)
   end
   o.current = true
   o.lastEnabled = enabled and true or false
-  if type(plate) == "table" then o.plate = true end
+  if isPartyFrame ~= nil then o.party = isPartyFrame and true or false end
+  if type(plate) == "table" then o.plate = true; o.party = false end
   local ok = pcall(applyBar, o, unit, healthBar, absorb, maxHealth, plate)
   if not ok then
+    o.snap = true
     o.shown = true
     hideOverlay(o)
   end
@@ -731,7 +904,7 @@ end
 -- sibling layer), then the old direct child, then the classic .HealthBar (Era/beta
 -- parentKey="HealthBar"), then the legacy small key, then the global the vanilla
 -- client keeps instead of a frame field.
-local function playerBar()
+playerBar = function()
   local pf = _G.PlayerFrame
   if BIT.Plate and BIT.Plate.UnitFrame then
     local host, bar = BIT.Plate.UnitFrame("player")
@@ -761,7 +934,7 @@ end
 -- The Forever target layout, then the classic .HealthBar (Era parentKey="HealthBar"),
 -- then the legacy small key, then the global the vanilla client (no parentKey) keeps
 -- instead of a frame field.
-local function targetBar()
+targetBar = function()
   local tf = _G.TargetFrame
   if BIT.Plate and BIT.Plate.UnitFrame then
     local host, bar = BIT.Plate.UnitFrame("target")
@@ -784,7 +957,7 @@ local function targetBar()
   return nil, nil
 end
 
-local function focusBar()
+focusBar = function()
   local ff = _G.FocusFrame
   if BIT.Plate and BIT.Plate.UnitFrame then
     local host, bar = BIT.Plate.UnitFrame("focus")
@@ -1053,7 +1226,8 @@ end
 
 local function nameplateHealthBar(plate, unit)
   if type(BIT.Plate) == "table" and type(BIT.Plate.HealthBar) == "function" then
-    return BIT.Plate.HealthBar(plate, unit)
+    local bar = BIT.Plate.HealthBar(plate, unit)
+    return visiblePlateBar(bar) and bar or nil
   end
   local uf = plate.UnitFrame
   if type(uf) ~= "table" then return nil end
@@ -1061,7 +1235,7 @@ local function nameplateHealthBar(plate, unit)
   if type(bar) ~= "table" and type(uf.HealthBarsContainer) == "table" then
     bar = uf.HealthBarsContainer.healthBar
   end
-  return bar
+  return visiblePlateBar(bar) and bar or nil
 end
 
 -- Every nameplate the client hands out, with its health bar; protected plates are skipped.
@@ -1110,7 +1284,7 @@ local function nameplateBars()
   if BIT.Plate and type(BIT.Plate.TargetDisplayBar) == "function" then
     local bar = BIT.Plate.TargetDisplayBar()
     local host = type(BIT.Plate.TargetDisplayHost) == "function" and BIT.Plate.TargetDisplayHost() or nil
-    if usableBar(bar) and not seenBars[bar] then
+    if visiblePlateBar(bar) and host and not seenBars[bar] then
       seenBars[bar] = true
       pushPlateEntry(out, "target", bar, host)
     end
@@ -1128,7 +1302,7 @@ local function updateAll(incremental)
   if not settings then return end
   if not (settings.player or settings.target or settings.focus or settings.targettarget
       or settings.party or settings.raid or settings.nameplates) then
-    for _, o in pairs(overlays) do hideOverlay(o) end
+    for _, o in pairs(overlays) do o.snap = true; hideOverlay(o) end
     clearMap(mutedActive)
     clearMap(mutedFramesActive)
     sweepMutedBlizzardShields()
@@ -1156,7 +1330,10 @@ local function updateAll(incremental)
     local o = overlays[tBar]
     if o and o.shown then
       local edge = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit("target") == true or false
-      if edge ~= o.edge then pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL") end
+      if edge ~= o.edge then
+        pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
+        if M._syncShieldFX then pcall(M._syncShieldFX, o, "target", tBar, false, o._fxSecret) end
+      end
     end
   end
   if full or dirtyUnits.focus then
@@ -1166,7 +1343,10 @@ local function updateAll(incremental)
     local o = overlays[fBar]
     if o and o.shown then
       local edge = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit("focus") == true or false
-      if edge ~= o.edge then pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL") end
+      if edge ~= o.edge then
+        pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
+        if M._syncShieldFX then pcall(M._syncShieldFX, o, "focus", fBar, false, o._fxSecret) end
+      end
     end
   end
   if full or dirtyUnits.targettarget then
@@ -1189,7 +1369,7 @@ local function updateAll(incremental)
         partySeen[pb.bar] = true
         local enabled = groupEnabled(pb.unit, pb.kind)
         if enabled and pb.owner then muteBlizzardShields(pb.bar, pb.owner, pb.unit) end
-        updateBar(pb.unit, pb.bar, enabled)
+        updateBar(pb.unit, pb.bar, enabled, nil, true)
         local o = overlays[pb.bar]
         if o then o.party = true; o.plate = false end
       end
@@ -1203,7 +1383,7 @@ local function updateAll(incremental)
             if unit and bar then
               local enabled = groupEnabled(unit, nil)
               if enabled then muteBlizzardShields(bar, frame, unit) end
-              updateBar(unit, bar, enabled)
+              updateBar(unit, bar, enabled, nil, true)
               local o = overlays[bar]
               if o then o.party = true; o.plate = false end
               dirtyUnits[unit] = nil
@@ -1217,7 +1397,7 @@ local function updateAll(incremental)
           if dirtyUnits[pb.unit] then
             local enabled = groupEnabled(pb.unit, pb.kind)
             if enabled and pb.owner then muteBlizzardShields(pb.bar, pb.owner, pb.unit) end
-            updateBar(pb.unit, pb.bar, enabled)
+            updateBar(pb.unit, pb.bar, enabled, nil, true)
             local o = overlays[pb.bar]
             if o then o.party = true; o.plate = false end
           end
@@ -1254,9 +1434,17 @@ local function updateAll(incremental)
             if edge ~= o.edge then
               pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
               pcall(syncBarLayer, o, np.bar, true, edge)
+              if M._syncShieldFX then pcall(M._syncShieldFX, o, np.unit, np.bar, false, o._fxSecret) end
             end
           end
         end
+      end
+    end
+    -- Immediately hide any plate overlay whose underlying health bar just turned hidden / name-only / alpha 0.
+    for bar, o in pairs(overlays) do
+      if o.plate and o.shown and not visiblePlateBar(bar) then
+        o.snap = true
+        hideOverlay(o)
       end
     end
   end
@@ -1266,11 +1454,13 @@ local function updateAll(incremental)
   end
   if full then
     if hasDirtyCompact then clearMap(dirtyCompactFrames); hasDirtyCompact = false end
-    -- plates the client has handed back (recycled or gone): their overlays leave at once
+    -- plates/party bars the client handed back (recycled or gone): snap-hide ONLY if still shown,
+    -- so an overlay that already broke cleanly via updateBar finishes its 1.15 s glass shatter uninterrupted.
     for bar, o in pairs(overlays) do
-      if o.plate and not seen[bar] then hideOverlay(o) end
-      if o.party and not partySeen[bar] then hideOverlay(o) end
-      if not o.current then hideOverlay(o) end
+      if o.shown and ((o.plate and not seen[bar]) or (o.party and not partySeen[bar]) or (not o.current)) then
+        o.snap = true
+        hideOverlay(o)
+      end
     end
     sweepMutedBlizzardShields()
   end
@@ -1368,15 +1558,58 @@ local UNIT_EVENTS = { UNIT_ABSORB_AMOUNT_CHANGED = true, UNIT_MAXHEALTH = true }
 -- EVENT_GAP after the last pass runs an incremental update, with a full sweep every 1s.
 local EVENT_GAP = 0.1
 
-local function onEvent(_, event, arg1)
+local function onEvent(_, event, arg1, arg2, arg3, arg4)
   if event == "PLAYER_LOGIN" then
     attachCompactHooks()
+    if M._syncWeakenedSoulState then pcall(M._syncWeakenedSoulState) end
+  elseif event == "PLAYER_DEAD" then
+    if soulFX then soulFX:Stop() end
+    return
+  elseif event == "UNIT_COMBAT" then
+    if settings and settings.shieldFx == true and not isSecret(arg1) and type(arg1) == "string"
+        and not isSecret(arg2) and arg2 == "ABSORB" then
+      for _, o in pairs(overlays) do
+        if o.shown and type(o.unit) == "string"
+            and (o.unit == arg1 or (type(UnitIsUnit) == "function" and plainAsk(UnitIsUnit, o.unit, arg1) == true)) then
+          o.hadAbsorbHit = true
+          if o.particlesFx and o.particlesFx.enabled then o.particlesFx:TriggerAbsorb() end
+        end
+      end
+    end
+    return
+  elseif event == "UNIT_SPELLCAST_SENT" then
+    if not (BIT.IsRetail and BIT.IsRetail()) and BIT.PlayerClass and BIT.PlayerClass() == "PRIEST"
+        and not isSecret(arg1) and arg1 == "player" and isPowerWordShield(arg4) then
+      local targetName = (not isSecret(arg2) and type(arg2) == "string") and arg2 or ""
+      local selfName = plainAsk(UnitName, "player")
+      local isSelf = targetName == "" or (type(selfName) == "string" and (targetName == selfName or targetName:match("^([^%-]+)") == selfName))
+      pwsSentGUID = (not isSecret(arg3) and type(arg3) == "string") and arg3 or nil
+      pwsSentSelf = isSelf
+    end
+    return
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    if not (BIT.IsRetail and BIT.IsRetail()) and BIT.PlayerClass and BIT.PlayerClass() == "PRIEST"
+        and not isSecret(arg1) and arg1 == "player" and isPowerWordShield(arg3) then
+      local castGUID = (not isSecret(arg2) and type(arg2) == "string") and arg2 or nil
+      local selfCast = pwsSentSelf and (pwsSentGUID == nil or castGUID == nil or castGUID == pwsSentGUID)
+      pwsSentGUID, pwsSentSelf = nil, false
+      if selfCast and settings and settings.weakenedSoul == true then
+        M._syncWeakenedSoulState()
+        if soulFX and soulFX.enabled then soulFX:Start(15) end
+      end
+    end
+    return
+  elseif event == "PLAYER_REGEN_ENABLED" or event == "UNIT_AURA" then
+    if event == "PLAYER_REGEN_ENABLED" or (not isSecret(arg1) and arg1 == "player") then
+      syncWeakenedSoulFromAura()
+    end
+    return
   elseif event == "NAME_PLATE_UNIT_ADDED" then
     if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function"
         and not isSecret(arg1) and type(arg1) == "string" then
       local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, arg1)
       if ok and not isSecret(plate) and type(plate) == "table" then
-        local bar = nameplateHealthBar(plate)
+        local bar = nameplateHealthBar(plate, arg1)
         local o = type(bar) == "table" and overlays[bar] or nil
         if o then o.snap = true end
       end
@@ -1384,15 +1617,26 @@ local function onEvent(_, event, arg1)
     if settings and settings.nameplates then plateDirty = true; dirty = true end
     return
   elseif event == "NAME_PLATE_UNIT_REMOVED" then
-    -- the client may still answer this unit's plate during the event: never leave a stale
-    -- value on it, and do not let this event's own refresh put it back
+    -- the client may still answer this unit's plate during the event, or may already return nil:
+    -- always clear any plate overlay matching the plate OR unit token (snapped, never shattering).
     local cleared = false
-    if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
-      local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, arg1)
-      if ok and not isSecret(plate) and type(plate) == "table" then
-        local bar = nameplateHealthBar(plate)
+    if not isSecret(arg1) and type(arg1) == "string" then
+      local plate
+      if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
+        local ok, p = pcall(C_NamePlate.GetNamePlateForUnit, arg1)
+        if ok and not isSecret(p) and type(p) == "table" then plate = p end
+      end
+      if plate then
+        local bar = nameplateHealthBar(plate, arg1)
         local o = type(bar) == "table" and overlays[bar] or nil
         if o then o.snap = true; o.unit = nil; hideOverlay(o); cleared = true end
+      end
+      if not cleared then
+        for _, ov in pairs(overlays) do
+          if ov.plate and ((plate and ov.plateRef == plate) or ov.unit == arg1) then
+            ov.snap = true; ov.unit = nil; hideOverlay(ov); cleared = true
+          end
+        end
       end
     end
     if not cleared and settings and settings.nameplates then plateDirty = true; dirty = true end
@@ -1437,6 +1681,18 @@ local function start()
   -- The unit events are unfiltered because RegisterUnitEvent takes at most two unit tokens.
   driver:RegisterEvent("UNIT_ABSORB_AMOUNT_CHANGED")
   driver:RegisterEvent("UNIT_MAXHEALTH")
+  driver:RegisterEvent("UNIT_COMBAT")
+  driver:RegisterEvent("PLAYER_REGEN_ENABLED")
+  driver:RegisterEvent("PLAYER_DEAD")
+  if type(driver.RegisterUnitEvent) == "function" then
+    pcall(driver.RegisterUnitEvent, driver, "UNIT_SPELLCAST_SENT", "player")
+    pcall(driver.RegisterUnitEvent, driver, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    pcall(driver.RegisterUnitEvent, driver, "UNIT_AURA", "player")
+  else
+    driver:RegisterEvent("UNIT_SPELLCAST_SENT")
+    driver:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+    driver:RegisterEvent("UNIT_AURA")
+  end
   driver:SetScript("OnEvent", onEvent)
   local since, sinceFull = 0, 0
   driver:SetScript("OnUpdate", function(_, elapsed)

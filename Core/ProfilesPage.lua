@@ -217,6 +217,25 @@ local function build(content)
     end)
   end
 
+  -- Global visual preset picker (Minimal / Classic / Juicy with live previews).
+  local presetBtn
+  if BIT.Presets and type(BIT.Presets.OpenPicker) == "function" then
+    local presetRow = Rows.Row(card, "Visual preset", {
+      tooltip = "Applies a unified Minimal, Classic or Juicy visual style across all modules at once, with live animated previews.",
+    })
+    presetBtn = UI.Button(presetRow, string.format(BIT.L("%s — Choose preset..."), BIT.Presets.Label()),
+      activeRow.layout.control + 20, function()
+        BIT.Presets.OpenPicker(false)
+      end)
+    presetBtn:SetPoint("LEFT", presetRow, "LEFT", presetRow.layout.label, 0)
+    presetRow:SetPoint("TOPLEFT", 0, -cy)
+    fitRow(presetRow, presetRow.layout.label + presetBtn:GetWidth())
+    cy = cy + ROW + 6
+    BIT.Presets.Subscribe(function()
+      if presetBtn then presetBtn:SetText(string.format(BIT.L("%s — Choose preset..."), BIT.Presets.Label())) end
+    end)
+  end
+
   -------------------------------------------------------------------------------------------
   -- Section 2: Modules in this profile (quick toggle checklist)
   -------------------------------------------------------------------------------------------
@@ -456,6 +475,9 @@ local function build(content)
 
     activeBtn:SetLabel(labelForProfile(selected))
     if artBtn and BIT.Art then artBtn:SetLabel(BIT.Art.Label()) end
+    if presetBtn and BIT.Presets then
+      presetBtn:SetText(string.format(BIT.L("%s — Choose preset..."), BIT.Presets.Label()))
+    end
     if charKey then
       quickBtn:Show()
       if selected == charKey then

@@ -69,8 +69,15 @@ local function refreshControls()
 end
 
 local function inCombat()
-    return (type(InCombatLockdown) == "function" and InCombatLockdown())
-        or (type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player")) or false
+    if type(InCombatLockdown) == "function" then
+        local ok, locked = pcall(InCombatLockdown)
+        if ok and not (BIT.IsSecret and BIT.IsSecret(locked)) and locked == true then return true end
+    end
+    if type(UnitAffectingCombat) == "function" then
+        local ok, combat = pcall(UnitAffectingCombat, "player")
+        if ok and not (BIT.IsSecret and BIT.IsSecret(combat)) and combat == true then return true end
+    end
+    return false
 end
 
 local function updatePreview()
@@ -138,6 +145,9 @@ end
 
 -- Which rows only mean something while another switch is on: they dim (and ignore the mouse) otherwise, by setting key.
 local function markerOn(s) return s.showMarker end
+local function unitMarkerOn(s)
+    return s.showMarker and (s.showTargetFrame ~= false or s.showFocusFrame ~= false or s.nameplateMode ~= "off")
+end
 -- the kill icon on the unit frames needs the frame switch too (Core.lua: no showTargetFrame, nothing is drawn), so these stay
 -- live while either the marker or the kill icon is on
 local function framesOn(s) return s.showMarker or s.showKillIcon end
@@ -169,6 +179,7 @@ local WHEN = {
     nameplateMode = markerOn,
     fillColor = markerOn, fillOpacity = markerOn, castTexture = markerOn, channelTexture = markerOn, outlineStyle = markerOn,
     outlineColor = outlineOn, outlineOpacity = outlineOn, pulseOutline = outlineOn,
+    particlesFx = unitMarkerOn,
     showKillSpellIcon = iconOn, killIcon = iconOn, killIconSize = iconOn, killIconPosition = iconOn,
     killIconOffsetX = iconOn, killIconOffsetY = iconOn,
     showLabel = markerOn, labelMode = textOn, labelPosition = textOn, labelSize = textOn, labelColor = textOn,
@@ -324,6 +335,8 @@ local function buildMarkerTab(parent)
     y = place(sliderRow(parent, "Outline opacity", "outlineOpacity", 0, 100, 5, nil, nil), y, 40)
     y = place(checkRow(parent, "Pulse the outline", "pulseOutline",
         "A soft breathing of the outline while the cast is in flight."), y)
+    y = place(checkRow(parent, "School particles", "particlesFx",
+        "Emits lightweight school particles (fire embers, frost crystals, shadow wisps, arcane sparks) on target, focus and nameplate cast markers."), y)
     y = place(checkRow(parent, "Show kill icon", "showKillIcon",
         "An icon when even the lowest end of the cast's range would finish the target. "
         .. "With secret health, native clipping can reveal part of the icon shortly before lethal."), y)
@@ -613,28 +626,38 @@ local function buildPreview(pane)
         return (estimate == "min" and spell.min or estimate == "max" and spell.max or (spell.min + spell.max) / 2)
             / HEALTH_SCALE
     end
-    local saved
+    local saved, lastPhase
     local sim = BIT.Looks.Simulate(pane, spellRow, {
         x = 0, y = -8, length = 8,
         text = "A cast lands and the health drops; the next one is lethal and shows the kill icon.",
-        start = function() saved = { health = preview.health, spell = preview.spell } end,
+        start = function() saved = { health = preview.health, spell = preview.spell }; lastPhase = 0 end,
         frame = function(t)
             local first, second = 1, 3 -- Frostbolt, Shadow Bolt
+            local phase
             if t < 3 then
                 preview.spell, preview.health = first, 70
+                phase = 1
             elseif t < 4 then
                 preview.spell = first
                 preview.health = 70 - estimateOf(SAMPLE_SPELLS[first]) * (t - 3)
+                phase = 2
             elseif t < 7 then
                 preview.spell = second
                 preview.health = 70 - estimateOf(SAMPLE_SPELLS[first])
+                phase = 3
             else
                 preview.spell, preview.health = second, 1
+                phase = 4
             end
             preview.health = math.max(1, math.floor(preview.health + 0.5))
             updatePreview()
+            if (phase == 2 or phase == 4) and lastPhase ~= phase and ns.playFlash then
+                ns.playFlash()
+            end
+            lastPhase = phase
         end,
         finish = function()
+            lastPhase = nil
             if saved then preview.health, preview.spell = saved.health, saved.spell end
             updatePreview()
         end,
@@ -667,34 +690,46 @@ end
 ---------------------------------------------------------------------------------------------
 
 local PRESETS = {
-    { id = "juicy", label = "Juicy", values = {
-        fillColor = "school", fillOpacity = 70, castTexture = "bevel", channelTexture = "dash_v",
-        outlineStyle = "solid", outlineColor = "white", outlineOpacity = 100, pulseOutline = true,
-        nameplateMode = "markerIcon", plateFillColor = "school", plateFillOpacity = 75,
-        plateOutlineStyle = "solid", plateOutlineColor = "white", plateOutlineOpacity = 100,
-    } },
     { id = "minimal", label = "Minimal", values = {
-        fillColor = "school", fillOpacity = 40, castTexture = "flat", channelTexture = "dash_v",
-        outlineStyle = "none", pulseOutline = false,
-        plateFillColor = "school", plateFillOpacity = 45, plateOutlineStyle = "none",
+        fillColor = "school", fillOpacity = 45, castTexture = "flat", channelTexture = "flat",
+        finisherTexture = "flat", finisherColor = "school", finisherOpacity = 45,
+        outlineStyle = "none", pulseOutline = false, showLabel = false,
+        showKillIcon = false, showKillSpellIcon = true,
+        nameplateMode = "marker", plateFillColor = "school", plateFillOpacity = 45, plateOutlineStyle = "none",
+        particlesFx = false,
     } },
     { id = "classic", label = "Classic", values = {
-        fillColor = "school", fillOpacity = 55, castTexture = "smooth", channelTexture = "dash_v",
-        outlineStyle = "solid", outlineColor = "gold", outlineOpacity = 100, pulseOutline = false,
-        plateFillColor = "school", plateFillOpacity = 60,
-        plateOutlineStyle = "solid", plateOutlineColor = "gold", plateOutlineOpacity = 100,
+        fillColor = "school", fillOpacity = 70, castTexture = "bevel", channelTexture = "dash_v",
+        finisherTexture = "fire_v", finisherColor = "school", finisherOpacity = 70,
+        outlineStyle = "none", outlineColor = "white", outlineOpacity = 100, pulseOutline = true,
+        showLabel = false, labelMode = "amount", labelSize = 10,
+        showKillIcon = false, showKillSpellIcon = true,
+        nameplateMode = "marker", plateFillColor = "school", plateFillOpacity = 75, plateOutlineStyle = "none",
+        particlesFx = false,
+    } },
+    { id = "juicy", label = "Juicy", values = {
+        fillColor = "school", fillOpacity = 75, castTexture = "fx_flames", channelTexture = "fx_caustics",
+        finisherTexture = "fire_v", finisherColor = "school", finisherOpacity = 75,
+        outlineStyle = "none", outlineColor = "white", outlineOpacity = 95, pulseOutline = false,
+        showLabel = false, labelMode = "amount", labelSize = 10,
+        showKillIcon = false, showKillSpellIcon = true,
+        nameplateMode = "marker", plateFillColor = "school", plateFillOpacity = 80,
+        plateOutlineStyle = "none", plateOutlineColor = "white", plateOutlineOpacity = 90,
+        particlesFx = true,
     } },
     { id = "glass", label = "Glass", values = {
         fillColor = "school", fillOpacity = 80, castTexture = "gloss", channelTexture = "dash_v",
         outlineStyle = "solid", outlineColor = "ice", outlineOpacity = 90, pulseOutline = false,
         plateFillColor = "school", plateFillOpacity = 80,
         plateOutlineStyle = "solid", plateOutlineColor = "ice", plateOutlineOpacity = 90,
+        particlesFx = false,
     } },
     { id = "neon", label = "Neon", values = {
         fillColor = "school", fillOpacity = 85, castTexture = "scanlines", channelTexture = "dash_v",
         outlineStyle = "solid", outlineColor = "cyan", outlineOpacity = 100, pulseOutline = true,
         plateFillColor = "school", plateFillOpacity = 85,
         plateOutlineStyle = "solid", plateOutlineColor = "cyan", plateOutlineOpacity = 100,
+        particlesFx = false,
     } },
 }
 
@@ -713,7 +748,9 @@ if BIT.RegisterTab then
             anchor:SetSize(1, 22)
             anchor:SetPoint("TOPRIGHT", -10, -8)
             local presetButton = BIT.Looks.PresetButton(parent, PRESETS, function(preset)
-                for key, value in pairs(preset.values) do db()[key] = value end
+                local vals = (BIT.Presets and type(BIT.Presets.ModuleValues) == "function"
+                    and BIT.Presets.ModuleValues(preset.id, "CastPrediction")) or preset.values
+                for key, value in pairs(vals) do db()[key] = value end
                 changed()
             end)
             presetButton:SetPoint("RIGHT", anchor, "LEFT", -8, 0)
@@ -780,6 +817,14 @@ end
 
 if BIT.Art and type(BIT.Art.Subscribe) == "function" then
     BIT.Art.Subscribe(function()
+        if window then
+            refreshControls()
+            updatePreview()
+        end
+    end)
+end
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+    BIT.Presets.Subscribe(function()
         if window then
             refreshControls()
             updatePreview()

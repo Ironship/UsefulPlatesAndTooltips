@@ -585,7 +585,8 @@ BIT.RegisterTab("StatsInfo", {
     tooltipTab:check("compare", "Show what the item changes against the equipped one",
       { tooltip = "The differences against the item you wear in that slot, in the item's tooltip." })
     tooltipTab:check("worth", "Under each stat, what it gives you",
-      { tooltip = "Health, mana, armor, attack power, crit, hit and the rest, under each difference. "
+      { enabledIf = function(s) return s.compare end,
+        tooltip = "Health, mana, armor, attack power, crit, hit and the rest, under each difference. "
         .. "The Help tab has the icons." })
     tooltipTab:check("specs", "How each spec of your class rates the item",
       { tooltip = "The Help tab explains the numbers." })
@@ -786,6 +787,12 @@ BIT.RegisterTab("StatsInfo", {
     renderPreview()
     if BIT.Art and type(BIT.Art.Subscribe) == "function" then
       BIT.Art.Subscribe(function()
+        if parent:IsShown() then renderPreview() end
+      end)
+    end
+    if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+      BIT.Presets.Subscribe(function()
+        refreshControls()
         if parent:IsShown() then renderPreview() end
       end)
     end

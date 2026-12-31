@@ -39,11 +39,11 @@ local previewBar -- the mock health bar the preview rail is seated on
 -- once. Every gameplay setting is left alone.
 local PRESETS = {
     { id = "minimal", label = "Minimal",
-        values = { shape = "dots", thickness = 10, border = 0, gap = 6, length = 10 } },
+        values = { shape = "dots", thickness = 8, border = 0, gap = 5, length = 10, scale = 0.9, opacity = 0.85, reducedMotion = true } },
     { id = "classic", label = "Classic",
-        values = { shape = "segments", thickness = 8, border = 1, gap = 3, length = 14 } },
+        values = { shape = "segments", thickness = 8, border = 1, gap = 3, length = 14, scale = 1, opacity = 1, reducedMotion = true } },
     { id = "juicy", label = "Juicy",
-        values = { shape = "dots", thickness = 18, border = 3, gap = 2, length = 12 } },
+        values = { shape = "dots", thickness = 14, border = 2, gap = 3, length = 12, scale = 1, opacity = 1, reducedMotion = false } },
 }
 
 local area -- the right-hand settings area the tabs live in
@@ -88,6 +88,10 @@ local function renderPreview()
     if not sample then return end
     renderScene(sample, BIT.Style.Resolve(M.moduleName, hunterLegacy), previewBand, false)
     seatPreviewRail()
+    -- Never leave preview animations running when the tab is hidden (e.g. during global Art/Presets updates).
+    if sample.hunterFx and type(sample.IsVisible) == "function" and sample:IsVisible() == false then
+        sample.hunterFx:SetEnabled(false)
+    end
 end
 
 -- Style edits, preset clicks and settings changes all land here: the preview first, then the
@@ -282,6 +286,11 @@ local function applyPreset(preset)
             BIT.Style.Set(M.moduleName, key, value)
         end
     end
+    local modVals = BIT.Presets and type(BIT.Presets.ModuleValues) == "function"
+        and BIT.Presets.ModuleValues(preset.id, "HunterRangeFinder") or nil
+    if type(modVals) == "table" and M.settings then
+        for k, v in pairs(modVals) do M.settings[k] = v end
+    end
     changed()
 end
 
@@ -423,6 +432,7 @@ local function build(parent)
     local settings = M.settings or BIT.Settings(M.moduleName, DEFAULTS)
     parent:HookScript("OnHide", function()
         core.stopPreview()
+        if sample and sample.hunterFx then sample.hunterFx:SetEnabled(false) end
     end)
 
     -- Top strip: the rail's style presets on the right, the class note on the left.
@@ -464,6 +474,9 @@ local function build(parent)
     if BIT.Art and type(BIT.Art.Subscribe) == "function" then
         BIT.Art.Subscribe(refreshAll)
     end
+    if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+        BIT.Presets.Subscribe(refreshAll)
+    end
 end
 
 ----------------------------------------------------------------------------------------------
@@ -479,6 +492,9 @@ end
 local function previewRender(scene, style)
     if type(scene) ~= "table" then return end
     renderScene(scene, style, SAMPLE_BAND, false)
+    if scene.hunterFx and type(scene.IsVisible) == "function" and scene:IsVisible() == false then
+        scene.hunterFx:SetEnabled(false)
+    end
 end
 
 ----------------------------------------------------------------------------------------------

@@ -614,7 +614,7 @@ local function createWindow()
     local function profileDisplay(name)
       return name == BIT.Profiles.DEFAULT and BIT.L("Default (shared)") or name
     end
-    local PROFILE_BTN_MIN_W, PROFILE_BTN_MAX_W = 158, 200
+    local PROFILE_BTN_MIN_W, PROFILE_BTN_MAX_W = 140, 176
     local function applyProfileButtonText(btn)
       local active = BIT.Profiles.Active()
       local raw = active == BIT.Profiles.DEFAULT and BIT.L("Default") or active
@@ -712,7 +712,7 @@ local function createWindow()
     local function artButtonText()
       return string.format(BIT.L("Style: %s"), BIT.Art.Label())
     end
-    local artBtn = UI.DropdownButton(window, 168, function(self)
+    local artBtn = UI.DropdownButton(window, 152, function(self)
       BIT.Looks.PickList(self, BIT.Art.List(), BIT.Art.Get(), function(id)
         BIT.Art.Set(id)
         self:SetLabel(artButtonText())
@@ -780,6 +780,44 @@ local function createWindow()
   window.languageReload = reload
   titleBarControls[#titleBarControls + 1] = language
   titleBarControls[#titleBarControls + 1] = reload
+
+  -- Global visual preset picker button (Minimal / Classic / Juicy with live previews).
+  -- Anchored on the right beside Language so it never collides with the centered "DoesItDiePlus" title.
+  if BIT.Presets and type(BIT.Presets.OpenPicker) == "function" then
+    local function presetButtonText()
+      return string.format(BIT.L("Preset: %s"), BIT.Presets.Label())
+    end
+    local presetBtn = UI.Button(window, presetButtonText(), 120, function()
+      BIT.Presets.OpenPicker(false)
+    end)
+    presetBtn:SetNormalFontObject("GameFontNormalSmall")
+    presetBtn:SetHighlightFontObject("GameFontHighlightSmall")
+    presetBtn:SetHeight(TITLE_BTN_H)
+    presetBtn:SetPoint("RIGHT", language, "LEFT", -6, 0)
+    local function fitPresetBtn()
+      presetBtn:SetText(presetButtonText())
+      local fs = type(presetBtn.GetFontString) == "function" and presetBtn:GetFontString() or nil
+      local tw = fs and type(fs.GetStringWidth) == "function" and fs:GetStringWidth() or 0
+      presetBtn:SetWidth(math.min(134, math.max(108, math.ceil(tw) + 20)))
+    end
+    fitPresetBtn()
+    presetBtn:HookScript("OnEnter", function(self)
+      if not GameTooltip then return end
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+      GameTooltip:SetText(BIT.L("Visual preset"), 1, 0.82, 0)
+      GameTooltip:AddLine(BIT.L("Choose Minimal, Classic or Juicy with live animated previews to style every module consistently."), 0.9, 0.9, 0.9, true)
+      GameTooltip:Show()
+    end)
+    presetBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    reload:HookScript("OnShow", function() presetBtn:Hide() end)
+    reload:HookScript("OnHide", function() presetBtn:Show() end)
+    window.presetButton = presetBtn
+    window.refreshPresetButton = fitPresetBtn
+    titleBarControls[#titleBarControls + 1] = presetBtn
+    BIT.Presets.Subscribe(function()
+      if window and window.refreshPresetButton then window.refreshPresetButton() end
+    end)
+  end
   liftTitleBarControls()
 
   for _, name in ipairs(hubOrder()) do
@@ -861,6 +899,7 @@ local function createWindow()
     end
     if type(window.refreshProfileButton) == "function" then window.refreshProfileButton() end
     if type(window.refreshArtButton) == "function" then window.refreshArtButton() end
+    if type(window.refreshPresetButton) == "function" then window.refreshPresetButton() end
   end)
 end
 
@@ -869,6 +908,7 @@ end
 function BIT.RefreshSettingsChrome()
   if not window then return end
   if type(window.refreshProfileButton) == "function" then window.refreshProfileButton() end
+  if type(window.refreshPresetButton) == "function" then window.refreshPresetButton() end
   for _, page in pairs(pages) do refreshSwitch(page) end
   if BIT._refreshProfilesPage then BIT._refreshProfilesPage() end
 end

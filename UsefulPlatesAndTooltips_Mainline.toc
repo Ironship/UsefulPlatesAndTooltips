@@ -43,6 +43,9 @@ Core\Looks.lua
 Core\LookRows.lua
 Core\Frames.lua
 Core\Preview.lua
+Core\BarFX.lua
+Core\TextOverlay.lua
+Core\Presets.lua
 
 # SpellDamageInfo: its original MIT notice is included in Modules/SpellDamageInfo.
 Modules\SpellDamageInfo\Locale.lua
