@@ -276,7 +276,9 @@ local SCHOOL_STYLES = {
     },
     poison = {
         sprite = "Bubble", altSprite = "Mote", blend = "ADD", rate = 3.0, sizeMin = 4, sizeMax = 8, lifeMin = 0.7, lifeMax = 1.3,
-        vxMin = -5, vxMax = 5, vyMin = 7, vyMax = 16, gravity = 6, poisonSkull = true,
+        vxMin = -5, vxMax = 5, vyMin = 7, vyMax = 16, gravity = 6,
+        poisonSkull = true, floatingSkull = "PoisonSkull2D",
+        skullFrom = { 1.00, 1.00, 0.96 }, skullTo = { 0.52, 1.00, 0.34 },
         from = { 0.76, 1.00, 0.32 }, to = { 0.22, 0.76, 0.08 },
     },
     lightning = {
@@ -297,6 +299,8 @@ local SCHOOL_STYLES = {
     shadow = {
         sprite = "Mote", blend = "ADD", rate = 3.4, sizeMin = 5, sizeMax = 9, lifeMin = 0.75, lifeMax = 1.35,
         vxMin = -10, vxMax = 10, vyMin = 4, vyMax = 12, gravity = 2,
+        floatingSkull = "ShadowSkull2D",
+        skullFrom = { 1.00, 0.96, 1.00 }, skullTo = { 0.66, 0.32, 1.00 },
         from = { 0.86, 0.52, 1.00 }, to = { 0.36, 0.08, 0.65 },
     },
     frost = {
@@ -622,8 +626,8 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     return p
 end
 
--- Crisp 2D stylized floating poison skull (zero 3D PlayerModel): rises, sways gently and dissolves.
-function ParticleMT:_spawnPoisonSkull(w, h)
+-- Crisp 2D stylized floating skull (poison green or shadow violet, zero 3D PlayerModel): rises, sways gently and dissolves.
+function ParticleMT:_spawnFloatingSkull(w, h, st)
     local dir = self.direction
     local vert = dir == "top" or dir == "bottom"
     local x, y
@@ -636,13 +640,16 @@ function ParticleMT:_spawnPoisonSkull(w, h)
         x = rightEdge and randRange(-span * 0.65, -2) or randRange(2, span * 0.65)
         y = randRange(0, max(2, h * 0.35))
     end
+    local sprite = (st and st.floatingSkull) or "PoisonSkull2D"
+    local sf = st and st.skullFrom
+    local stTo = st and st.skullTo
     self:_spawn(
         x, y,
         randRange(-3, 3), randRange(12, 18), 2,
         randRange(14, 18), randRange(1.25, 1.65),
-        "PoisonSkull2D", "BLEND",
-        1.00, 1.00, 0.96,
-        0.52, 1.00, 0.34,
+        sprite, "BLEND",
+        sf and sf[1] or 1.00, sf and sf[2] or 1.00, sf and sf[3] or 0.96,
+        stTo and stTo[1] or 0.52, stTo and stTo[2] or 1.00, stTo and stTo[3] or 0.34,
         0, true
     )
 end
@@ -812,8 +819,8 @@ function ParticleMT:TriggerCrit()
         p.burst = true
     end
     self.energy = min(1.5, (self.energy or 0) + 0.8)
-    if self.styleKey == "poison" then
-        self:_spawnPoisonSkull(w, h)
+    if st.floatingSkull then
+        self:_spawnFloatingSkull(w, h, st)
     end
     self.flashAlpha = 0.85
     self.flashR, self.flashG, self.flashB = cf[1], cf[2], cf[3]
@@ -984,11 +991,11 @@ function ParticleMT:_step(dt)
             self.emitAcc = self.emitAcc - 1
             self:_spawnAmbient(st, w, h, false)
         end
-        if st.poisonSkull then
+        if st.floatingSkull then
             self.skullAge = self.skullAge + dt
             if self.skullAge >= 2.6 then
                 self.skullAge = 0
-                self:_spawnPoisonSkull(w, h)
+                self:_spawnFloatingSkull(w, h, st)
             end
         end
         if st.heartbeat then

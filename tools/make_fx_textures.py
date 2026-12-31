@@ -356,8 +356,8 @@ FILLS = [
     ("Fill_fx_cracks.tga", 128, 64, tex_fx_cracks),
 ]
 
-def sprite_poison_skull_2d(x, y, w, h):
-    """Crisp stylized 2D toxic skull sprite (64x64) with outer venom glow, angled eyes, nose and teeth."""
+def _sprite_skull_2d(x, y, w, h, pal):
+    """Crisp stylized 2D skull sprite (64x64) with outer glow, angled eyes, glowing pupils, nose and teeth."""
     raw_nx = (x + 0.5) / w * 2.0 - 1.0
     raw_ny = (y + 0.5) / h * 2.0 - 1.0
     nx = raw_nx
@@ -369,7 +369,6 @@ def sprite_poison_skull_2d(x, y, w, h):
     jaw_dx = abs(nx) - jaw_w
     jaw_dy = max(0.08 - ny, ny - 0.72)
     jaw = math.hypot(max(0.0, jaw_dx), max(0.0, jaw_dy)) + min(0.0, max(jaw_dx, jaw_dy)) - 0.08
-    # Cheekbone tuck for unmistakable skull silhouette
     silhouette = min(cranium, jaw)
 
     body = 1.0 - smoothstep(-0.04, 0.05, silhouette)
@@ -377,17 +376,16 @@ def sprite_poison_skull_2d(x, y, w, h):
     border_fade = 1.0 - smoothstep(0.80, 0.98, max(abs(raw_nx), abs(raw_ny)))
     outer_glow = (1.0 - smoothstep(0.0, 0.34, max(0.0, silhouette))) * 0.42 * border_fade
 
-    # Subtle venom shading across cranium (bright pale green-white top -> deeper toxic lime bottom)
     shade = clamp(0.96 - (ny + 0.7) * 0.18 - (nx * nx) * 0.16)
-    rr = clamp(0.76 * shade + 0.12)
-    gg = clamp(1.00 * shade + 0.04)
-    bb = clamp(0.58 * shade)
+    bm, ba = pal["body_mul"], pal["body_add"]
+    rr = clamp(bm[0] * shade + ba[0])
+    gg = clamp(bm[1] * shade + ba[1])
+    bb = clamp(bm[2] * shade + ba[2])
 
     # Dark menacing angled eye sockets
     eye_l = math.hypot((nx + 0.25) / 0.17, (ny - 0.02 + (nx + 0.25) * 0.24) / 0.15)
     eye_r = math.hypot((nx - 0.25) / 0.17, (ny - 0.02 - (nx - 0.25) * 0.24) / 0.15)
     eyes = max(1.0 - smoothstep(0.78, 1.05, eye_l), 1.0 - smoothstep(0.78, 1.05, eye_r))
-    # Tiny toxic glowing pupils inside the dark sockets
     pupil_l = math.exp(-(((nx + 0.24) / 0.065) ** 2 + ((ny - 0.02) / 0.065) ** 2))
     pupil_r = math.exp(-(((nx - 0.24) / 0.065) ** 2 + ((ny - 0.02) / 0.065) ** 2))
     pupils = clamp(pupil_l + pupil_r)
@@ -406,20 +404,17 @@ def sprite_poison_skull_2d(x, y, w, h):
     mouth_line = (1.0 - smoothstep(0.015, 0.04, abs(ny - 0.48))) * (1.0 - smoothstep(0.28, 0.36, abs(nx)))
 
     dark_cut = clamp(max(eyes, nose, teeth_cut * 0.92, mouth_line * 0.85))
-
-    # Dark outline around the skull so it pops crisply on any bright or dark bar
-    out_r, out_g, out_b = 0.08, 0.22, 0.05
-    glow_r, glow_g, glow_b = 0.46, 1.00, 0.18
+    out_r, out_g, out_b = pal["outline"]
+    glow_r, glow_g, glow_b = pal["glow"]
 
     if body > 0.01:
-        # Composite skull body, dark sockets/teeth, glowing lime pupils, and dark border
-        br = rr * (1.0 - dark_cut * 0.92) + 0.05 * dark_cut
-        bg = gg * (1.0 - dark_cut * 0.86) + 0.12 * dark_cut
-        bb2 = bb * (1.0 - dark_cut * 0.94) + 0.03 * dark_cut
-        br = clamp(br + pupils * 0.58)
-        bg = clamp(bg + pupils * 0.95)
-        bb2 = clamp(bb2 + pupils * 0.12)
-        # Blend dark outer edge rim
+        dm, da, pp = pal["dark_mul"], pal["dark_add"], pal["pupil"]
+        br = rr * (1.0 - dark_cut * dm[0]) + da[0] * dark_cut
+        bg = gg * (1.0 - dark_cut * dm[1]) + da[1] * dark_cut
+        bb2 = bb * (1.0 - dark_cut * dm[2]) + da[2] * dark_cut
+        br = clamp(br + pupils * pp[0])
+        bg = clamp(bg + pupils * pp[1])
+        bb2 = clamp(bb2 + pupils * pp[2])
         edge_w = clamp(outline * 0.75)
         fr = br * (1.0 - edge_w) + out_r * edge_w
         fg = bg * (1.0 - edge_w) + out_g * edge_w
@@ -430,6 +425,27 @@ def sprite_poison_skull_2d(x, y, w, h):
     if outer_glow > 0.01:
         return glow_r, glow_g, glow_b, outer_glow
     return 0.0, 0.0, 0.0, 0.0
+
+
+POISON_SKULL_PAL = {
+    "body_mul": (0.76, 1.00, 0.58), "body_add": (0.12, 0.04, 0.00),
+    "dark_mul": (0.92, 0.86, 0.94), "dark_add": (0.05, 0.12, 0.03),
+    "pupil": (0.58, 0.95, 0.12), "outline": (0.08, 0.22, 0.05), "glow": (0.46, 1.00, 0.18),
+}
+
+SHADOW_SKULL_PAL = {
+    "body_mul": (0.86, 0.56, 1.00), "body_add": (0.10, 0.06, 0.08),
+    "dark_mul": (0.92, 0.94, 0.86), "dark_add": (0.08, 0.03, 0.16),
+    "pupil": (0.94, 0.44, 1.00), "outline": (0.14, 0.04, 0.24), "glow": (0.68, 0.26, 1.00),
+}
+
+
+def sprite_poison_skull_2d(x, y, w, h):
+    return _sprite_skull_2d(x, y, w, h, POISON_SKULL_PAL)
+
+
+def sprite_shadow_skull_2d(x, y, w, h):
+    return _sprite_skull_2d(x, y, w, h, SHADOW_SKULL_PAL)
 
 
 SPRITES = [
@@ -443,6 +459,7 @@ SPRITES = [
     ("Rim.tga", 32, 64, sprite_rim),
     ("Glow.tga", 64, 64, sprite_glow),
     ("PoisonSkull2D.tga", 64, 64, sprite_poison_skull_2d),
+    ("ShadowSkull2D.tga", 64, 64, sprite_shadow_skull_2d),
 ]
 
 if __name__ == "__main__":
