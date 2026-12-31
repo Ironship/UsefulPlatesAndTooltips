@@ -608,6 +608,10 @@ local function buildTabs()
     effects:gap()
     effects:checkbox("particlesFx", "School particles & crit gush", { enabledIf = anyBarMarkerOn,
         tooltip = "Emits lightweight school particles on target, focus and enemy nameplate DoT bars (bleed heartbeat & blood crit gush, poison venom motes, fire embers, shadow wisps)." })
+    effects:checkbox("wavyFront", "Wavy liquid front (target & focus)", {
+        enabledIf = function(s) return s.showMarkers and (s.targetMarkers ~= false or s.focusMode ~= "off") end,
+        tooltip = "Adds an animated spring-wave crest with velocity-lit tips along the leading edge of target and focus DoT bars. Off by default.",
+    })
 
     local text = addTab("Text")
     text:checkbox("showLabel", "Show text",

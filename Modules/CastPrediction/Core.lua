@@ -1679,11 +1679,14 @@ local function setKillValue(bar, health, minimum, window, icon, dotLethal)
         killHealthUnavailableReported = true
         trace("Kill icon uses native clipping for secret health; it may appear partially before lethal")
     end
-    bar:SetAlpha(not readableHealth and 1
-        or (readableHealth > 0 and minimum >= readableHealth and 1 or 0))
+    local lethal = not readableHealth or (readableHealth > 0 and minimum >= readableHealth)
+    bar:SetAlpha(lethal and 1 or 0)
     if window and icon then
-        applyDotKillSuppression(window, bar, icon, health, dotLethal)
+        if applyDotKillSuppression(window, bar, icon, health, dotLethal) then
+            lethal = false
+        end
     end
+    return lethal, readableHealth ~= nil
 end
 local killWindow, killBar, killIcon, killPulse = createKillIcon(
     UIParent, "UsefulPlatesAndTooltips_CastPredictionKill",
@@ -1736,7 +1739,16 @@ function ns.setDisplayHost(host)
         if bfx.particles then
             if bfx.particles.Stop then bfx.particles:Stop() else bfx.particles:SetEnabled(false) end
         end
+        if bfx.scrollFx then bfx.scrollFx:SetEnabled(false) end
     end
+    if fillTex._scrollMuted then fillTex._scrollMuted = false; fillTex:SetAlpha(1) end
+    if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(markerClip) end
+    if ns._fx and ns._fx.target then
+        local st = ns._fx.target
+        st._castShown, st._revealPending, st._easeActive, st._fadeScroll, st._clipAlpha = false, false, false, nil, 1
+    end
+    markerClip:SetAlpha(1)
+    killWindow._wasLethal = false
     updatePreviewHealth(host)
     healthBar = host and host.healthBar or nil
     skullAnchor = host and (host.portrait or host.layerFrame) or nil
@@ -1751,6 +1763,7 @@ function ns.setDisplayHost(host)
     -- would then show no fill. Back on UIParent here; attach() moves it again once the preview ends.
     if host and markerClip:GetParent() ~= UIParent then pcall(markerClip.SetParent, markerClip, UIParent) end
     if not host then
+        ns._displayShown = false
         marker:ClearAllPoints()
         marker:Hide()
         markerClip:Hide()
@@ -2004,14 +2017,273 @@ local function labelText(state, maxHealth)
     return string.format("%s %d", name, value)
 end
 
+-- Stored on ns._fx to keep top-level locals well below Lua 5.1's 200-local limit.
+ns._fx = {
+    target = { _clipAlpha = 1 },
+    lastFlashAt = -math.huge,
+    hasPending = false,
+    speeds = {
+        fx_flames   = {  0.14, -0.05 },
+        fx_caustics = {  0.10,  0.03 },
+        fx_nebula   = {  0.09,  0.02 },
+        fx_blood    = {  0.11,  0.02 },
+        fx_frost    = {  0.045, 0.015 },
+        fx_cracks   = {  0.04,  0.01 },
+        stripes     = {  0.18,  0.00 },
+    },
+}
+
+function ns._fx.hasNativeSmooth()
+    local interp = Enum and Enum.StatusBarInterpolation
+    return interp ~= nil and interp.ExponentialEaseOut ~= nil
+end
+
+function ns._fx.setSmoothVal(bar, value, immediate)
+    local interp = Enum and Enum.StatusBarInterpolation
+    if interp and interp.ExponentialEaseOut then
+        if immediate then
+            if interp.Immediate ~= nil then bar:SetValue(value, interp.Immediate) else bar:SetValue(value) end
+        else
+            bar:SetValue(value, interp.ExponentialEaseOut)
+        end
+    else
+        bar:SetValue(value)
+    end
+end
+
+function ns._fx.flushReveal(st, bar, clip)
+    if st._revealPending then
+        st._revealPending = false
+        st._easeActive = false
+        st._clipAlpha = 1
+        clip:SetAlpha(1)
+        if st._targetDamage ~= nil then
+            ns._fx.setSmoothVal(bar, st._targetDamage, true)
+            st._shownDamage = st._targetDamage
+        end
+    end
+end
+
+function ns._fx.setMarkerDamage(st, bar, clip, damage, showOn, isPreview)
+    local bfx = BIT.BarFX
+    local clipShown = read(clip.IsShown, clip) == true
+    local wasFading = bfx and type(bfx.IsFading) == "function" and bfx.IsFading(clip) or false
+    local wasShown = clipShown and (st._castShown == true or wasFading)
+    if bfx and type(bfx.CancelFade) == "function" then bfx.CancelFade(clip) end
+    if wasFading then st._clipAlpha = 1; clip:SetAlpha(1) end
+    st._fadeScroll = nil
+    if not showOn then
+        st._castShown, st._revealPending, st._easeActive = false, false, false
+        st._targetDamage, st._shownDamage = 0, 0
+        if st._clipAlpha ~= 1 then st._clipAlpha = 1; clip:SetAlpha(1) end
+        ns._fx.setSmoothVal(bar, 0, true)
+        return
+    end
+    st._castShown = true
+    st._targetDamage = damage
+    if isPreview or not bfx then
+        st._revealPending, st._easeActive = false, false
+        st._shownDamage = damage
+        if st._clipAlpha ~= 1 then st._clipAlpha = 1; clip:SetAlpha(1) end
+        ns._fx.setSmoothVal(bar, damage, true)
+        return
+    end
+    local native = ns._fx.hasNativeSmooth()
+    if not wasShown then
+        st._revealPending = true
+        st._clipAlpha = 0
+        clip:SetAlpha(0)
+        st._shownDamage = 0
+        ns._fx.setSmoothVal(bar, 0, true)
+        st._easeActive = not native
+        ns._fx.hasPending = true
+    elseif not st._revealPending then
+        if st._clipAlpha ~= 1 then st._clipAlpha = 1; clip:SetAlpha(1) end
+        if native then
+            st._easeActive = false
+            st._shownDamage = damage
+            ns._fx.setSmoothVal(bar, damage, false)
+        elseif type(bfx.Ease) == "function" and type(damage) == "number" then
+            if st._shownDamage ~= damage then
+                st._easeActive = true
+                ns._fx.hasPending = true
+            end
+        else
+            st._easeActive = false
+            st._shownDamage = damage
+            bar:SetValue(damage)
+        end
+    end
+end
+
+function ns._fx.stepOne(st, bar, clip, dt)
+    local active = false
+    if st._fadeScroll then
+        if BIT.BarFX and type(BIT.BarFX.IsFading) == "function" and BIT.BarFX.IsFading(clip) then
+            active = true
+        else
+            st._fadeScroll:SetEnabled(false)
+            st._fadeScroll = nil
+        end
+    end
+    if not st._castShown then return active end
+    if st._revealPending then
+        st._revealPending = false
+        st._clipAlpha = 1
+        clip:SetAlpha(1)
+        local target = st._targetDamage or 0
+        if ns._fx.hasNativeSmooth() then
+            st._easeActive = false
+            st._shownDamage = target
+            ns._fx.setSmoothVal(bar, target, false)
+        elseif BIT.BarFX and type(BIT.BarFX.Ease) == "function" and type(target) == "number" then
+            st._easeActive = true
+        else
+            st._easeActive = false
+            st._shownDamage = target
+            bar:SetValue(target)
+        end
+    end
+    if st._easeActive then
+        local target = st._targetDamage or 0
+        if BIT.BarFX and type(BIT.BarFX.Ease) == "function" and type(target) == "number" then
+            local cur = BIT.BarFX.Ease(st._shownDamage or 0, target, dt, 14)
+            st._shownDamage = cur
+            bar:SetValue(cur)
+            if cur ~= target then
+                active = true
+            else
+                st._easeActive = false
+            end
+        else
+            st._easeActive = false
+            st._shownDamage = target
+            bar:SetValue(target)
+        end
+    end
+    return active
+end
+
+function ns._fx.hideClip(st, bar, clip, holder, fillTexture, immediate, isPreview)
+    st._castShown = false
+    st._easeActive = false
+    local bfx = BIT.BarFX
+    if not immediate and not isPreview and bfx and type(bfx.FadeOut) == "function"
+        and read(clip.IsShown, clip) == true then
+        ns._fx.flushReveal(st, bar, clip)
+        if holder and holder.scrollFx and holder.scrollFx.enabled then
+            st._fadeScroll = holder.scrollFx
+            ns._fx.hasPending = true
+        end
+        bfx.FadeOut(clip, 0.2)
+        return true
+    end
+    st._revealPending = false
+    st._fadeScroll = nil
+    st._clipAlpha = 1
+    if bfx and type(bfx.CancelFade) == "function" then bfx.CancelFade(clip) end
+    clip:SetAlpha(1)
+    bar:Hide()
+    clip:Hide()
+    if holder and holder.scrollFx then holder.scrollFx:SetEnabled(false) end
+    if fillTexture and fillTexture._scrollMuted then
+        fillTexture._scrollMuted = false
+        local up = fillTexture.uptPaint
+        fillTexture:SetAlpha((up and up[8]) or 1)
+        fillTexture.uptPaint = nil
+    end
+    return false
+end
+
+function ns._fx.syncScroll(holder, fillTexture, parentClip, layerHost, spanTex, barHost, maskBar, markerBar, state, on)
+    local kind = (state and state.preview == true and "finisher")
+        or (state and state.channel == true and "channel") or "cast"
+    local texId = settings and settings[kind .. "Texture"]
+    local isScrollTex = type(texId) == "string" and (texId:sub(1, 3) == "fx_" or texId == "stripes")
+    local want = on and isScrollTex and barHost ~= nil
+        and BIT.BarFX ~= nil and type(BIT.BarFX.AttachScroll) == "function"
+        and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+    if not want then
+        if fillTexture and fillTexture._scrollMuted then
+            fillTexture._scrollMuted = false
+            local up = fillTexture.uptPaint
+            fillTexture:SetAlpha((up and up[8]) or 1)
+            fillTexture.uptPaint = nil
+        end
+        if holder and holder.scrollFx then holder.scrollFx:SetEnabled(false) end
+        return
+    end
+    local up = fillTexture and fillTexture.uptPaint
+    local path = (up and up[1]) or WHITE
+    local raw = up and up[4] or false
+    local r = raw and 1 or ((up and up[5]) or 1)
+    local g = raw and 1 or ((up and up[6]) or 1)
+    local b = raw and 1 or ((up and up[7]) or 1)
+    local a = (up and up[8]) or ((settings.fillOpacity or 75) / 100)
+    local _, rev = BIT.BarFX.BarAxis(markerBar)
+    local sp = ns._fx.speeds[texId]
+    local su = (sp and sp[1] or 0.10) * (rev and -1 or 1)
+    local sv = sp and sp[2] or 0.02
+    if not holder.scrollFx then
+        local okS, sc = pcall(BIT.BarFX.AttachScroll, parentClip, spanTex, path, {
+            layerHost = layerHost, barHost = barHost, maskBar = maskBar,
+            blend = "BLEND", speedU = su, speedV = sv, levelOffset = 1,
+        })
+        if okS then holder.scrollFx = sc end
+    end
+    local sc = holder.scrollFx
+    if sc then
+        sc:SetHost(parentClip, layerHost, barHost)
+        sc:SetSpan(spanTex, barHost)
+        if maskBar ~= nil then sc:SetMask(maskBar) end
+        sc:SetTexture(path)
+        sc:SetSpeed(su, sv)
+        sc:SetColor(r, g, b, a)
+        sc:SetEnabled(true)
+        if fillTexture and not fillTexture._scrollMuted then
+            fillTexture._scrollMuted = true
+            fillTexture:SetAlpha(0)
+        end
+    end
+end
+
+function ns._fx.checkKillPop(window, wantShown, lethal, hasReadableHealth, isPreview)
+    if not window then return end
+    if not wantShown then
+        window._wasLethal = false
+        return
+    end
+    local nowLethal = (not hasReadableHealth) or (lethal == true)
+    if nowLethal and not window._wasLethal then
+        window._wasLethal = true
+        if not isPreview and BIT.BarFX and type(BIT.BarFX.PopIn) == "function"
+            and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()) then
+            BIT.BarFX.PopIn(window)
+        end
+    elseif not nowLethal then
+        window._wasLethal = false
+    end
+end
+
 local function playFlash()
-    if settings.showMarker then
+    if settings and settings.showMarker then
+        local now = GetTime()
+        if now - ns._fx.lastFlashAt < 0.12 then return end
+        ns._fx.lastFlashAt = now
+        ns._fx.flushReveal(ns._fx.target, marker, markerClip)
         flashAnim:Stop()
         flashAnim:Play()
         local bfx = ns._barFX
         if bfx then
-            if bfx.particles and bfx.particles.enabled then bfx.particles:Burst(6, 1.0) end
+            if bfx.particles and (bfx.particles.enabled or ns._displayShown) then
+                bfx.particles.oneShotUntil = math.max(bfx.particles.oneShotUntil or 0, 0.7)
+                bfx.particles:Burst(7, 1.15)
+            end
+            if bfx.scrollFx and bfx.scrollFx.enabled then
+                bfx.scrollFx:AddEnergy(0.5)
+            end
         end
+        ns._fx.burstOtherSurfaces()
     end
 end
 ns.playFlash = playFlash
@@ -2019,6 +2291,7 @@ ns.playFlash = playFlash
 function ns._syncBarFX(state)
     if not settings then return end
     local on = settings.showMarker == true
+    local isPrev = previewHost ~= nil or previewState ~= nil
     if BIT.TextOverlay and healthBar then
         if on and not previewHost then
             BIT.TextOverlay.Hold(healthBar, "cast", lastStrata, lastLevel and math.min(lastLevel + 8, 9998) or ((read(fillLayer.GetFrameLevel, fillLayer) or 0) + 5))
@@ -2027,44 +2300,58 @@ function ns._syncBarFX(state)
         end
     end
     if not BIT.BarFX then return end
-    local wantPart = on and settings.particlesFx == true
     local bfx = ns._barFX
+    if not bfx then bfx = {}; ns._barFX = bfx end
+    ns._fx.syncScroll(bfx, fillTex, markerClip, markerClip, span, healthBar, healthBar, marker, state, on)
+    local wantPart = on and settings.particlesFx == true
     if not wantPart then
-        if bfx and bfx.particles then bfx.particles:SetEnabled(false) end
+        if bfx.particles then bfx.particles:SetEnabled(false) end
         return
     end
-    if not bfx then bfx = {}; ns._barFX = bfx end
     local vert, rev = BIT.BarFX.BarAxis(marker)
     local r, g, b = resolveFxColor(settings.fillColor, settings.fillOpacity, state)
     local dir = BIT.BarFX.Direction(vert, rev)
     local styleKey = ns._isLightningSpell(state) and "lightning"
         or BIT.BarFX.SchoolKey(state and state.school or nil, false, true)
+    local visHost = (not isPrev) and healthBar or nil
     if not bfx.particles then
-        -- Sits at marker (+2) + 6 = +8: strictly above labelLayer (+7) and below killWindow (+9).
-        bfx.particles = BIT.BarFX.AttachParticles(labelLayer, { layerHost = marker, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 6, preview = previewHost ~= nil })
+        -- Parent to UIParent (never hidden when labelLayer hides!) so landed oneShotUntil sparks survive cast end;
+        -- sits at marker (+2) + 6 = +8: strictly above labelLayer (+7) and below killWindow (+9).
+        bfx.particles = BIT.BarFX.AttachParticles(UIParent, { layerHost = marker, barHost = healthBar, visibilityHost = visHost, anchorTex = span, direction = dir, levelOffset = 6, preview = previewHost ~= nil, priority = 3 })
     end
     bfx.particles.preview = (previewHost ~= nil)
-    bfx.particles:SetHost(labelLayer, marker, healthBar)
+    if bfx.particles.SetPriority then bfx.particles:SetPriority(3) end
+    bfx.particles:SetHost(UIParent, marker, healthBar, visHost)
     bfx.particles:SetAnchor(span, dir)
     bfx.particles:SetStyle(styleKey, r, g, b, 1)
     bfx.particles:SetEnabled(true)
 end
 
 ns._displayShown = true
-local function hideAll()
-    if not ns._displayShown then return end
+local function hideAll(immediate)
+    if not ns._displayShown then
+        if immediate then
+            ns._fx.hideClip(ns._fx.target, marker, markerClip, ns._barFX, fillTex, true, true)
+            local bfx = ns._barFX
+            if bfx and bfx.particles and bfx.particles.Stop then bfx.particles:Stop() end
+        end
+        return
+    end
     ns._displayShown = false
-    marker:Hide()
-    markerClip:Hide()
     labelLayer:Hide()
     killWindow:Hide()
+    killWindow._wasLethal = false
     if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "cast") end
+    local isPrev = previewHost ~= nil or previewState ~= nil
     local bfx = ns._barFX
-    if bfx then
-        if bfx.particles then
-            if bfx.particles.Stop then bfx.particles:Stop() else bfx.particles:SetEnabled(false) end
+    if bfx and bfx.particles then
+        if (immediate or isPrev) and bfx.particles.Stop then
+            bfx.particles:Stop()
+        else
+            bfx.particles:SetEnabled(false)
         end
     end
+    ns._fx.hideClip(ns._fx.target, marker, markerClip, bfx, fillTex, immediate, isPrev)
 end
 
 -- Draws one marker. damage may be plain (preview); maxHealth and health may be secret: they only
@@ -2074,22 +2361,25 @@ ns._drawState = {}
 local function drawMarker(damage, maxHealth, health, state)
     local killValue = number(state.min) or damage
     if not layoutDamage(marker, markerClip, healthBar) then
-        hideAll()
+        hideAll(true)
         return false
     end
+    local isPrev = previewHost ~= nil or previewState ~= nil
     marker:SetMinMaxValues(0, maxHealth)
-    marker:SetValue(damage)
+    ns._fx.setMarkerDamage(ns._fx.target, marker, markerClip, damage, settings.showMarker, isPrev)
     local dotLethal = state and state.dotLethal
     if dotLethal == nil and not previewState and BIT.Plate and type(BIT.Plate.DotKillDamage) == "function" then
         dotLethal = BIT.Plate.DotKillDamage("target", false)
     end
-    setKillValue(killBar, health, killValue, killWindow, killIcon, dotLethal or 0)
+    local lethal, hasReadable = setKillValue(killBar, health, killValue, killWindow, killIcon, dotLethal or 0)
     applyAppearance(state)
     ns._displayShown = true
     markerClip:SetShown(settings.showMarker)
     marker:SetShown(settings.showMarker)
     labelLayer:SetShown(settings.showMarker)
-    killWindow:SetShown(settings.showKillIcon and state.kill ~= false)
+    local wantKill = settings.showKillIcon and state.kill ~= false
+    killWindow:SetShown(wantKill)
+    ns._fx.checkKillPop(killWindow, wantKill, lethal, hasReadable, isPrev)
     ns._syncBarFX(state)
     if settings.showLabel then
         local text = labelText(state, maxHealth)
@@ -2107,7 +2397,7 @@ local function updateMarker(now)
     if previewState then
         local state = previewState
         if not settings.showTargetFrame or not state.value or state.value <= 0
-            or (state.health or 1) <= 0 then return hideAll() end
+            or (state.health or 1) <= 0 then return hideAll(true) end
         updateLayering(now)
         local maxHealth = number(state.maxHealth) or math.max(state.health, 0.01)
         return drawMarker(state.value, maxHealth, math.max(state.health, 0.01), state)
@@ -2120,7 +2410,7 @@ local function updateMarker(now)
     end
     if BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(targetHost or healthBar or TargetFrame, lastStrata) then
-        hideAll()
+        hideAll(true)
         return false
     end
     if cast.landedAt then
@@ -2136,14 +2426,14 @@ local function updateMarker(now)
     end
     if not healthBar then attach() end
     if not healthBar and not previewHost then
-        hideAll()
+        hideAll(true)
         return false
     end
     local prevStrata = lastStrata
     updateLayering(now)
     if lastStrata ~= prevStrata and BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(targetHost or healthBar or TargetFrame, lastStrata) then
-        hideAll()
+        hideAll(true)
         return false
     end
     local prediction = cast.prediction
@@ -2351,16 +2641,23 @@ local function keepFrameWidgetsAbove(w, host, now)
     end
 end
 
-local function hideFrameWidgets(w)
-    if w.hidden then return end
+local function hideFrameWidgets(w, immediate)
+    if w.hidden then
+        if immediate then
+            ns._fx.hideClip(w, w.marker, w.clip, w, w.fill, true, true)
+            if w.particlesFx and w.particlesFx.Stop then w.particlesFx:Stop() end
+        end
+        return
+    end
     w.hidden = true
-    w.clip:Hide()
     w.labelLayer:Hide()
     w.killWindow:Hide()
+    w.killWindow._wasLethal = false
     if BIT.TextOverlay and w._textBar then BIT.TextOverlay.Release(w._textBar, "cast_focus"); w._textBar = nil end
     if w.particlesFx then
-        if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
+        if immediate and w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
     end
+    ns._fx.hideClip(w, w.marker, w.clip, w, w.fill, immediate, false)
 end
 
 local function syncFocusCastFX(w, unit, bar, state)
@@ -2376,6 +2673,7 @@ local function syncFocusCastFX(w, unit, bar, state)
         end
     end
     if not BIT.BarFX then return end
+    ns._fx.syncScroll(w, w.fill, w.clip, w.marker, w.span, bar, bar, w.marker, state, allow)
     local wantPart = allow and settings.particlesFx == true
     if not wantPart then
         if w.particlesFx then w.particlesFx:SetEnabled(false) end
@@ -2389,10 +2687,11 @@ local function syncFocusCastFX(w, unit, bar, state)
     if not w.particlesFx then
         -- Parent to non-protected UIParent (never protected FocusFrame bar, which throws in combat);
         -- layerHost = w.marker (+2) + 4 = +6 sits strictly above labelLayer (+5) and below killWindow (+7).
-        local okP, part = pcall(BIT.BarFX.AttachParticles, UIParent, { layerHost = w.marker, barHost = bar, visibilityHost = bar, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 4 })
+        local okP, part = pcall(BIT.BarFX.AttachParticles, UIParent, { layerHost = w.marker, barHost = bar, visibilityHost = bar, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 4, priority = 3 })
         if okP then w.particlesFx = part end
     end
     if w.particlesFx then
+        if w.particlesFx.SetPriority then w.particlesFx:SetPriority(3) end
         w.particlesFx:SetHost(UIParent, w.marker, bar, bar)
         w.particlesFx:SetAnchor(w.span, dir)
         w.particlesFx:SetStyle(styleKey, r, g, b, 1)
@@ -2417,7 +2716,7 @@ local function drawFrameWidgets(w, entry, now)
             w.layerDirty = true
         end
     end
-    if not layoutDamage(w.marker, w.clip, bar) then hideFrameWidgets(w); return end
+    if not layoutDamage(w.marker, w.clip, bar) then hideFrameWidgets(w, true); return end
     local barMask = BIT.UI and BIT.UI.BarMask
     if barMask and w.maskedBar ~= bar then
         w.maskedBar = bar
@@ -2427,13 +2726,13 @@ local function drawFrameWidgets(w, entry, now)
     keepFrameWidgetsAbove(w, entry.host or bar, now)
     if w.layerStrata ~= prevStrata and BIT.Frames and BIT.Frames.CoveredByWorldMap
         and BIT.Frames.CoveredByWorldMap(entry.host or bar, w.layerStrata) then
-        hideFrameWidgets(w)
+        hideFrameWidgets(w, true)
         return
     end
     w.hidden = false
     local maxHP = UnitHealthMax(unit)
     w.marker:SetMinMaxValues(0, maxHP)
-    w.marker:SetValue(prediction.value)
+    ns._fx.setMarkerDamage(w, w.marker, w.clip, prediction.value, settings.showMarker, false)
     paintDamage(w.fill, settings.fillColor, settings.fillOpacity, state)
     local outlineOn = settings.outlineStyle ~= "none"
     local r, g, b, a = colorOf(settings.outlineColor, settings.outlineOpacity)
@@ -2495,25 +2794,34 @@ local function drawFrameWidgets(w, entry, now)
     end
     local dotLethal = (unit == "focus" and BIT.Plate and type(BIT.Plate.DotKillDamage) == "function")
         and BIT.Plate.DotKillDamage(unit, false) or 0
-    setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value, w.killWindow, w.killIcon, dotLethal)
+    local lethal, hasReadable = setKillValue(w.killBar, UnitHealth(unit), number(state.min) or prediction.value, w.killWindow, w.killIcon, dotLethal)
     w.killWindow:SetShown(settings.showKillIcon)
+    ns._fx.checkKillPop(w.killWindow, settings.showKillIcon, lethal, hasReadable, false)
     syncFocusCastFX(w, unit, bar, state)
 end
 
 ns._seenFrameBars = {}
 ns._frameOverlaysShown = false
-local function hideAllFrameOverlays()
-    if not ns._frameOverlaysShown then return end
+local function hideAllFrameOverlays(immediate)
+    if not ns._frameOverlaysShown then
+        if immediate then
+            for _, w in pairs(frameWidgets) do hideFrameWidgets(w, true) end
+        end
+        return
+    end
     ns._frameOverlaysShown = false
-    for _, w in pairs(frameWidgets) do hideFrameWidgets(w) end
+    for _, w in pairs(frameWidgets) do hideFrameWidgets(w, immediate) end
 end
 
 local function refreshFrameOverlays(now, recipient)
     if not settings.showFocusFrame and not settings.showPartyFrames and not settings.showRaidFrames then
-        return hideAllFrameOverlays()
+        return hideAllFrameOverlays(true)
     end
-    if previewHost or previewState or not shownCast() or not recipient or targetKnownDead(recipient) then
-        return hideAllFrameOverlays()
+    if previewHost or previewState then
+        return hideAllFrameOverlays(true)
+    end
+    if not shownCast() or not recipient or targetKnownDead(recipient) then
+        return hideAllFrameOverlays(false)
     end
     local seen = ns._seenFrameBars
     for k in pairs(seen) do seen[k] = nil end
@@ -2607,15 +2915,20 @@ local function applyPlateStyle(w, state)
     anchorAroundBar(w.iconWindow, w.healthBar, pos, settings.plateIconOffsetX, settings.plateIconOffsetY, 4, 4, 4, rightPad)
 end
 
-local function hidePlateWidgets(w)
+local function hidePlateWidgets(w, immediate)
     w.displayDamage = 0
-    w.marker:Hide()
-    w.clip:Hide()
     w.iconWindow:Hide()
+    w.iconWindow._wasLethal = false
     if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "cast") end
+    local isPrev = (previewPlate ~= nil and w.plate == previewPlate.plate) or previewState ~= nil
     if w.particlesFx then
-        if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
+        if (immediate or isPrev) and w.particlesFx.Stop then
+            w.particlesFx:Stop()
+        else
+            w.particlesFx:SetEnabled(false)
+        end
     end
+    ns._fx.hideClip(w, w.marker, w.clip, w, w.fill, immediate, isPrev)
 end
 
 function ns._syncPlateBarFX(w, state)
@@ -2630,6 +2943,8 @@ function ns._syncPlateBarFX(w, state)
         end
     end
     if not BIT.BarFX then return end
+    -- NO maskBar on nameplates so Platynator's edgeMask/scaled mask is never copied onto plate overlays.
+    ns._fx.syncScroll(w, w.fill, w.clip, w.marker, w.span, w.healthBar, nil, w.marker, state, on)
     local wantPart = on and settings.particlesFx == true
     if not wantPart then
         if w.particlesFx then w.particlesFx:SetEnabled(false) end
@@ -2643,9 +2958,10 @@ function ns._syncPlateBarFX(w, state)
     local visHost = (not isPrev) and w.healthBar or nil
     if not w.particlesFx then
         -- Parent to unclipped plate widget host; marker (+5) + 3 = +8 sits strictly above outline (+7) and below DoTInfo (+9).
-        w.particlesFx = BIT.BarFX.AttachParticles(w.host, { layerHost = w.marker, barHost = w.healthBar, visibilityHost = visHost, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 3, preview = isPrev })
+        w.particlesFx = BIT.BarFX.AttachParticles(w.host, { layerHost = w.marker, barHost = w.healthBar, visibilityHost = visHost, anchorTex = w.span, direction = dir, poolSize = 10, levelOffset = 3, preview = isPrev, priority = 3 })
     end
     w.particlesFx.preview = isPrev
+    if w.particlesFx.SetPriority then w.particlesFx:SetPriority(3) end
     w.particlesFx:SetHost(w.host, w.marker, w.healthBar, visHost)
     w.particlesFx:SetAnchor(w.span, dir)
     w.particlesFx:SetStyle(styleKey, r, g, b, 1)
@@ -2684,20 +3000,24 @@ local function drawPlate(w, damage, maxHealth, health, state)
     keepPlateAbove(w)
     applyPlateStyle(w, state)
     if not layoutDamage(w.marker, w.clip, w.healthBar) then
-        hidePlateWidgets(w)
+        hidePlateWidgets(w, true)
         return false
     end
+    local isPrev = (previewPlate ~= nil and w.plate == previewPlate.plate) or previewState ~= nil
     w.marker:SetMinMaxValues(0, maxHealth)
-    w.marker:SetValue(damage)
+    ns._fx.setMarkerDamage(w, w.marker, w.clip, damage, settings.showMarker, isPrev)
     w.marker:SetShown(settings.showMarker)
     w.clip:SetShown(settings.showMarker)
     w.displayDamage = settings.showMarker and damage or 0
     ns._syncPlateBarFX(w, state)
     local minimum = number(state and state.min) or damage
     local dotLethal = state and state.dotLethal or 0
-    setKillValue(w.iconBar, health, minimum, w.iconWindow, w.icon, dotLethal)
-    w.iconBar:SetShown(settings.showKillIcon and (not state or state.kill ~= false))
-    w.iconWindow:SetShown(settings.showMarker and settings.showKillIcon and settings.nameplateMode == "markerIcon")
+    local lethal, hasReadable = setKillValue(w.iconBar, health, minimum, w.iconWindow, w.icon, dotLethal)
+    local allowKill = settings.showKillIcon and (not state or state.kill ~= false)
+    local wantKillWin = settings.showMarker and allowKill and settings.nameplateMode == "markerIcon"
+    w.iconBar:SetShown(allowKill)
+    w.iconWindow:SetShown(wantKillWin)
+    ns._fx.checkKillPop(w.iconWindow, wantKillWin, lethal, hasReadable, isPrev)
     return true
 end
 
@@ -2706,6 +3026,7 @@ local function widgetsFor(plate, healthBar)
     if w then
         local host = BIT.Plate.WidgetHost(plate)
         if w.host ~= host then
+            if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(w.clip) end
             w.host = host
             w.clip:SetParent(host)
             w.marker._geoHost = nil
@@ -2713,6 +3034,7 @@ local function widgetsFor(plate, healthBar)
             w.barLevel, w.barStrata = nil, nil
         end
         if w.healthBar ~= healthBar then
+            if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(w.clip) end
             if BIT.TextOverlay and w.healthBar then BIT.TextOverlay.Release(w.healthBar, "cast") end
             w.healthBar = healthBar
             w.marker._geoHost = nil
@@ -2737,7 +3059,7 @@ function ns.setPlatePreview(host)
     updatePreviewHealth(host)
     if old and old ~= host then
         local w = widgetsByPlate[old.plate]
-        if w then hidePlateWidgets(w) end
+        if w then hidePlateWidgets(w, true) end
     end
 end
 
@@ -2797,7 +3119,7 @@ local function refreshPlates(now, unit)
             drawPlate(w, previewState.value, number(previewState.maxHealth) or math.max(previewState.health, 0.01),
                 math.max(previewState.health, 0.01), previewState)
         else
-            hidePlateWidgets(w)
+            hidePlateWidgets(w, true)
         end
     elseif settings.showNameplates and settings.nameplateMode ~= "off"
         and cast and not cast.landedAt
@@ -2815,7 +3137,9 @@ local function refreshPlates(now, unit)
                 state.spellID, state.min, state.dotLethal = cast.spellID, cast.prediction.min, dotLethal
                 if healthBar then
                     seenPlates[plate] = true
-                    drawPlate(widgetsFor(plate, healthBar), cast.prediction.value, UnitHealthMax(unit),
+                    local pw = widgetsFor(plate, healthBar)
+                    pw._plateToken = plateToken
+                    drawPlate(pw, cast.prediction.value, UnitHealthMax(unit),
                         UnitHealth(unit), state)
                 end
                 -- Platynator's fixed target display (DoesItDie 6101b81): the same cast marker and kill icon there too.
@@ -2824,16 +3148,55 @@ local function refreshPlates(now, unit)
                     local displayBar = targetHost and BIT.Plate.TargetDisplayBar(plate, plateUnit)
                     if displayBar then
                         seenPlates[targetHost] = true
-                        drawPlate(widgetsFor(targetHost, displayBar), cast.prediction.value, UnitHealthMax(unit),
+                        local tw = widgetsFor(targetHost, displayBar)
+                        tw._plateToken = plateToken
+                        drawPlate(tw, cast.prediction.value, UnitHealthMax(unit),
                             UnitHealth(unit), state)
                     end
                 end
             end
         end
     end
+    local immHide = previewPlate ~= nil
     for plate, w in pairs(widgetsByPlate) do
-        if not seenPlates[plate] then hidePlateWidgets(w) end
+        if not seenPlates[plate] and (w._castShown or (immHide and read(w.clip.IsShown, w.clip) == true)) then
+            hidePlateWidgets(w, immHide)
+        end
     end
+end
+
+function ns._fx.burstOtherSurfaces()
+    for _, w in pairs(frameWidgets) do
+        if not w.hidden then
+            ns._fx.flushReveal(w, w.marker, w.clip)
+            if w.particlesFx and w.particlesFx.enabled then
+                w.particlesFx.oneShotUntil = math.max(w.particlesFx.oneShotUntil or 0, 0.7)
+                w.particlesFx:Burst(7, 1.15)
+            end
+            if w.scrollFx and w.scrollFx.enabled then w.scrollFx:AddEnergy(0.5) end
+        end
+    end
+    for _, w in pairs(widgetsByPlate) do
+        if w._castShown then
+            ns._fx.flushReveal(w, w.marker, w.clip)
+            if w.particlesFx and w.particlesFx.enabled then
+                w.particlesFx.oneShotUntil = math.max(w.particlesFx.oneShotUntil or 0, 0.7)
+                w.particlesFx:Burst(7, 1.15)
+            end
+            if w.scrollFx and w.scrollFx.enabled then w.scrollFx:AddEnergy(0.5) end
+        end
+    end
+end
+
+function ns._fx.stepPending(dt)
+    local any = ns._fx.stepOne(ns._fx.target, marker, markerClip, dt)
+    for _, w in pairs(frameWidgets) do
+        if ns._fx.stepOne(w, w.marker, w.clip, dt) then any = true end
+    end
+    for _, w in pairs(widgetsByPlate) do
+        if ns._fx.stepOne(w, w.marker, w.clip, dt) then any = true end
+    end
+    ns._fx.hasPending = any
 end
 
 ---------------------------------------------------------------------------------------------
@@ -3053,9 +3416,9 @@ local function safeRefresh()
     if not ok then
         dropCast("display error")
         local cleanupOK, cleanupError = pcall(function()
-            hideAll()
-            for _, w in pairs(frameWidgets) do hideFrameWidgets(w) end
-            for _, w in pairs(widgetsByPlate) do hidePlateWidgets(w) end
+            hideAll(true)
+            for _, w in pairs(frameWidgets) do hideFrameWidgets(w, true) end
+            for _, w in pairs(widgetsByPlate) do hidePlateWidgets(w, true) end
         end)
         if not cleanupOK then err = tostring(err) .. "; cleanup: " .. tostring(cleanupError) end
         if not reportedErrors[err] then
@@ -3229,6 +3592,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
         wipe(recipients)
         wipe(plateKeys)
         ns._dirtyView, ns._dirtyWeapon, ns._dirtyTalents, ns._dirtyAuras = true, true, true, true
+        hideAll(true)
+        hideAllFrameOverlays(true)
+        for _, w in pairs(widgetsByPlate) do hidePlateWidgets(w, true) end
         safeRefresh()
 
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
@@ -3236,12 +3602,21 @@ frame:SetScript("OnEvent", function(self, event, ...)
         finisherScan.nextTry = nil
         ns._dirtyView, ns._dirtyWeapon, ns._dirtyTalents, ns._dirtyAuras = true, true, true, true
         dropCast("specialization changed")
+        hideAll(true)
         safeRefresh()
 
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
         keyMemoAt = nil
         local token = ...
         if isSecret(token) or type(token) ~= "string" then return end
+        local recycledPlate = C_NamePlate and type(C_NamePlate.GetNamePlateForUnit) == "function"
+            and read(C_NamePlate.GetNamePlateForUnit, token) or nil
+        if recycledPlate and widgetsByPlate[recycledPlate] then
+            hidePlateWidgets(widgetsByPlate[recycledPlate], true)
+        end
+        for _, w in pairs(widgetsByPlate) do
+            if w._plateToken == token then hidePlateWidgets(w, true) end
+        end
         local old = plateKeys[token]
         plateKeys[token] = nil
         if old and old:match("^cast%-plate:") then
@@ -3314,11 +3689,13 @@ frame:SetScript("OnEvent", function(self, event, ...)
         for _, sent in pairs(recipients) do
             if sent.key == "target" then sent.key = nil end
         end
+        hideAll(true)
         safeRefresh()
 
     elseif event == "PLAYER_FOCUS_CHANGED" then
         keyMemoAt = nil
         ns._frameOverlayCacheAt = nil -- focus frames appear dynamically; drop the 1.5 s cache
+        hideAllFrameOverlays(true)
         safeRefresh()
 
     elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then
@@ -3361,13 +3738,23 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, castGUID, spellID = ...
-        if onCastSucceeded(castGUID, spellID) then safeRefresh() end
+        local wasActiveCast = castInProgress ~= nil and not castInProgress.channel
+            and sameCast(castInProgress, castGUID, spellID)
+        if onCastSucceeded(castGUID, spellID) then
+            if wasActiveCast and castInProgress and castInProgress.succeededAt then
+                playFlash()
+            end
+            safeRefresh()
+            if not wasActiveCast and castInProgress and castInProgress.instant then
+                playFlash()
+            end
+        end
 
     elseif event == "UNIT_COMBAT" then
         local outcome = onUnitCombat(...)
         if outcome then
+            if outcome ~= "avoided" then playFlash() end -- flash & burst BEFORE safeRefresh() may hide/fade
             safeRefresh()
-            if outcome ~= "avoided" then playFlash() end -- an avoided cast just loses its marker
         end
     end
 end)
@@ -3375,6 +3762,7 @@ end)
 local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
+    if ns._fx.hasPending then ns._fx.stepPending(elapsed) end
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < CFG.UPDATE_INTERVAL then return end
     sinceUpdate = 0
@@ -3489,6 +3877,15 @@ if BIT.Art and type(BIT.Art.Subscribe) == "function" then
             settings.killIcon = BIT.Art.MapKillIcon(settings.killIcon, style)
         end
         if settings then safeRefresh() end
+    end)
+end
+
+if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+    BIT.Style.Subscribe("*", function()
+        if settings then
+            appliedSignature = nil
+            safeRefresh()
+        end
     end)
 end
 

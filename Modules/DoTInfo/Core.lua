@@ -212,6 +212,7 @@ local DEFAULTS = {
     shineInterval = 3,
     scrollStripes = true,
     particlesFx = false,
+    wavyFront = false,
     -- Damage text
     showLabel = false,
     refreshCue = true, -- gold edge on Agony, Corruption and Shadow Word: Pain inside the refresh window
@@ -2074,6 +2075,7 @@ function ns.onHiddenAmountHit(key, unit, school, absorbed, isCrit)
         isCrit and ", CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
     if key == unitKey("target") and ns._onTargetCombatFX then ns._onTargetCombatFX(isCrit, best.school) end
+    if key == unitKey("focus") and ns._onFocusCombatFX then ns._onFocusCombatFX(isCrit, best.school) end
     if nowShown then return key end
 end
 
@@ -2212,6 +2214,7 @@ local function onUnitCombat(unit, action, flag, amount, school)
         isCrit and " CRIT" or "", unit, tickIndex, best.totalTicks, expectedTick(best) * factor,
         nowShown and ", now shown" or ""))
     if key == unitKey("target") and ns._onTargetCombatFX then ns._onTargetCombatFX(isCrit, best.school) end
+    if key == unitKey("focus") and ns._onFocusCombatFX then ns._onFocusCombatFX(isCrit, best.school) end
     if nowShown then return key end
 end
 
@@ -2842,6 +2845,13 @@ local function findById(list, id)
     return list[1]
 end
 
+function ns._fxTexPath(id)
+    if type(id) ~= "string" or id:sub(1, 3) ~= "fx_" then return nil end
+    local entry = (BIT.Looks and BIT.Looks.Texture and BIT.Looks.Texture(id)) or findById(FILL_STYLES, id)
+    if entry and entry.id == id and entry.path then return entry.path end
+    return "Interface\\AddOns\\" .. ADDON_NAME .. "\\Core\\Textures\\Fill\\Fill_" .. id
+end
+
 local function colorOf(id, opacityPercent)
     if BIT.Looks and BIT.Looks.Rgba then return BIT.Looks.Rgba(id, opacityPercent, "white") end
     local rgb = COLOR_BY_ID[id] or COLOR_BY_ID.white
@@ -3107,7 +3117,7 @@ local label = remainingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall
 local APPEARANCE_KEYS = {
     "showMarkers", "targetMarkers", "skullIcon", "skullSize", "skullPosition", "skullPulse", "skullOffsetX", "skullOffsetY",
     "swingKill", "hideOverkill",
-    "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes", "particlesFx",
+    "showSpark", "showGlow", "glowSize", "showShine", "shineInterval", "scrollStripes", "particlesFx", "wavyFront",
     "fillTexture", "fillColor", "fillOpacity", "dotColors", "markerHeight", "markerAnchor",
     "outlineStyle", "dashLength", "outlineThickness", "outlineColor", "outlineOpacity", "pulseOutline",
     "showLabel", "labelSize", "labelColor", "labelPosition",
@@ -3331,13 +3341,19 @@ local function applyAppearance()
     fx.spark:SetVertexColor(math.min(1, r + 0.4), math.min(1, g + 0.4), math.min(1, b + 0.4), 1)
     fx.spark:SetShown(db.showSpark)
 
-    -- Shine sweep: starts just left of the bar, crosses it, then waits out the rest of the interval.
+    -- Shine sweep: starts just off the trailing edge of the bar, crosses it toward the leading edge, then waits.
     fx.shineSweep:Stop()
     if db.showShine and healthBar then
         fx.shine:ClearAllPoints()
-        fx.shine:SetPoint("TOPRIGHT", remainingBar, "TOPLEFT")
-        fx.shine:SetPoint("BOTTOMRIGHT", remainingBar, "BOTTOMLEFT")
-        fx.shineMove:SetOffset(healthBarWidth() + CFG.SHINE_WIDTH, 0)
+        if reverse then
+            fx.shine:SetPoint("TOPLEFT", remainingBar, "TOPRIGHT")
+            fx.shine:SetPoint("BOTTOMLEFT", remainingBar, "BOTTOMRIGHT")
+            fx.shineMove:SetOffset(-(healthBarWidth() + CFG.SHINE_WIDTH), 0)
+        else
+            fx.shine:SetPoint("TOPRIGHT", remainingBar, "TOPLEFT")
+            fx.shine:SetPoint("BOTTOMRIGHT", remainingBar, "BOTTOMLEFT")
+            fx.shineMove:SetOffset(healthBarWidth() + CFG.SHINE_WIDTH, 0)
+        end
         fx.shineMove:SetStartDelay(math.max(0, db.shineInterval - CFG.SHINE_DURATION))
         fx.shine:Show()
         fx.shineSweep:Play()
@@ -3361,6 +3377,12 @@ local function applyAppearance()
     end
     if not markersOn or not db.particlesFx then
         if fx.particles then fx.particles:SetEnabled(false) end
+    end
+    if fx.scroll and (not markersOn or not ns._fxTexPath(db.fillTexture) or (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())) then
+        fx.scroll:SetEnabled(false)
+    end
+    if fx.waveFront and (not markersOn or not db.wavyFront or (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())) then
+        fx.waveFront:SetEnabled(false)
     end
 
     -- Text
@@ -3395,11 +3417,18 @@ end
 -- (unused segments sit at the total, i.e. zero width).
 local function setMarkerValue(value, scale, cumulative)
     local fresh = scale ~= markerScale
+    local prevTarget = markerValue
     markerScale, markerValue = scale, value
     if not db.smoothMotion then
         markerShownValue = value
+        ns._holdLeft = 0
     elseif fresh then
         markerShownValue = 0
+        ns._holdLeft = 0
+    elseif BIT.BarFX and value > markerShownValue + 1 and value > (prevTarget or 0) + 1 then
+        ns._holdLeft = 0.10
+    elseif value <= markerShownValue then
+        ns._holdLeft = 0
     end
     remainingBar:SetValue(markerShownValue)
     local moving = markerShownValue ~= markerValue
@@ -3413,18 +3442,34 @@ local function setMarkerValue(value, scale, cumulative)
         if segment.shown ~= segment.target then moving = true end
         segment.bar:SetValue(segment.shown)
     end
-    ns._animating = moving
+    ns._animating = moving or (ns._holdLeft or 0) > 0
 end
 
 local function approach(shown, target, elapsed)
-    shown = shown + (target - shown) * math.min(1, elapsed * CFG.SMOOTH_RATE)
+    if BIT.BarFX and BIT.BarFX.Ease then
+        return BIT.BarFX.Ease(shown, target, elapsed, CFG.SMOOTH_RATE)
+    end
+    local d = target - shown
+    if math.abs(d) < math.max(0.05, math.abs(target) * 0.002) then return target end
+    if not elapsed or elapsed <= 0 then return shown end
+    shown = shown + d * (1 - math.exp(-math.min(elapsed, 0.05) * CFG.SMOOTH_RATE))
     if math.abs(target - shown) < math.max(0.05, math.abs(target) * 0.002) then return target end
     return shown
 end
 ns._approach = approach
 
 local function animateMarker(elapsed)
-    if not remainingBar:IsShown() then return false end
+    if not remainingBar:IsShown() then return false, false end
+    local hold = ns._holdLeft or 0
+    if hold > 0 then
+        if elapsed >= hold then
+            elapsed = elapsed - hold
+            ns._holdLeft = 0
+        else
+            ns._holdLeft = hold - elapsed
+            return true, false
+        end
+    end
     local moved = false
     if markerShownValue ~= markerValue then
         markerShownValue = approach(markerShownValue, markerValue, elapsed)
@@ -3438,7 +3483,7 @@ local function animateMarker(elapsed)
             moved = true
         end
     end
-    return moved
+    return moved, moved
 end
 
 -- Shows and colors one segment per entry ({ name, school, damage }), or hides them all when entries is nil.
@@ -3491,6 +3536,16 @@ local function playFlash()
             fx.sparkPunch:Stop()
             fx.sparkPunch:Play()
         end
+        if BIT.BarFX and BIT.BarFX.CreateGlint then
+            if not fx.glint then
+                fx.glint = BIT.BarFX.CreateGlint(clipLayer, span, { levelOffset = 4, duration = 0.85 })
+            end
+            local rev = ns._markerReversed()
+            fx.glint:Play(rev)
+            if ns._markerReveal then ns._glintReveal = rev end
+        end
+        if fx.scroll and fx.scroll.enabled then fx.scroll:AddEnergy(0.7) end
+        if fx.waveFront and fx.waveFront.enabled then fx.waveFront:Splash(0.85) end
     end
     if fx.particles and fx.particles.enabled then fx.particles:Burst(6, 1.0) end
 end
@@ -3500,6 +3555,12 @@ end
 function ns._onTargetCombatFX(isCrit, school)
     if ns._onPlateCombatFX then ns._onPlateCombatFX(isCrit, school) end
     if not db or not remainingBar:IsShown() then return end
+    if fx.scroll and fx.scroll.enabled then
+        fx.scroll:AddEnergy(isCrit and 0.9 or 0.6)
+    end
+    if fx.waveFront and fx.waveFront.enabled then
+        fx.waveFront:Splash(isCrit and 1.0 or 0.45)
+    end
     local key = BIT.BarFX and BIT.BarFX.SchoolKey(school, false) or nil
     local part = fx.particles and fx.particles.enabled and fx.particles or nil
     local sameStyle = part and key ~= nil and part.styleKey == key
@@ -3528,12 +3589,18 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
         end
     end
     if not BIT.BarFX then return end
+    local reduced = BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()
+    local scrollPath = markersOn and not reduced
+        and BIT.BarFX.AttachScroll and ns._fxTexPath(db.fillTexture) or nil
+    local wantWave = markersOn and not reduced and db.wavyFront == true
+        and BIT.BarFX.AttachWaveFront ~= nil and total ~= nil and total > 0
     local wantPart = markersOn and db.particlesFx == true
-    if not wantPart then
+    if not scrollPath and not wantWave and not wantPart then
+        if fx.scroll then fx.scroll:SetEnabled(false) end
+        if fx.waveFront then fx.waveFront:SetEnabled(false) end
         if fx.particles then fx.particles:SetEnabled(false) end
         return
     end
-    local dir = BIT.BarFX.Direction(false, reverse)
     local lead = entries and entries[1] or nil
     -- Prefer a bleed entry if present so bleed heartbeat & crit gushes activate alongside magic DoTs.
     if entries then
@@ -3541,18 +3608,73 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
             if entries[i].school == SCHOOL_MASKS.Physical then lead = entries[i] break end
         end
     end
-    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
     local pr, pg, pb = colorOf(db.fillColor, db.fillOpacity)
     if db.dotColors ~= "single" and lead then
         local lc = dotColor(lead)
         pr, pg, pb = lc[1], lc[2], lc[3]
     end
+    if wantWave then
+        local edgeEntry = entries and entries[math.min(#entries, CFG.MAX_SEGMENTS)] or lead
+        local wr, wg, wb = pr, pg, pb
+        if db.dotColors ~= "single" and edgeEntry then
+            local ec = dotColor(edgeEntry)
+            wr, wg, wb = ec[1], ec[2], ec[3]
+        end
+        if not fx.waveFront then
+            fx.waveFront = BIT.BarFX.AttachWaveFront(clipLayer, span, {
+                layerHost = clipLayer,
+                barHost = healthBar,
+                heightHost = remainingBar,
+                maskBar = healthBar,
+                levelOffset = 2,
+                reverse = reverse,
+            })
+        else
+            fx.waveFront:SetHost(clipLayer, clipLayer, healthBar, remainingBar)
+            fx.waveFront:SetSpan(span)
+            fx.waveFront:SetMask(healthBar)
+            fx.waveFront:SetReverse(reverse)
+        end
+        fx.waveFront:SetColor(wr, wg, wb, (db.fillOpacity or 100) / 100)
+        fx.waveFront:SetEnabled(true)
+    elseif fx.waveFront then
+        fx.waveFront:SetEnabled(false)
+    end
+    if scrollPath then
+        if not fx.scroll then
+            fx.scroll = BIT.BarFX.AttachScroll(clipLayer, span, scrollPath, {
+                layerHost = clipLayer,
+                barHost = healthBar,
+                maskBar = healthBar,
+                levelOffset = 1,
+                blend = "ADD",
+                speedU = 0.09,
+                speedV = 0.02,
+            })
+        else
+            fx.scroll:SetHost(clipLayer, clipLayer, healthBar)
+            fx.scroll:SetMask(healthBar)
+            fx.scroll:SetTexture(scrollPath)
+        end
+        fx.scroll:SetSpeed(reverse and -0.09 or 0.09, 0.02)
+        fx.scroll:SetColor(pr, pg, pb, 0.30 * ((db.fillOpacity or 100) / 100))
+        fx.scroll:SetEnabled(true)
+    elseif fx.scroll then
+        fx.scroll:SetEnabled(false)
+    end
+    if not wantPart then
+        if fx.particles then fx.particles:SetEnabled(false) end
+        return
+    end
+    local dir = BIT.BarFX.Direction(false, reverse)
+    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
     if not fx.particles then
         -- Parent to unclipped remainingBar (not clipped fx.sparkLayer, which cuts tall embers/skulls and hides on lethal overkill).
         -- Sits at outlineLayer (+17) + 2 = +19: strictly above fx.sparkLayer (+18) and below skullWindow (+20).
-        fx.particles = BIT.BarFX.AttachParticles(remainingBar, { layerHost = outlineLayer, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 2, preview = previewHost ~= nil })
+        fx.particles = BIT.BarFX.AttachParticles(remainingBar, { layerHost = outlineLayer, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 2, priority = 3, preview = previewHost ~= nil })
     end
     fx.particles.preview = (previewHost ~= nil)
+    if fx.particles.SetPriority then fx.particles:SetPriority(3) end
     fx.particles:SetHost(remainingBar, outlineLayer, healthBar)
     fx.particles:SetAnchor(span, dir)
     fx.particles:SetStyle(styleKey, pr, pg, pb, 1)
@@ -3757,12 +3879,17 @@ end
 
 local function hideMarkers()
     ns._markerReveal = nil
+    ns._glintReveal = nil
+    ns._holdLeft = 0
     remainingBar:SetValue(0)
     for _, segment in ipairs(segments) do segment.bar:SetValue(0) end
     remainingBar:SetAlpha(1)
     remainingBar:Hide()
     if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
     ns._dotTextHeld = false
+    if fx.glint then fx.glint:Stop() end
+    if fx.scroll then fx.scroll:SetEnabled(false) end
+    if fx.waveFront then fx.waveFront:SetEnabled(false) end
     if fx.particles then
         if fx.particles.Stop then fx.particles:Stop() else fx.particles:SetEnabled(false) end
     end
@@ -3773,8 +3900,41 @@ local function hideMarkers()
 end
 
 local function hideAll()
+    ns._skullReveal = nil
+    skullWindow:SetAlpha(1)
     skullWindow:Hide()
+    ns._wasLethal = false
+    ns._skullPopPending = nil
     hideMarkers()
+end
+
+function ns._showSkull(want)
+    if want then
+        if not skullWindow:IsShown() then
+            skullWindow:SetAlpha(0)
+            skullWindow:Show()
+            ns._skullReveal = true
+        elseif not ns._skullReveal then
+            skullWindow:SetAlpha(1)
+            if ns._skullPopPending then
+                ns._skullPopPending = nil
+                if BIT.BarFX and BIT.BarFX.PopIn and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()) then
+                    BIT.BarFX.PopIn(skullWindow, 1.32)
+                end
+            end
+        end
+    else
+        ns._skullReveal = nil
+        ns._wasLethal = false
+        ns._skullPopPending = nil
+        skullWindow:SetAlpha(1)
+        skullWindow:Hide()
+    end
+end
+
+function ns._sabDrawsTarget()
+    if previewHost or not BIT.SABCompat or type(BIT.SABCompat.Draws) ~= "function" then return false end
+    return BIT.SABCompat.Draws("dots", "target", healthBar)
 end
 
 -- The label lives on the marker bar, so the bar stays up if either is wanted.
@@ -3909,6 +4069,18 @@ function ns._drawTargetBars(breakdown, damage, perDot)
     local lethal = ns.lethalDamage(breakdown, false)
     skullBar:SetMinMaxValues(0, targetHP)
     skullBar:SetValue(lethal)
+    local nowLethal = not isSecret(targetHP) and type(targetHP) == "number" and targetHP > 0 and lethal >= targetHP
+    if nowLethal and not ns._wasLethal then
+        ns._wasLethal = true
+        if ns._skullReveal or not skullWindow:IsShown() then
+            ns._skullPopPending = true
+        elseif BIT.BarFX and BIT.BarFX.PopIn and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()) then
+            BIT.BarFX.PopIn(skullWindow, 1.32)
+        end
+    elseif not nowLethal then
+        ns._wasLethal = false
+        ns._skullPopPending = nil
+    end
     if ns.swing and db.swingKill then
         ns.SwingIcon.Draw(ns.swing, targetHP, ns.lethalDamage(breakdown, true))
     end
@@ -3936,6 +4108,8 @@ local function refresh()
         updateLayering(now)
         skullBar:SetMinMaxValues(0, 1)
         skullBar:SetValue(1)
+        ns._skullReveal = nil
+        skullWindow:SetAlpha(1)
         skullWindow:Show()
         plainSkullFrame:Show()
         return
@@ -3960,6 +4134,8 @@ local function refresh()
         skullBar:SetValue(lethal)
         -- the sample swing is 8% of the mock mob's health
         if ns.swing and db.swingKill then ns.SwingIcon.Draw(ns.swing, math.max(previewState.health, 0.01), lethal + 8) end
+        ns._skullReveal = nil
+        skullWindow:SetAlpha(1)
         skullWindow:SetShown(db.showSkull)
         setMarkerScale(100)
         local perDot = db.dotColors ~= "single"
@@ -3977,6 +4153,8 @@ local function refresh()
         showMarkers()
         return
     end
+
+    if ns._sabDrawsTarget() then return hideAll() end
 
     local exOK, targetExists = pcall(UnitExists, "target")
     if not exOK or isSecret(targetExists) or not targetExists or targetIsDead() or (not targetHost and not healthBar) then return hideAll() end
@@ -4010,7 +4188,7 @@ local function refresh()
     end
     local daylightTint = ns._daylightTint == true
     local daylightSkull = ns._daylightSkull == true
-    skullWindow:SetShown(db.showSkull and not daylightSkull and not ns.shielded("target", breakdown))
+    ns._showSkull(db.showSkull and not daylightSkull and not ns.shielded("target", breakdown))
     if healthBar then
         if db.showLabel then
             local text = perDot and breakdownText(breakdown) or string.format(BIT.L("DoTs: %d"), damage)
@@ -4472,6 +4650,9 @@ function ns.setDisplayHost(host)
     previewHost = host
     if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
     ns._dotTextHeld = false
+    if fx.glint then fx.glint:Stop() end
+    if fx.scroll then fx.scroll:SetEnabled(false) end
+    if fx.waveFront then fx.waveFront:SetEnabled(false) end
     if fx.particles then
         if fx.particles.Stop then fx.particles:Stop() else fx.particles:SetEnabled(false) end
     end
@@ -4592,6 +4773,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PLAYER_FOCUS_CHANGED" then
         ns._unitKeyMemoAt = nil
         if ns._clearShieldCache then ns._clearShieldCache() end
+        if ns.refreshFocus then ns.refreshFocus() end
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         ns._unitKeyMemoAt = nil
@@ -4682,6 +4864,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local tKey = unitKey("target")
         trace("TARGET changed to " .. (tKey or "none"))
         safeRefresh()
+        if ns.refreshPlates then ns.refreshPlates() end
 
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, targetName, castGUID, spellID = ...
@@ -4722,6 +4905,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if appliedTo then ns._syncNativeForKey(appliedTo) end
         if appliedTo or dirty then safeRefresh() end
         if appliedTo and ns.refreshPlateForKey then ns.refreshPlateForKey(appliedTo) end
+        if (appliedTo or dirty) and ns.refreshFocus then ns.refreshFocus() end
         -- A DoT waiting for its first tick isn't drawn yet; it flashes when that tick lands instead.
         if appliedTo and not waiting and appliedTo == unitKey("target") then playFlash() end
 
@@ -4737,6 +4921,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
             ns._syncNativeForKey(revealed)
             safeRefresh()
             if ns.refreshPlateForKey then ns.refreshPlateForKey(revealed) end
+            if ns.refreshFocus then ns.refreshFocus() end
             if revealed == unitKey("target") then playFlash() end
         end
     end
@@ -4748,19 +4933,34 @@ frame:SetScript("OnUpdate", function(self, elapsed)
         ns._markerReveal = nil
         if remainingBar:IsShown() then remainingBar:SetAlpha(1) end
     end
-    if db and ns._animating then
-        if animateMarker(elapsed) then
-            local rn = ns.Retail or ns.RogueNative
-            if rn and rn.UpdatePoisonOffset then
-                local now = GetTime()
-                if not ns._poisonAnimAt or now - ns._poisonAnimAt >= 0.05 then
-                    ns._poisonAnimAt = now
-                    rn.UpdatePoisonOffset(TargetFrame)
+    if ns._skullReveal then
+        ns._skullReveal = nil
+        if skullWindow:IsShown() then
+            skullWindow:SetAlpha(1)
+            if ns._skullPopPending then
+                ns._skullPopPending = nil
+                if BIT.BarFX and BIT.BarFX.PopIn and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()) then
+                    BIT.BarFX.PopIn(skullWindow, 1.32)
                 end
             end
-        else
+        end
+    end
+    if db and ns._animating then
+        local active, moved = animateMarker(elapsed)
+        if moved then
+            local rn = ns.Retail or ns.RogueNative
+            if rn and rn.UpdatePoisonOffset then
+                rn.UpdatePoisonOffset(TargetFrame)
+            end
+        end
+        if not active then
             ns._animating = false
         end
+    end
+    if ns._glintReveal ~= nil then
+        local rev = ns._glintReveal
+        ns._glintReveal = nil
+        if fx.glint and not fx.glint.playing then fx.glint:Play(rev) end
     end
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < CFG.UPDATE_INTERVAL or not db then return end
@@ -4932,6 +5132,19 @@ do
             end
             appliedSignature = nil
             if db then safeRefresh() end
+        end)
+    end
+    if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+        BIT.Style.Subscribe("*", function()
+            appliedSignature = nil
+            if db and not ns.off then safeRefresh() end
+        end)
+    end
+    if BIT.SABCompat and type(BIT.SABCompat.OnChange) == "function" then
+        BIT.SABCompat.OnChange(function()
+            if ns.off or not db then return end
+            if ns.wake then ns.wake() end
+            safeRefresh()
         end)
     end
 end

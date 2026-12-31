@@ -1,8 +1,9 @@
 -- UsefulPlatesAndTooltips: shared lightweight animation & visual FX engine (BIT.BarFX).
 -- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
 -- Visual FX optimization patterns (dirty-check thresholds, faded-bar pause, pooled particles,
--- bleed heartbeat/gush, glass shatter, Weakened Soul) adapted from Smooth Animated Bars
--- (MIT License, Copyright (c) 2026 Jordan; see Core/LICENSE-SmoothAnimatedBars.txt).
+-- bleed heartbeat/gush, glass shatter, Weakened Soul, energy model) adapted from Smooth Animated Bars,
+-- and the critically damped Spring() and glass glint sweep from Smooth Experience Bar
+-- (both MIT License, Copyright (c) 2026 Jordan; see Core/LICENSE-SmoothAnimatedBars.txt).
 --
 -- Designed for low CPU and zero combat-loop allocations:
 --   * One shared OnUpdate driver, capped at 60 FPS, hidden (0 CPU) when nothing active runs.
@@ -20,6 +21,7 @@ BIT.BarFX = BarFX
 
 local abs, sin, cos, min, max, floor, random, pi =
     math.abs, math.sin, math.cos, math.min, math.max, math.floor, math.random, math.pi
+local exp, sqrt = math.exp, math.sqrt
 local band = bit and bit.band
 
 local FX_DIR = "Interface\\AddOns\\" .. (ADDON or "UsefulPlatesAndTooltips") .. "\\Core\\Textures\\FX\\"
@@ -444,6 +446,63 @@ end)
 if BIT.Perf then BIT.Perf.Watch(driver, "OnUpdate", "BarFX") end
 
 ---------------------------------------------------------------------------------------------
+-- Global ambient-particle budget: at most AMBIENT_BUDGET emitters emit idle particles at once.
+-- Ranked by priority (3 player/target/focus, 2 party, 1 raid/nameplates), newest first; the rest
+-- are paused (not destroyed) and resume as soon as the budget frees. Bursts/crits never wait.
+---------------------------------------------------------------------------------------------
+
+local AMBIENT_BUDGET = 12
+local ambientList = {}
+local ambientSeq = 0
+
+local function ambientCmp(a, b)
+    if a.priority ~= b.priority then return a.priority > b.priority end
+    return a._ambSince > b._ambSince
+end
+
+local function rebalanceAmbient()
+    local n = #ambientList
+    if n > AMBIENT_BUDGET then table.sort(ambientList, ambientCmp) end
+    for i = 1, n do
+        local e = ambientList[i]
+        local paused = i > AMBIENT_BUDGET
+        if e.budgetPaused ~= paused then
+            e.budgetPaused = paused
+            if not paused and e.enabled then
+                setShown(e.frame, true)
+                registerActive(e)
+            end
+        end
+    end
+end
+
+-- Called whenever an emitter's enabled state, style or host visibility changes (never per frame).
+local function trackAmbient(e)
+    local st = e.style
+    local want = e.enabled and not e.preview and not e._hostHidden
+        and st ~= nil and ((st.rate or 0) > 0 or st.heartbeat == true) or false
+    if e._ambOn == want then return end
+    e._ambOn = want
+    if want then
+        ambientSeq = ambientSeq + 1
+        e._ambSince = ambientSeq
+        ambientList[#ambientList + 1] = e
+    else
+        for i = #ambientList, 1, -1 do
+            if ambientList[i] == e then table.remove(ambientList, i) break end
+        end
+        e.budgetPaused = false
+    end
+    rebalanceAmbient()
+end
+BarFX.AMBIENT_BUDGET = AMBIENT_BUDGET
+function BarFX.AmbientStats()
+    local paused = 0
+    for i = 1, #ambientList do if ambientList[i].budgetPaused then paused = paused + 1 end end
+    return #ambientList, paused
+end
+
+---------------------------------------------------------------------------------------------
 -- 2. Lightweight Pooled Particle Emitter (school FX, bleed heartbeat/gush, bandage pluses,
 --    Nature leaves, Holy stars, Shield absorb flash & glass shatter — NO 3D models)
 ---------------------------------------------------------------------------------------------
@@ -505,6 +564,17 @@ function ParticleMT:SetStyle(styleKey, r, g, b, alpha)
         setShown(self.frame, true)
         registerActive(self)
     end
+    trackAmbient(self)
+end
+
+-- Hit energy (SAB's model): decays 0.8/s, capped at 1.5. Raises the idle emit rate and lifts particle colour.
+function ParticleMT:AddEnergy(x)
+    if isSecret(x) or type(x) ~= "number" or x <= 0 then return end
+    self.energy = min(1.5, (self.energy or 0) + x)
+    if self.enabled then
+        setShown(self.frame, true)
+        registerActive(self)
+    end
 end
 
 function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr, fg, fb, tr, tg, tb, spin, sway, onBar)
@@ -545,9 +615,11 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     if not p.sway and p.spin == 0 and type(tex.SetRotation) == "function" then
         tex:SetRotation(0)
     end
+    p.burst = false
     setSize(tex, p.size, p.size)
     -- Defer showing until _step() positions SetPoint and sets alpha so recycled pool slots never flash 1 frame at stale coords.
     setShown(tex, false)
+    return p
 end
 
 -- Crisp 2D stylized floating poison skull (zero 3D PlayerModel): rises, sways gently and dissolves.
@@ -689,7 +761,7 @@ function ParticleMT:Burst(count, strength)
             vy = randRange(12, 34) * mult
             if st.vyMax < 0 then vy = randRange(-24, 14) * mult end
         end
-        self:_spawn(
+        local p = self:_spawn(
             x, y, vx, vy, st.gravity * 1.4,
             randRange(st.sizeMin, st.sizeMax + 1.5),
             randRange(0.45, 0.85),
@@ -698,7 +770,9 @@ function ParticleMT:Burst(count, strength)
             st.to[1], st.to[2], st.to[3],
             0
         )
+        p.burst = true
     end
+    self.energy = min(1.5, (self.energy or 0) + 0.35 * mult)
     setShown(self.frame, true)
     registerActive(self)
 end
@@ -727,7 +801,7 @@ function ParticleMT:TriggerCrit()
             vx = cos(ang) * spd * dirSign
             vy = sin(ang) * spd * (isBleed and 0.85 or 0.7)
         end
-        self:_spawn(
+        local p = self:_spawn(
             x, y, vx, vy, isBleed and -165 or -45,
             randRange(4.5, 8.5),
             randRange(0.42, 0.78),
@@ -735,7 +809,9 @@ function ParticleMT:TriggerCrit()
             cf[1], cf[2], cf[3], ct[1], ct[2], ct[3],
             0
         )
+        p.burst = true
     end
+    self.energy = min(1.5, (self.energy or 0) + 0.8)
     if self.styleKey == "poison" then
         self:_spawnPoisonSkull(w, h)
     end
@@ -754,7 +830,7 @@ function ParticleMT:TriggerAbsorb()
         local spd = randRange(26, 64)
         local x, y = vert and randRange(-w * 0.4, w * 0.4) or randRange(-3, 3),
             vert and randRange(-3, 3) or randRange(-h * 0.4, h * 0.4)
-        self:_spawn(
+        local p = self:_spawn(
             x, y,
             cos(ang) * spd, sin(ang) * spd, -40,
             randRange(4, 8), randRange(0.35, 0.65),
@@ -762,6 +838,7 @@ function ParticleMT:TriggerAbsorb()
             1.00, 0.97, 0.84, 0.55, 0.86, 1.00,
             0
         )
+        p.burst = true
     end
     self.flashAlpha = 0.95
     self.flashR, self.flashG, self.flashB = 1.00, 0.94, 0.70
@@ -810,6 +887,7 @@ end
 
 function ParticleMT:Stop()
     self.enabled = false
+    trackAmbient(self)
     self:_clearAll()
     setShown(self.frame, false)
     unregisterActive(self)
@@ -819,6 +897,7 @@ function ParticleMT:SetEnabled(on)
     local want = on and true or false
     if self.enabled == want then return end
     self.enabled = want
+    trackAmbient(self)
     if want then
         setShown(self.frame, true)
         registerActive(self)
@@ -827,6 +906,12 @@ function ParticleMT:SetEnabled(on)
         setShown(self.frame, false)
         unregisterActive(self)
     end
+end
+
+function ParticleMT:SetPriority(p)
+    if isSecret(p) or type(p) ~= "number" or self.priority == p then return end
+    self.priority = p
+    if self._ambOn then rebalanceAmbient() end
 end
 
 function ParticleMT:_clearAll()
@@ -845,6 +930,7 @@ function ParticleMT:_clearAll()
     self.beatAge = 0
     self.beatSecondPending = false
     self.skullAge = 1.6
+    self.energy = 0
 end
 
 function ParticleMT:_step(dt)
@@ -862,12 +948,20 @@ function ParticleMT:_step(dt)
         or (self.visibilityHost and not safeShown(self.visibilityHost))
         or (not oneShot and self.layerHost and not safeShown(self.layerHost)) then
         setShown(self.frame, false)
+        if not self._hostHidden then
+            self._hostHidden = true
+            trackAmbient(self)
+        end
         -- Event-only resting emitters (e.g. shield) clear & sleep immediately once hidden past any oneShot window.
         if not oneShot and (st.rate or 0) <= 0 and not st.heartbeat then
             self:_clearAll()
             return false
         end
         return true
+    end
+    if self._hostHidden then
+        self._hostHidden = false
+        trackAmbient(self)
     end
     syncFrameLayer(self.frame, self.layerHost or self.host, self.levelOffset)
     setShown(self.frame, true)
@@ -877,10 +971,15 @@ function ParticleMT:_step(dt)
     local edgePoint = EDGE_POINTS[self.direction] or "RIGHT"
     local vert = self.direction == "top" or self.direction == "bottom"
     local w, h = safeSize(anchor, 80, 16)
+    local energy = self.energy or 0
+    if energy > 0 then
+        energy = max(0, energy - 0.8 * dt)
+        self.energy = energy
+    end
 
-    -- Ambient emission & bleed rhythmic heartbeat
-    if self.enabled then
-        self.emitAcc = self.emitAcc + dt * (st.rate or 2.8)
+    -- Ambient emission & bleed rhythmic heartbeat (paused while over the global ambient budget)
+    if self.enabled and not self.budgetPaused then
+        self.emitAcc = self.emitAcc + dt * (st.rate or 2.8) * (1 + 1.5 * energy)
         while self.emitAcc >= 1 do
             self.emitAcc = self.emitAcc - 1
             self:_spawnAmbient(st, w, h, false)
@@ -951,6 +1050,8 @@ function ParticleMT:_step(dt)
 
     -- Integrate live particles
     local anyAlive = self.flashAlpha > 0.01 or self.shatterAge > 0
+    local drag = exp(-2.4 * dt)
+    local lift = 0.3 * min(1, energy)
     for i = 1, self.poolSize do
         local p = self.pool[i]
         if p.life > 0 then
@@ -961,17 +1062,33 @@ function ParticleMT:_step(dt)
             else
                 anyAlive = true
                 p.vy = p.vy + p.g * dt
+                if p.burst then
+                    p.vx = p.vx * drag
+                    p.vy = p.vy * drag
+                end
                 p.x = p.x + p.vx * dt
                 if p.sway then p.x = p.x + sin(p.age * 4.4) * 8 * dt end
                 p.y = p.y + p.vy * dt
                 local prog = p.age / p.life
-                local fadeIn = prog < 0.15 and (prog / 0.15) or 1
-                local fadeOut = 1 - smoothstep(0.45, 1.0, prog)
-                local alpha = fadeIn * fadeOut * self.alphaScale
+                local tex = p.tex
+                local alpha
+                if p.burst then
+                    -- Quick 10% fade-in, then (1-p)^1.5 fall-off while shrinking to half size.
+                    local inv = 1 - prog
+                    alpha = (prog < 0.1 and prog / 0.1 or 1) * inv * sqrt(inv) * self.alphaScale
+                    local s = floor(p.size * (1 - 0.5 * prog) * 4 + 0.5) / 4
+                    setSize(tex, s, s)
+                else
+                    local fadeIn = prog < 0.15 and (prog / 0.15) or 1
+                    local fadeOut = 1 - smoothstep(0.45, 1.0, prog)
+                    alpha = fadeIn * fadeOut * self.alphaScale
+                end
                 local r = p.fr + (p.tr - p.fr) * prog
                 local g = p.fg + (p.tg - p.fg) * prog
                 local b = p.fb + (p.tb - p.fb) * prog
-                local tex = p.tex
+                if lift > 0 then
+                    r, g, b = r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
+                end
                 tex:ClearAllPoints()
                 if p.onBar then
                     tex:SetPoint("CENTER", barAnchor, "CENTER", p.x, p.y)
@@ -991,6 +1108,11 @@ function ParticleMT:_step(dt)
     end
 
     if not self.enabled and not anyAlive and self.oneShotUntil <= 0 then
+        setShown(self.frame, false)
+        return false
+    end
+    -- Paused by the ambient budget with nothing left to draw: sleep until rebalanceAmbient() or a burst wakes it.
+    if self.budgetPaused and not anyAlive and self.oneShotUntil <= 0 then
         setShown(self.frame, false)
         return false
     end
@@ -1076,6 +1198,12 @@ function BarFX.AttachParticles(parentFrame, opts)
         flashR = 1, flashG = 1, flashB = 1,
         oneShotUntil = 0,
         alphaScale = 1,
+        energy = 0,
+        priority = (not isSecret(opts.priority) and type(opts.priority) == "number") and opts.priority or 2,
+        budgetPaused = false,
+        _ambOn = false,
+        _ambSince = 0,
+        _hostHidden = false,
     }, ParticleMT)
     inst:SetStyle(opts.style or "shadow")
     return inst
@@ -1494,7 +1622,7 @@ function ShardFXMT:_resetDiamonds()
                 d.glow:SetAlpha(1)
                 d.glow:SetShown(d._hasGlow == true and i == n and n > 0)
             end
-            d._bfxDy, d._bfxSz = nil, nil
+            d._bfxDy, d._bfxSz, d._bfxGlowDy = nil, nil, nil
         end
     end
     for i = 1, #self.pool do self.pool[i].life = 0; setShown(self.pool[i].tex, false) end
@@ -1600,8 +1728,11 @@ function ShardFXMT:_step(dt)
                 local pulse = 0.5 + 0.5 * sin(self.t * 3.4 + i * 0.9)
                 local newest = (i == n)
                 if not d.glow:IsShown() then d.glow:Show() end
-                d.glow:ClearAllPoints()
-                d.glow:SetPoint("CENTER", d, "CENTER", 0, bob)
+                if d._bfxGlowDy ~= bob then
+                    d._bfxGlowDy = bob
+                    d.glow:ClearAllPoints()
+                    d.glow:SetPoint("CENTER", d, "CENTER", 0, bob)
+                end
                 local gs = base * ((newest and 2.05 or 1.65) + 0.28 * pulse) * sc
                 setSize(d.glow, gs, gs)
                 local op = self.alphaScale or 1
@@ -1777,19 +1908,27 @@ function DotFXMT:SetOpacity(alpha)
     if self.frame and type(self.frame.SetAlpha) == "function" then self.frame:SetAlpha(a) end
 end
 
--- count is nil when secret on Forever in combat (never compared in Lua).
-function DotFXMT:SetState(total, count, size, full)
-    local t = (not isSecret(total)) and tonumber(total) or 0
-    self.total = max(0, floor(t))
-    self.count = (not isSecret(count) and type(count) == "number") and floor(count) or nil
-    self.full = full == true
-    if not isSecret(size) and type(size) == "number" and size > 0 then self.size = size end
+-- Forget the cached glow look so the next tick re-applies it (call after repainting dot.glow outside BarFX, e.g. Orbs.Paint).
+function DotFXMT:Invalidate()
     for i = 1, #self.dots do
         local dot = self.dots[i]
         if type(dot) == "table" and dot.glow then
             dot.glow._bfxR, dot.glow._bfxG, dot.glow._bfxB, dot.glow._bfxA, dot.glow._bfxShown = nil, nil, nil, nil, nil
         end
     end
+end
+
+-- count is nil when secret on Forever in combat (never compared in Lua).
+function DotFXMT:SetState(total, count, size, full)
+    local t = (not isSecret(total)) and tonumber(total) or 0
+    local newTotal = max(0, floor(t))
+    local newCount = (not isSecret(count) and type(count) == "number") and floor(count) or nil
+    local newFull = full == true
+    local newSize = (not isSecret(size) and type(size) == "number" and size > 0) and size or self.size
+    -- Only a real change invalidates the glow caches (UNIT_POWER_FREQUENT calls this many times a second).
+    local changed = self.total ~= newTotal or self.count ~= newCount or self.full ~= newFull or self.size ~= newSize
+    self.total, self.count, self.full, self.size = newTotal, newCount, newFull, newSize
+    if changed then self:Invalidate() end
     if self.enabled and self.total > 0 then
         setShown(self.frame, true)
         registerActive(self)
@@ -2244,4 +2383,866 @@ function BarFX.AttachHunterFX(scene, opts)
         emitAcc = 0,
         enabled = false,
     }, HunterFXMT)
+end
+
+---------------------------------------------------------------------------------------------
+-- 8. Motion helpers: FPS-independent easing and a critically damped spring (pure functions)
+--    Spring() adapted from Smooth Experience Bar (MIT, Copyright (c) 2026 Jordan).
+---------------------------------------------------------------------------------------------
+
+-- Exponential ease toward target, frame-rate independent. Plain (non-secret) numbers only.
+function BarFX.Ease(shown, target, dt, rate)
+    if isSecret(shown) or isSecret(target) or type(target) ~= "number" then return shown end
+    if type(shown) ~= "number" then return target end
+    local d = target - shown
+    if abs(d) < max(0.05, abs(target) * 0.002) then return target end
+    if not dt or dt <= 0 then return shown end
+    if dt > 0.05 then dt = 0.05 end
+    return shown + d * (1 - exp(-dt * (rate or 10)))
+end
+
+-- New target for a spring state; the spring holds still for `hold` seconds, then chases it.
+function BarFX.SpringRetarget(st, target, hold)
+    if type(st) ~= "table" or isSecret(target) or type(target) ~= "number" then return end
+    st.target = target
+    if st.pos == nil then st.pos, st.vel = target, 0 end
+    st.holdLeft = (type(hold) == "number" and hold > 0) and hold or 0
+end
+
+-- Critically damped spring, exact for any dt (clamped to 0.1 s): speeds up from rest, eases in, never
+-- overshoots (a retarget that would carry it past stops on the target). st = { pos, vel [, target, hold,
+-- holdLeft, eps] }. With st.hold set, a new target goes through SpringRetarget (hold-then-chase). Returns st.pos.
+-- Snaps when |pos - target| < st.eps (default max(0.05, |target| * 0.002); set st.eps for 0..1 fractions).
+function BarFX.Spring(st, target, dt, omega)
+    if type(st) ~= "table" then return nil end
+    if target == nil then target = st.target end
+    if isSecret(target) or type(target) ~= "number" then return st.pos end
+    if st.pos == nil then
+        st.pos, st.vel, st.target, st.holdLeft = target, 0, target, 0
+        return target
+    end
+    if target ~= st.target then
+        if st.hold then BarFX.SpringRetarget(st, target, st.hold) else st.target = target end
+    end
+    if not dt or dt <= 0 then return st.pos end
+    if dt > 0.1 then dt = 0.1 end
+    local hl = st.holdLeft
+    if hl and hl > 0 then
+        hl = hl - dt
+        if hl > 0 then
+            st.holdLeft = hl
+            return st.pos
+        end
+        st.holdLeft = 0
+        dt = -hl
+        if dt <= 0 then return st.pos end
+    end
+    local w = omega or 12
+    local vel = st.vel or 0
+    local e = st.pos - target
+    local eps = st.eps or max(0.05, abs(target) * 0.002)
+    if abs(e) < eps and abs(vel) < eps * w then
+        st.pos, st.vel = target, 0
+        return target
+    end
+    local k = exp(-w * dt)
+    local push = (vel + w * e) * dt
+    local e2 = (e + push) * k
+    if e2 * e < 0 then
+        st.pos, st.vel = target, 0
+        return target
+    end
+    st.pos, st.vel = target + e2, (vel - w * push) * k
+    return st.pos
+end
+
+---------------------------------------------------------------------------------------------
+-- 9. One-shot C++ animations (zero Lua per frame while playing): span punch, fade-out, pop-in
+---------------------------------------------------------------------------------------------
+
+local function plainSize(obj)
+    if isSecret(obj) or type(obj) ~= "table" or type(obj.GetWidth) ~= "function" or type(obj.GetHeight) ~= "function" then
+        return nil
+    end
+    local okW, w = pcall(obj.GetWidth, obj)
+    local okH, h = pcall(obj.GetHeight, obj)
+    if not okW or not okH or isSecret(w) or isSecret(h) or type(w) ~= "number" or type(h) ~= "number" then return nil end
+    if w ~= w or h ~= h or w < 0 or h < 0 or w > 4000 or h > 4000 then return nil end
+    return w, h
+end
+
+local function plainAlpha(region)
+    if type(region.GetAlpha) ~= "function" then return 1 end
+    local ok, a = pcall(region.GetAlpha, region)
+    if ok and not isSecret(a) and type(a) == "number" and a >= 0 and a <= 1 then return a end
+    return 1
+end
+
+-- Scale steps use SetScaleFrom/To on current clients, SetScale (relative) on older ones.
+local function scaleAnim(group, fx, fy, tx, ty, duration, order, smoothing)
+    local a = group:CreateAnimation("Scale")
+    if type(a.SetScaleFrom) == "function" then
+        a:SetScaleFrom(fx, fy)
+        a:SetScaleTo(tx, ty)
+    elseif type(a.SetScale) == "function" then
+        a:SetScale(tx / fx, ty / fy)
+    end
+    a:SetDuration(duration)
+    a:SetOrder(order or 1)
+    if smoothing and type(a.SetSmoothing) == "function" then a:SetSmoothing(smoothing) end
+    return a
+end
+
+local function alphaAnim(group, from, to, duration, order, smoothing)
+    local a = group:CreateAnimation("Alpha")
+    a:SetFromAlpha(from)
+    a:SetToAlpha(to)
+    a:SetDuration(duration)
+    a:SetOrder(order or 1)
+    if smoothing and type(a.SetSmoothing) == "function" then a:SetSmoothing(smoothing) end
+    return a
+end
+
+local function plainRGB(r, g, b)
+    if isSecret(r) or isSecret(g) or isSecret(b) or type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
+        return 1, 1, 1
+    end
+    return r, g, b
+end
+
+local SpanPunchMT = {}
+SpanPunchMT.__index = SpanPunchMT
+
+-- Spark on the span's leading edge: right (left when reversed); top (bottom when reversed) for vertical bars.
+function SpanPunchMT:SetReverse(reverse)
+    reverse = reverse == true
+    if self.reverse == reverse then return end
+    self.reverse = reverse
+    local spark, span, half = self.spark, self.span, self.sparkSize * 0.5
+    spark:ClearAllPoints()
+    if self.vertical then
+        local edge = reverse and "BOTTOM" or "TOP"
+        spark:SetPoint("LEFT", span, edge .. "LEFT", -half, 0)
+        spark:SetPoint("RIGHT", span, edge .. "RIGHT", half, 0)
+        spark:SetHeight(self.sparkSize)
+    else
+        local edge = reverse and "LEFT" or "RIGHT"
+        spark:SetPoint("TOP", span, "TOP" .. edge, 0, half)
+        spark:SetPoint("BOTTOM", span, "BOTTOM" .. edge, 0, -half)
+        spark:SetWidth(self.sparkSize)
+    end
+end
+
+function SpanPunchMT:Play(r, g, b)
+    if isSecret(self.parent) or type(self.parent) ~= "table" then return end
+    if type(self.parent.IsShown) == "function" then
+        local ok, sh = pcall(self.parent.IsShown, self.parent)
+        if ok and not isSecret(sh) and sh == false then return end
+    end
+    syncFrameLayer(self.frame, self.layerHost or self.parent, self.levelOffset)
+    r, g, b = plainRGB(r, g, b)
+    if self._r ~= r or self._g ~= g or self._b ~= b then
+        self._r, self._g, self._b = r, g, b
+        self.flash:SetVertexColor(r, g, b, 1)
+        self.spark:SetVertexColor(r * 0.45 + 0.55, g * 0.45 + 0.55, b * 0.45 + 0.55, 1)
+    end
+    self.flashAnim:Stop()
+    self.sparkAnim:Stop()
+    self.flashAnim:Play()
+    self.sparkAnim:Play()
+end
+
+function SpanPunchMT:SetHost(parent, layerHost)
+    if parent and parent ~= self.parent and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+        if pcall(self.frame.SetParent, self.frame, parent) then
+            self.parent = parent
+            self.frame:ClearAllPoints()
+            self.frame:SetAllPoints(parent)
+        end
+    end
+    if layerHost ~= nil then self.layerHost = layerHost end
+end
+
+function SpanPunchMT:Stop()
+    self.flashAnim:Stop()
+    self.sparkAnim:Stop()
+end
+
+-- Flash (ADD fill over the span, 0 -> 0.55 -> 0 in 0.35 s) + spark punch on the leading edge.
+-- Anchor-only (never reads the span's possibly secret width). opts: levelOffset (6), layerHost, reverse, vertical,
+-- sparkSize (14), mask (MaskTexture for the flash), flashTexture, sparkTexture.
+function BarFX.CreateSpanPunch(parent, spanTex, opts)
+    opts = opts or {}
+    local f = createOverlayFrame("Frame", nil, parent)
+    f:SetAllPoints(parent)
+    if BIT.OwnOverlays then BIT.OwnOverlays[f] = true end
+    local layerHost = opts.layerHost or parent
+    local off = opts.levelOffset or 6
+    syncFrameLayer(f, layerHost, off)
+
+    local flash = f:CreateTexture(nil, "OVERLAY", nil, 6)
+    flash:SetTexture(opts.flashTexture or WHITE)
+    flash:SetBlendMode("ADD")
+    flash:SetPoint("TOPLEFT", spanTex, "TOPLEFT", 0, 0)
+    flash:SetPoint("BOTTOMRIGHT", spanTex, "BOTTOMRIGHT", 0, 0)
+    flash:SetAlpha(0)
+    if opts.mask and type(flash.AddMaskTexture) == "function" then pcall(flash.AddMaskTexture, flash, opts.mask) end
+    local flashAnim = flash:CreateAnimationGroup()
+    alphaAnim(flashAnim, 0, 0.55, 0.07, 1)
+    alphaAnim(flashAnim, 0.55, 0, 0.28, 2, "OUT")
+
+    local spark = f:CreateTexture(nil, "OVERLAY", nil, 7)
+    spark:SetTexture(opts.sparkTexture or (FX_DIR .. "Spark"))
+    spark:SetBlendMode("ADD")
+    disableSnap(spark)
+    spark:SetAlpha(0)
+    local sparkAnim = spark:CreateAnimationGroup()
+    scaleAnim(sparkAnim, 1, 1, 1.9, 1.3, 0.08, 1)
+    alphaAnim(sparkAnim, 0, 1, 0.08, 1)
+    scaleAnim(sparkAnim, 1.9, 1.3, 1, 1, 0.45, 2, "OUT")
+    alphaAnim(sparkAnim, 1, 0, 0.45, 2, "OUT")
+
+    local obj = setmetatable({
+        frame = f, parent = parent, layerHost = layerHost, span = spanTex, levelOffset = off,
+        flash = flash, flashAnim = flashAnim, spark = spark, sparkAnim = sparkAnim,
+        vertical = opts.vertical == true, sparkSize = opts.sparkSize or 14,
+    }, SpanPunchMT)
+    obj:SetReverse(opts.reverse == true)
+    return obj
+end
+
+-- Fade-out: one cached AnimationGroup per region (weak keys). The region's alpha at the start is restored after
+-- the fade (Hide happens first, so nothing flashes). Clears BarFX-style `_bfxShown`/`_bfxA` caches on the region.
+local fadeGroups = setmetatable({}, { __mode = "k" })
+local fadeBase = setmetatable({}, { __mode = "k" })
+
+local function fadeFinished(group)
+    local region = group._bfxRegion
+    if not region then return end
+    local base = fadeBase[region] or 1
+    fadeBase[region] = nil
+    region:Hide()
+    if region._bfxShown ~= nil then region._bfxShown = false end
+    region:SetAlpha(base)
+    if region._bfxA ~= nil then region._bfxA = base end
+end
+
+local function regionShown(region)
+    if isSecret(region) or type(region) ~= "table" or type(region.IsShown) ~= "function"
+        or type(region.CreateAnimationGroup) ~= "function" then
+        return false
+    end
+    local ok, shown = pcall(region.IsShown, region)
+    return ok and not isSecret(shown) and shown == true
+end
+
+function BarFX.FadeOut(region, duration)
+    if not regionShown(region) then return end
+    local g = fadeGroups[region]
+    if g and g:IsPlaying() then return end
+    local base = plainAlpha(region)
+    if base < CFG.ALPHA_CUTOFF then
+        region:Hide()
+        if region._bfxShown ~= nil then region._bfxShown = false end
+        return
+    end
+    if not g then
+        g = region:CreateAnimationGroup()
+        g._bfxRegion = region
+        g._bfxAlpha = g:CreateAnimation("Alpha")
+        g._bfxAlpha:SetToAlpha(0)
+        if type(g._bfxAlpha.SetSmoothing) == "function" then g._bfxAlpha:SetSmoothing("IN") end
+        if type(g.SetToFinalAlpha) == "function" then g:SetToFinalAlpha(true) end
+        if type(g.SetScript) == "function" then g:SetScript("OnFinished", fadeFinished) end
+        fadeGroups[region] = g
+    end
+    fadeBase[region] = base
+    g._bfxAlpha:SetFromAlpha(base)
+    g._bfxAlpha:SetDuration((not isSecret(duration) and type(duration) == "number" and duration > 0) and duration or 0.25)
+    g:Play()
+end
+
+function BarFX.CancelFade(region, hideNow)
+    if isSecret(region) or type(region) ~= "table" then return end
+    local g = fadeGroups[region]
+    if g then
+        if g:IsPlaying() then g:Stop() end
+        local base = fadeBase[region]
+        if base then
+            fadeBase[region] = nil
+            region:SetAlpha(base)
+            if region._bfxA ~= nil then region._bfxA = base end
+        end
+    end
+    if hideNow then
+        pcall(region.Hide, region)
+        if region._bfxShown ~= nil then region._bfxShown = false end
+    end
+end
+
+function BarFX.IsFading(region)
+    local g = not isSecret(region) and type(region) == "table" and fadeGroups[region] or nil
+    return g ~= nil and g:IsPlaying() == true
+end
+
+-- Pop-in: Scale fromScale (1.35) -> 1 and Alpha 0 -> the region's alpha over 0.18 s (cached group, restarts).
+local popGroups = setmetatable({}, { __mode = "k" })
+
+function BarFX.PopIn(region, fromScale)
+    if isSecret(region) or type(region) ~= "table" or type(region.CreateAnimationGroup) ~= "function" then return end
+    if isSecret(fromScale) or type(fromScale) ~= "number" or fromScale <= 0 then fromScale = 1.35 end
+    BarFX.CancelFade(region)
+    local g = popGroups[region]
+    if not g then
+        g = region:CreateAnimationGroup()
+        g._bfxScale = g:CreateAnimation("Scale")
+        g._bfxScale:SetDuration(0.18)
+        g._bfxScale:SetOrder(1)
+        if type(g._bfxScale.SetSmoothing) == "function" then g._bfxScale:SetSmoothing("OUT") end
+        g._bfxAlpha = alphaAnim(g, 0, 1, 0.18, 1, "OUT")
+        popGroups[region] = g
+    end
+    if g:IsPlaying() then g:Stop() end
+    if g._bfxFrom ~= fromScale then
+        g._bfxFrom = fromScale
+        local s = g._bfxScale
+        if type(s.SetScaleFrom) == "function" then
+            s:SetScaleFrom(fromScale, fromScale)
+            s:SetScaleTo(1, 1)
+        elseif type(s.SetScale) == "function" then
+            s:SetScale(1 / fromScale, 1 / fromScale)
+        end
+    end
+    g._bfxAlpha:SetToAlpha(plainAlpha(region))
+    g:Play()
+end
+
+---------------------------------------------------------------------------------------------
+-- 10. Glint sweep (Smooth Experience Bar's glass glint): a soft band crossing the span in ~0.9 s,
+--     smoothstep position, sin(pi*p) alpha. Secret/unknown width -> 0.4 s shimmer over the whole span.
+---------------------------------------------------------------------------------------------
+
+local GlintMT = {}
+GlintMT.__index = GlintMT
+
+function GlintMT:_hide()
+    self.playing = false
+    setShown(self.tex, false)
+    setShown(self.clip, false)
+end
+
+function GlintMT:SetColor(r, g, b)
+    self.r, self.g, self.b = plainRGB(r, g, b)
+end
+
+function GlintMT:Play(reverse)
+    if not safeShown(self.span) or not safeShown(self.parent) then return end
+    local w, h = plainSize(self.span)
+    local len = w and (self.vertical and h or w) or nil
+    self.reverse = reverse == true
+    self.t = 0
+    self._x = nil
+    local tex = self.tex
+    tex:ClearAllPoints()
+    if len and len >= 1 then
+        self.mode = "sweep"
+        local across = self.vertical and w or h
+        local band = max(10, min(40, across * 1.4))
+        self.band = band
+        if self.vertical then setSize(tex, across * 1.8 + 4, band) else setSize(tex, band, across * 1.8 + 4) end
+    else
+        self.mode = "shimmer"
+        tex:SetAllPoints(self.clip)
+        tex._bfxW, tex._bfxH = nil, nil
+    end
+    syncFrameLayer(self.clip, self.parent, self.levelOffset)
+    setAlpha(tex, 0)
+    setShown(self.clip, true)
+    self.playing = true
+    self:_step(0)
+    registerActive(self)
+end
+
+function GlintMT:Stop()
+    self:_hide()
+    unregisterActive(self)
+end
+
+function GlintMT:_step(dt)
+    if not self.playing then
+        self:_hide()
+        return false
+    end
+    if not safeShown(self.span) or not safeShown(self.parent) then
+        self:_hide()
+        return false
+    end
+    self.t = self.t + dt
+    local sweep = self.mode == "sweep"
+    local p = self.t / (sweep and self.duration or 0.4)
+    if p >= 1 then
+        self:_hide()
+        return false
+    end
+    local tex = self.tex
+    if sweep then
+        local w, h = plainSize(self.span)
+        local len = w and (self.vertical and h or w) or nil
+        if not len or len < 1 then
+            self:_hide()
+            return false
+        end
+        local band = self.band or 16
+        local x = -band * 0.5 + (len + band) * smoothstep(0, 1, p)
+        if self.reverse then x = len - x end
+        x = floor(x * 2 + 0.5) / 2
+        if self._x ~= x then
+            self._x = x
+            tex:ClearAllPoints()
+            if self.vertical then
+                tex:SetPoint("CENTER", self.clip, "BOTTOM", 0, x)
+            else
+                tex:SetPoint("CENTER", self.clip, "LEFT", x, 0)
+            end
+        end
+        setLook(tex, self.r, self.g, self.b, sin(pi * p) * self.alpha)
+    else
+        setLook(tex, self.r, self.g, self.b, sin(pi * p) * self.alpha * 0.55)
+    end
+    setShown(tex, true)
+    return true
+end
+
+-- opts: levelOffset (5), vertical, alpha (0.85), duration (0.9), texture (FX Glow), mask.
+function BarFX.CreateGlint(parent, spanTex, opts)
+    opts = opts or {}
+    local clip = createOverlayFrame("Frame", nil, parent)
+    clip:SetPoint("TOPLEFT", spanTex, "TOPLEFT", 0, 0)
+    clip:SetPoint("BOTTOMRIGHT", spanTex, "BOTTOMRIGHT", 0, 0)
+    if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
+    if BIT.OwnOverlays then BIT.OwnOverlays[clip] = true end
+    local off = opts.levelOffset or 5
+    syncFrameLayer(clip, parent, off)
+    setShown(clip, false)
+    local tex = clip:CreateTexture(nil, "OVERLAY", nil, 7)
+    tex:SetTexture(opts.texture or (FX_DIR .. "Glow"))
+    tex:SetBlendMode("ADD")
+    disableSnap(tex)
+    if opts.mask and type(tex.AddMaskTexture) == "function" then pcall(tex.AddMaskTexture, tex, opts.mask) end
+    setShown(tex, false)
+    return setmetatable({
+        clip = clip, tex = tex, parent = parent, span = spanTex, levelOffset = off,
+        vertical = opts.vertical == true, alpha = opts.alpha or 0.85, duration = opts.duration or 0.9,
+        r = 1, g = 1, b = 1, t = 0, playing = false, reverse = false,
+    }, GlintMT)
+end
+
+---------------------------------------------------------------------------------------------
+-- 11. Scrolling fill on a live bar: a REPEAT-tiled texture clipped to the span, texcoords scrolled by the
+--     shared driver (dirty-checked). Pauses while the span/parent is hidden or faded out.
+---------------------------------------------------------------------------------------------
+
+local ScrollMT = {}
+ScrollMT.__index = ScrollMT
+
+function ScrollMT:SetEnabled(on)
+    local want = on and true or false
+    if self.enabled == want then return end
+    self.enabled = want
+    if want then
+        registerActive(self)
+    else
+        setShown(self.clip, false)
+        unregisterActive(self)
+    end
+end
+
+function ScrollMT:SetColor(r, g, b, a)
+    r, g, b = plainRGB(r, g, b)
+    if isSecret(a) or type(a) ~= "number" then a = 1 end
+    self.alpha = a
+    setLook(self.tex, r, g, b, a)
+    if self.enabled and a >= CFG.ALPHA_CUTOFF then registerActive(self) end
+end
+
+function ScrollMT:SetTexture(path)
+    if not path or path == self.path then return end
+    self.path = path
+    self.tex:SetTexture(path, "REPEAT", "REPEAT")
+    self.tex._bfxL = nil -- re-apply texcoords next tick
+end
+
+function ScrollMT:SetSpeed(u, v)
+    if not isSecret(u) and type(u) == "number" then self.speedU = u end
+    if not isSecret(v) and type(v) == "number" then self.speedV = v end
+end
+
+function ScrollMT:SetEnergy(x)
+    if isSecret(x) or type(x) ~= "number" then return end
+    self.energy = x < 0 and 0 or (x > 1.5 and 1.5 or x)
+end
+
+function ScrollMT:AddEnergy(x)
+    if isSecret(x) or type(x) ~= "number" or x <= 0 then return end
+    self.energy = min(1.5, (self.energy or 0) + x)
+    self.energyDecay = true
+    if self.enabled then registerActive(self) end
+end
+
+function ScrollMT:SetHost(parent, layerHost, barHost, visibilityHost)
+    if parent and parent ~= self.parent and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+        if pcall(self.clip.SetParent, self.clip, parent) then self.parent = parent end
+    end
+    if layerHost ~= nil then self.layerHost = layerHost end
+    if visibilityHost ~= nil then self.visibilityHost = visibilityHost end
+    if barHost and barHost ~= self.barHost then
+        self.barHost = barHost
+        self.tex:ClearAllPoints()
+        self.tex:SetAllPoints(barHost)
+        self.tex._bfxL = nil
+    end
+end
+
+function ScrollMT:SetSpan(spanTex, barHost)
+    if spanTex and spanTex ~= self.span then
+        self.span = spanTex
+        self.clip:ClearAllPoints()
+        self.clip:SetAllPoints(spanTex)
+    end
+    if barHost and barHost ~= self.barHost then
+        self.barHost = barHost
+        self.tex:ClearAllPoints()
+        self.tex:SetAllPoints(barHost)
+        self.tex._bfxL = nil
+    end
+end
+
+function ScrollMT:SetMask(maskBar)
+    if maskBar == self._maskedBar then return end
+    self._maskedBar = maskBar
+    if BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.Apply) == "function" then
+        pcall(BIT.UI.BarMask.Apply, self.tex, maskBar, maskBar ~= nil)
+    end
+end
+
+function ScrollMT:_step(dt)
+    if not self.enabled then
+        setShown(self.clip, false)
+        return false
+    end
+    if (self.alpha or 1) < CFG.ALPHA_CUTOFF then
+        setShown(self.clip, false)
+        return false -- SetColor with a visible alpha wakes it
+    end
+    if not safeShown(self.parent) or not safeShown(self.span)
+        or (self.visibilityHost and not safeShown(self.visibilityHost)) then
+        setShown(self.clip, false)
+        return true
+    end
+    syncFrameLayer(self.clip, self.layerHost or self.parent, self.levelOffset)
+    if self.energyDecay and self.energy > 0 then
+        self.energy = max(0, self.energy - 0.8 * dt)
+    end
+    local su, sv = 2.5, 0.35
+    -- Read non-secret full barHost dimensions first so secret spanTex widths in combat never squish or swim!
+    local w, h = plainSize(self.barHost)
+    if not w then w, h = plainSize(self.span) end
+    if w then
+        su = max(1 / 64, floor(w / self.tile * 64 + 0.5) / 64)
+        sv = max(1 / 64, floor(h / self.tileH * 64 + 0.5) / 64)
+    end
+    local mult = 1 + 2 * self.energy
+    self.u = (self.u + self.speedU * mult * dt) % 1
+    self.v = (self.v + self.speedV * mult * dt) % 1
+    setCoords(self.tex, self.u, self.u + su, self.v, self.v + sv)
+    setShown(self.clip, true)
+    return true
+end
+
+-- opts: barHost (full StatusBar/Frame so tile scale never stretches or goes secret!), layerHost, visibilityHost,
+-- tile (64 px), tileH (= tile), speedU (0.12), speedV (0), levelOffset (1), blend ("BLEND"|"ADD"),
+-- mask (MaskTexture), maskBar (StatusBar for BIT.UI.BarMask), layer ("ARTWORK"), subLevel (2).
+function BarFX.AttachScroll(parent, spanTex, path, opts)
+    opts = opts or {}
+    local clip = createOverlayFrame("Frame", nil, parent)
+    clip:SetAllPoints(spanTex)
+    if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
+    if BIT.OwnOverlays then BIT.OwnOverlays[clip] = true end
+    local layerHost = opts.layerHost or parent
+    local barHost = opts.barHost
+    local off = opts.levelOffset or 1
+    syncFrameLayer(clip, layerHost, off)
+    setShown(clip, false)
+    local tex = clip:CreateTexture(nil, opts.layer or "ARTWORK", nil, opts.subLevel or 2)
+    tex:SetAllPoints(barHost or clip)
+    tex:SetTexture(path, "REPEAT", "REPEAT")
+    tex:SetBlendMode(opts.blend == "ADD" and "ADD" or "BLEND")
+    disableSnap(tex)
+    if opts.mask and type(tex.AddMaskTexture) == "function" then pcall(tex.AddMaskTexture, tex, opts.mask) end
+    local tile = (type(opts.tile) == "number" and opts.tile > 0) and opts.tile or 64
+    local obj = setmetatable({
+        clip = clip, tex = tex, parent = parent, layerHost = layerHost, barHost = barHost,
+        visibilityHost = opts.visibilityHost, span = spanTex, path = path, levelOffset = off,
+        tile = tile, tileH = (type(opts.tileH) == "number" and opts.tileH > 0) and opts.tileH or tile,
+        speedU = opts.speedU or 0.12, speedV = opts.speedV or 0,
+        energy = 0, energyDecay = false, u = random(), v = 0, alpha = 1, enabled = false,
+    }, ScrollMT)
+    if opts.maskBar then obj:SetMask(opts.maskBar) end
+    return obj
+end
+
+---------------------------------------------------------------------------------------------
+-- 12. Optional 1D spring-chain wavy liquid front (Target & Focus only, off by default).
+--     Spring-coupled horizontal slices + double-sine idle wobble + velocity-lit tips adapted
+--     from Smooth Animated Bars (Liquid.lua, MIT License, Copyright (c) 2026 Jordan).
+--     Anchor-only & combat-secret safe: never hides the underlying fill and never runs on plates.
+---------------------------------------------------------------------------------------------
+
+local WAVE_MAX_ROWS = 10
+local WAVE_MIN_ROWS = 6
+local WAVE_STEP = 1 / 120
+local WAVE_BASE_PAD = 3.5
+local WAVE_OUT_PAD = 8
+
+local WaveFrontMT = {}
+WaveFrontMT.__index = WaveFrontMT
+
+function WaveFrontMT:_layout()
+    local span = self.span
+    if not span then return end
+    local _, h = plainSize(self.heightHost)
+    if not h or h < 2 then _, h = plainSize(self.barHost) end
+    if not h or h < 2 then h = 18 end
+    local n = max(WAVE_MIN_ROWS, min(WAVE_MAX_ROWS, floor(h / 1.7 + 0.5)))
+    local rev = self.reverse == true
+    if self._laySpan == span and self._layH == h and self._layN == n and self._layRev == rev then return end
+    self._laySpan, self._layH, self._layN, self._layRev = span, h, n, rev
+    self.n = n
+
+    -- Trailing edge is clamped to spanTex's trailing edge so a tiny sliver (< WAVE_BASE_PAD) never leaks backward.
+    local clip = self.clip
+    clip:ClearAllPoints()
+    if rev then
+        clip:SetPoint("TOPLEFT", span, "TOPLEFT", -WAVE_OUT_PAD, 0)
+        clip:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT", 0, 0)
+    else
+        clip:SetPoint("TOPLEFT", span, "TOPLEFT", 0, 0)
+        clip:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT", WAVE_OUT_PAD, 0)
+    end
+
+    local sliceH = h / n
+    self.sliceH = sliceH
+    for i = 1, WAVE_MAX_ROWS do
+        local row, tip = self.rows[i], self.tips[i]
+        row:ClearAllPoints()
+        tip:ClearAllPoints()
+        if i <= n then
+            local yTop = (i - 1) * sliceH
+            local sh = (i < n) and (sliceH + 0.35) or (h - yTop)
+            row._sh = sh
+            if rev then
+                row:SetPoint("TOPRIGHT", span, "TOPLEFT", WAVE_BASE_PAD, -yTop)
+                tip:SetPoint("CENTER", row, "LEFT", 0.5, 0)
+            else
+                row:SetPoint("TOPLEFT", span, "TOPRIGHT", -WAVE_BASE_PAD, -yTop)
+                tip:SetPoint("CENTER", row, "RIGHT", -0.5, 0)
+            end
+            row._bfxW, row._bfxH = nil, nil
+            setSize(row, WAVE_BASE_PAD, sh)
+            setSize(tip, 5, sh + 0.8)
+        else
+            setShown(row, false)
+            setShown(tip, false)
+        end
+    end
+end
+
+function WaveFrontMT:SetReverse(reverse)
+    reverse = reverse == true
+    if self.reverse == reverse then return end
+    self.reverse = reverse
+    self._layRev = nil
+    if self.enabled then self:_layout() end
+end
+
+function WaveFrontMT:SetHost(parent, layerHost, barHost, heightHost)
+    if parent and parent ~= self.parent and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
+        if pcall(self.clip.SetParent, self.clip, parent) then self.parent = parent end
+    end
+    if layerHost ~= nil then self.layerHost = layerHost end
+    if barHost ~= nil then self.barHost = barHost end
+    if heightHost ~= nil then self.heightHost = heightHost end
+end
+
+function WaveFrontMT:SetSpan(spanTex)
+    if spanTex and spanTex ~= self.span then
+        self.span = spanTex
+        self._laySpan = nil
+        if self.enabled then self:_layout() end
+    end
+end
+
+function WaveFrontMT:SetMask(maskBar)
+    if maskBar == self._maskedBar then return end
+    self._maskedBar = maskBar
+    if BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.Apply) == "function" then
+        local on = maskBar ~= nil
+        for i = 1, WAVE_MAX_ROWS do
+            pcall(BIT.UI.BarMask.Apply, self.rows[i], maskBar, on)
+            pcall(BIT.UI.BarMask.Apply, self.tips[i], maskBar, on)
+        end
+    end
+end
+
+function WaveFrontMT:SetColor(r, g, b, a)
+    r, g, b = plainRGB(r, g, b)
+    if isSecret(a) or type(a) ~= "number" then a = 0.9 end
+    self.r, self.g, self.b, self.alpha = r, g, b, a
+    local tr, tg, tb = r * 0.42 + 0.58, g * 0.42 + 0.58, b * 0.42 + 0.58
+    for i = 1, WAVE_MAX_ROWS do
+        setLook(self.rows[i], r, g, b, a)
+        local tip = self.tips[i]
+        if tip._bfxR ~= tr or tip._bfxG ~= tg or tip._bfxB ~= tb then
+            tip._bfxR, tip._bfxG, tip._bfxB = tr, tg, tb
+            tip:SetVertexColor(tr, tg, tb, tip._bfxA or 0.35)
+        end
+    end
+    if self.enabled and a >= CFG.ALPHA_CUTOFF then registerActive(self) end
+end
+
+function WaveFrontMT:Ripple(intensity)
+    if isSecret(intensity) or type(intensity) ~= "number" then intensity = 0.5 end
+    if intensity < 0.05 then intensity = 0.05 elseif intensity > 1.5 then intensity = 1.5 end
+    local n = self.n or 8
+    local centre = random(1, n)
+    local kick = 28 + 105 * intensity
+    local sign = (random(0, 1) == 0) and 1 or -0.75
+    for i = 1, n do
+        local d = (i - centre) / n
+        self.vel[i] = (self.vel[i] or 0) + sign * kick * exp(-d * d * 8)
+    end
+    if self.enabled then registerActive(self) end
+end
+
+function WaveFrontMT:Splash(intensity)
+    if isSecret(intensity) or type(intensity) ~= "number" then intensity = 0.7 end
+    self.energy = min(1.5, (self.energy or 0) + 0.5 * intensity)
+    self:Ripple(intensity)
+end
+
+function WaveFrontMT:SetEnabled(on)
+    local want = on and true or false
+    if self.enabled == want then return end
+    self.enabled = want
+    if want then
+        self:_layout()
+        registerActive(self)
+    else
+        for i = 1, WAVE_MAX_ROWS do
+            self.pos[i], self.vel[i] = 0, 0
+            setShown(self.rows[i], false)
+            setShown(self.tips[i], false)
+        end
+        self.energy, self.acc = 0, 0
+        setShown(self.clip, false)
+        unregisterActive(self)
+    end
+end
+
+function WaveFrontMT:_step(dt)
+    if not self.enabled or (self.alpha or 0) < CFG.ALPHA_CUTOFF then
+        setShown(self.clip, false)
+        return false
+    end
+    if not safeShown(self.parent) or not safeShown(self.span) then
+        setShown(self.clip, false)
+        return true
+    end
+    self:_layout()
+    syncFrameLayer(self.clip, self.layerHost or self.parent, self.levelOffset)
+
+    self.t = self.t + dt
+    local energy = self.energy
+    if energy > 0 then
+        energy = max(0, energy - 0.8 * dt)
+        self.energy = energy
+    end
+
+    -- 1D coupled spring chain at fixed 1/120 s steps (single pass, zero allocations).
+    local n, pos, vel = self.n, self.pos, self.vel
+    local k, d, c, limit = 90, 3.6, 880, 5.2
+    local acc = min(self.acc + dt, WAVE_STEP * 12)
+    while acc >= WAVE_STEP do
+        acc = acc - WAVE_STEP
+        local q = pos[1]
+        local qa = q
+        for i = 1, n do
+            local qb = i < n and pos[i + 1] or q
+            local v = vel[i] + (-k * q - d * vel[i] + c * (qa + qb - 2 * q)) * WAVE_STEP
+            local p = pos[i] + v * WAVE_STEP
+            if p > limit then p, v = limit, 0 elseif p < -limit then p, v = -limit, 0 end
+            pos[i], vel[i] = p, v
+            qa, q = q, qb
+        end
+    end
+    self.acc = acc
+
+    local t = self.t
+    local wobble = 0.85 * (0.55 + 0.85 * min(1, energy))
+    local baseTipA = (0.24 + 0.45 * min(1, energy)) * min(1, self.alpha + 0.15)
+    for i = 1, n do
+        local row, tip = self.rows[i], self.tips[i]
+        local off = pos[i] + wobble * (sin(t * 2.3 + i * 0.6) + 0.5 * sin(t * 3.7 - i * 1.1))
+        local rw = WAVE_BASE_PAD + off
+        if rw < 0.5 then rw = 0.5 end
+        rw = floor(rw * 4 + 0.5) / 4
+        setSize(row, rw, row._sh or self.sliceH)
+        setShown(row, true)
+        local v = abs(vel[i])
+        local ta = min(1, baseTipA + v * 0.01)
+        setAlpha(tip, ta)
+        setShown(tip, true)
+    end
+    setShown(self.clip, true)
+    return true
+end
+
+-- opts: barHost, heightHost, layerHost, levelOffset (2), reverse, maskBar.
+function BarFX.AttachWaveFront(parent, spanTex, opts)
+    opts = opts or {}
+    local clip = createOverlayFrame("Frame", nil, parent)
+    if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
+    if BIT.OwnOverlays then BIT.OwnOverlays[clip] = true end
+    local layerHost = opts.layerHost or parent
+    local off = opts.levelOffset or 2
+    syncFrameLayer(clip, layerHost, off)
+    setShown(clip, false)
+
+    local rows, tips, pos, vel = {}, {}, {}, {}
+    for i = 1, WAVE_MAX_ROWS do
+        pos[i], vel[i] = 0, 0
+        local row = clip:CreateTexture(nil, "ARTWORK", nil, 4)
+        row:SetTexture(WHITE)
+        disableSnap(row)
+        setShown(row, false)
+        rows[i] = row
+
+        local tip = clip:CreateTexture(nil, "OVERLAY", nil, 6)
+        tip:SetTexture(FX_DIR .. "Rim")
+        tip:SetBlendMode("ADD")
+        disableSnap(tip)
+        setShown(tip, false)
+        tips[i] = tip
+    end
+
+    local obj = setmetatable({
+        clip = clip, parent = parent, layerHost = layerHost,
+        barHost = opts.barHost, heightHost = opts.heightHost, span = spanTex,
+        levelOffset = off, reverse = opts.reverse == true,
+        rows = rows, tips = tips, pos = pos, vel = vel,
+        n = 8, sliceH = 2, t = random() * 6.28, acc = 0, energy = 0,
+        r = 1, g = 0.25, b = 0.25, alpha = 0.9, enabled = false,
+    }, WaveFrontMT)
+    if opts.maskBar then obj:SetMask(opts.maskBar) end
+    return obj
 end

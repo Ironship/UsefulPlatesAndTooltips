@@ -1,7 +1,13 @@
 Visual FX concepts, animation optimization patterns, secret-safe bar text
-mirroring (Core/TextOverlay.lua), and the glassy bubble sprite formula in
+mirroring (Core/TextOverlay.lua), the 1D spring-chain wave front
+(BarFX.AttachWaveFront), and the glassy bubble sprite formula in
 Core/BarFX.lua and tools/make_fx_textures.py are adapted from
-Smooth Animated Bars (https://github.com/Jordanburch101/smooth-animated-bars):
+Smooth Animated Bars (https://github.com/Jordanburch101/smooth-animated-bars).
+
+The critically damped spring (BarFX.Spring), the hold-then-chase motion and the
+glass glint sweep (BarFX.CreateGlint) in Core/BarFX.lua are adapted from
+Smooth Experience Bar by the same author, published under the MIT License
+(as stated on its CurseForge page). Both are covered by the notice below.
 
 MIT License
 

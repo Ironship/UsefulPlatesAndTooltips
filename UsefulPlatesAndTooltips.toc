@@ -5,7 +5,7 @@
 ## Notes-ruRU: Информация для WoW: Forever: урон заклинаний, периодический урон, лечение, щиты, дальность, серии приемов, сравнение характеристик и числа на панелях действий. /upt
 ## Author: Ironship
 ## Version: 0.9.175-beta.1
-## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUIBags, PadBag, PadBank, AutoBar
+## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUIBags, PadBag, PadBank, AutoBar, SmoothAnimatedBars
 ## SavedVariables: UsefulPlatesAndTooltipsDB, UsefulPlatesAndTooltips_SpellDamageInfoDB, UsefulPlatesAndTooltips_DoTInfoDB, UsefulPlatesAndTooltips_ResourceDingDB
 
 Core\Init.lua
@@ -50,6 +50,7 @@ Core\LookRows.lua
 Core\Frames.lua
 Core\Preview.lua
 Core\BarFX.lua
+Core\Integrations\SmoothAnimatedBarsCompat.lua
 Core\TextOverlay.lua
 Core\Presets.lua
 

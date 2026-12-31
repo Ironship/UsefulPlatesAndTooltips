@@ -35,12 +35,25 @@ local focusLook = setmetatable({}, { __index = function(_, key)
     return ns.db[key]
 end })
 
+local function fxTexPath(id)
+    if ns._fxTexPath then return ns._fxTexPath(id) end
+    if type(id) ~= "string" or id:sub(1, 3) ~= "fx_" then return nil end
+    local entry = (BIT.Looks and BIT.Looks.Texture and BIT.Looks.Texture(id))
+        or (ns.lists and ns.lists.fills and ns.findById and ns.findById(ns.lists.fills, id))
+    if entry and entry.id == id and entry.path then return entry.path end
+    return "Interface\\AddOns\\" .. (ADDON_NAME or "UsefulPlatesAndTooltips") .. "\\Core\\Textures\\Fill\\Fill_" .. id
+end
+
 local function hide()
     if widgets then
         if BIT.TextOverlay and lastBar then BIT.TextOverlay.Release(lastBar, "dot_focus") end
         if widgets.particlesFx then
             if widgets.particlesFx.Stop then widgets.particlesFx:Stop() else widgets.particlesFx:SetEnabled(false) end
         end
+        if widgets.focusScroll then widgets.focusScroll:SetEnabled(false) end
+        if widgets.waveFront then widgets.waveFront:SetEnabled(false) end
+        widgets._focusLastTotal = 0
+        widgets._focusLastScale = nil
         ns.barMarker.hide(widgets)
     end
 end
@@ -58,22 +71,19 @@ local function syncFocusBarFX(w, bar, entries, total, maxHealth)
         end
     end
     if not BIT.BarFX then return end
-    local wantPart = active and db.particlesFx == true
-    if not wantPart then
+    local span = w.span or w.marker:GetStatusBarTexture()
+    if not span then
+        if w.focusScroll then w.focusScroll:SetEnabled(false) end
+        if w.waveFront then w.waveFront:SetEnabled(false) end
         if w.particlesFx then w.particlesFx:SetEnabled(false) end
         return
     end
-    local span = w.marker:GetStatusBarTexture()
-    if not span then return end
-    local vert, rev = BIT.BarFX.BarAxis(w.marker)
-    local dir = BIT.BarFX.Direction(vert, rev)
     local lead = entries and entries[1] or nil
     if entries then
         for i = 1, #entries do
             if entries[i].school == 1 then lead = entries[i] break end
         end
     end
-    local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
     local pr, pg, pb = 1, 0.2, 0.2
     if db.plateDotColors ~= "single" and lead and type(ns.dotColor) == "function" then
         local lc = ns.dotColor(lead, db.plateDotColors)
@@ -81,14 +91,139 @@ local function syncFocusBarFX(w, bar, entries, total, maxHealth)
     elseif type(ns.colorOf) == "function" then
         pr, pg, pb = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
     end
-    if not w.particlesFx then
-        -- Sits at w.marker (+10) + 5 = +15, strictly above cueLayer (+14) and below iconWindow (+16).
-        w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = bar, visibilityHost = bar, anchorTex = span, direction = dir, poolSize = 10, levelOffset = 5 })
+    local reduced = BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()
+    local scrollPath = active and w.clip and BIT.BarFX.AttachScroll
+        and not reduced
+        and fxTexPath(db.plateFillTexture) or nil
+    local wantWave = active and w.clip and not reduced and db.wavyFront == true
+        and BIT.BarFX.AttachWaveFront ~= nil and total ~= nil and total > 0
+    if wantWave then
+        local maxSeg = w.segments and #w.segments or 8
+        local edgeEntry = entries and entries[math.min(#entries, maxSeg)] or lead
+        local wr, wg, wb = pr, pg, pb
+        if db.plateDotColors ~= "single" and edgeEntry and type(ns.dotColor) == "function" then
+            local ec = ns.dotColor(edgeEntry, db.plateDotColors)
+            wr, wg, wb = ec[1], ec[2], ec[3]
+        end
+        if not w.waveFront then
+            w.waveFront = BIT.BarFX.AttachWaveFront(w.clip, span, {
+                layerHost = w.clip,
+                barHost = bar,
+                heightHost = w.marker,
+                maskBar = bar,
+                levelOffset = 2,
+                reverse = w.reverse == true,
+            })
+        else
+            w.waveFront:SetHost(w.clip, w.clip, bar, w.marker)
+            w.waveFront:SetSpan(span)
+            w.waveFront:SetMask(bar)
+            w.waveFront:SetReverse(w.reverse == true)
+        end
+        w.waveFront:SetColor(wr, wg, wb, (db.plateFillOpacity or 85) / 100)
+        w.waveFront:SetEnabled(true)
+    elseif w.waveFront then
+        w.waveFront:SetEnabled(false)
     end
-    w.particlesFx:SetHost(w.marker, nil, bar, bar)
-    w.particlesFx:SetAnchor(span, dir)
-    w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
-    w.particlesFx:SetEnabled(true)
+    if scrollPath then
+        if not w.focusScroll then
+            w.focusScroll = BIT.BarFX.AttachScroll(w.clip, span, scrollPath, {
+                layerHost = w.clip,
+                barHost = bar,
+                maskBar = bar,
+                visibilityHost = bar,
+                levelOffset = 1,
+                blend = "ADD",
+                speedU = 0.09,
+                speedV = 0.02,
+            })
+        else
+            w.focusScroll:SetHost(w.clip, w.clip, bar, bar)
+            w.focusScroll:SetSpan(span, bar)
+            w.focusScroll:SetMask(bar)
+            w.focusScroll:SetTexture(scrollPath)
+        end
+        w.focusScroll:SetSpeed(w.reverse and -0.09 or 0.09, 0.02)
+        w.focusScroll:SetColor(pr, pg, pb, 0.28 * ((db.plateFillOpacity or 85) / 100))
+        w.focusScroll:SetEnabled(true)
+    elseif w.focusScroll then
+        w.focusScroll:SetEnabled(false)
+    end
+    local wantPart = active and db.particlesFx == true
+    if wantPart then
+        local vert, rev = BIT.BarFX.BarAxis(w.marker)
+        local dir = BIT.BarFX.Direction(vert, rev)
+        local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
+        if not w.particlesFx then
+            -- Sits at w.marker (+10) + 5 = +15, strictly above cueLayer (+14) and below iconWindow (+16).
+            w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = bar, visibilityHost = bar, anchorTex = span, direction = dir, poolSize = 10, levelOffset = 5, priority = 3 })
+        end
+        if w.particlesFx.SetPriority then w.particlesFx:SetPriority(3) end
+        w.particlesFx:SetHost(w.marker, nil, bar, bar)
+        w.particlesFx:SetAnchor(span, dir)
+        w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
+        w.particlesFx:SetEnabled(true)
+    elseif w.particlesFx then
+        w.particlesFx:SetEnabled(false)
+    end
+    local prevTotal = w._focusLastTotal or 0
+    local prevScale = w._focusLastScale
+    local curScale = w.animScale
+    w._focusLastTotal = active and (total or 0) or 0
+    w._focusLastScale = active and curScale or nil
+    if active and db.flashOnApply ~= false and total and total > 0
+        and (prevTotal <= 0 or (prevScale == curScale and total > prevTotal + 1.5)) then
+        local fr, fg, fb = pr, pg, pb
+        if db.plateDotColors ~= "single" and entries and #entries > 0 and type(ns.dotColor) == "function" then
+            local newest = entries[1]
+            for i = 2, #entries do
+                if (entries[i].appliedAt or 0) >= (newest.appliedAt or 0) then newest = entries[i] end
+            end
+            local c = ns.dotColor(newest, db.plateDotColors)
+            fr, fg, fb = c[1], c[2], c[3]
+        end
+        if ns.flashPlate then
+            ns.flashPlate(w, fr, fg, fb)
+        else
+            local layer = w.cueLayer or w.clip
+            if w.clip and BIT.BarFX.CreateSpanPunch then
+                if not w.punch then
+                    w.punch = BIT.BarFX.CreateSpanPunch(w.clip, span, { layerHost = layer, levelOffset = 1, reverse = w.reverse == true })
+                end
+                w.punch:SetReverse(w.reverse == true)
+                w.punch:Play(fr, fg, fb)
+            end
+            if w.clip and BIT.BarFX.CreateGlint then
+                if not w.glint then
+                    w.glint = BIT.BarFX.CreateGlint(layer, span, { layerHost = layer, levelOffset = 1, duration = 0.85 })
+                end
+                w.glint:SetColor(fr * 0.35 + 0.65, fg * 0.35 + 0.65, fb * 0.35 + 0.65)
+                w.glint:Play(w.reverse == true)
+            end
+            if w.particlesFx and w.particlesFx.enabled then w.particlesFx:Burst(5, 0.95) end
+        end
+        if w.focusScroll and w.focusScroll.enabled then w.focusScroll:AddEnergy(0.7) end
+        if w.waveFront and w.waveFront.enabled then w.waveFront:Splash(0.85) end
+    end
+end
+
+function ns._onFocusCombatFX(isCrit, school)
+    if not widgets or widgets.hidden or not BIT.BarFX then return end
+    if widgets.focusScroll and widgets.focusScroll.enabled then
+        widgets.focusScroll:AddEnergy(isCrit and 0.9 or 0.6)
+    end
+    if widgets.waveFront and widgets.waveFront.enabled then
+        widgets.waveFront:Splash(isCrit and 1.0 or 0.45)
+    end
+    local key = BIT.BarFX.SchoolKey and BIT.BarFX.SchoolKey(school, false) or nil
+    local part = widgets.particlesFx and widgets.particlesFx.enabled and widgets.particlesFx or nil
+    if part and key ~= nil and part.styleKey == key then
+        if isCrit then
+            if key == "bleed" then part:TriggerCrit() else part:Burst(4, 1.15) end
+        else
+            part:Burst(2, 0.7)
+        end
+    end
 end
 
 local function shown(bar)
@@ -228,6 +363,16 @@ local function refresh()
         return hide()
     end
     syncFocusBarFX(widgets, bar, entries, total, maxHP)
+end
+
+function ns.refreshFocus()
+    if not ns.off then pcall(refresh) end
+end
+
+if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+    BIT.Style.Subscribe("*", function()
+        if not ns.off then pcall(refresh) end
+    end)
 end
 
 local driver = CreateFrame("Frame")

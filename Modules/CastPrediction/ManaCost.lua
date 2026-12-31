@@ -119,11 +119,25 @@ local function build(host)
   return overlay
 end
 
-local function hide()
-  if overlay then overlay.clip:Hide() end
+local function sabDrawsManaCost(host)
+  return BIT.SABCompat ~= nil and type(BIT.SABCompat.Draws) == "function"
+    and BIT.SABCompat.Draws("manaCost", "player", host) == true
 end
 
-local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn)
+local function hide(immediate)
+  if not overlay then return end
+  if not immediate and BIT.BarFX and type(BIT.BarFX.FadeOut) == "function"
+    and read(overlay.clip.IsShown, overlay.clip) == true then
+    BIT.BarFX.FadeOut(overlay.clip, 0.22)
+    return
+  end
+  if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then
+    BIT.BarFX.CancelFade(overlay.clip)
+  end
+  overlay.clip:Hide()
+end
+
+local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn, wasShown)
   topIn, botIn = topIn or 0, botIn or 0
   if o.geoFill ~= fill or o.geoOrient ~= orient or o.geoHostRev ~= hostRev
     or o.geoSegRev ~= segRev or o.geoSpan ~= spanSize or o.geoTop ~= topIn or o.geoBot ~= botIn then
@@ -147,7 +161,17 @@ local function applyOverlay(o, fill, orient, hostRev, segRev, spanSize, cost, to
     end
   end
   o.bar:SetMinMaxValues(0, UnitPowerMax("player", MANA))
-  o.bar:SetValue(cost)
+  local interp = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+  if not wasShown then
+    local imm = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate
+    if imm ~= nil then o.bar:SetValue(0, imm) else o.bar:SetValue(0) end
+    o.clip:Show()
+  end
+  if interp ~= nil then
+    o.bar:SetValue(cost, interp)
+  else
+    o.bar:SetValue(cost)
+  end
 end
 
 local function show(cost)
@@ -155,6 +179,7 @@ local function show(cost)
   if powerType ~= nil and powerType ~= MANA then return hide() end
   local host = playerManaBar()
   if not host then return hide() end
+  if sabDrawsManaCost(host) then return hide(true) end
   local o = build(host)
   if not o then return hide() end
   local fill = read(host.GetStatusBarTexture, host)
@@ -174,8 +199,11 @@ local function show(cost)
   if orient ~= "VERTICAL" and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
     topIn, botIn = BIT.UI.BarMask.UnmaskedInset(host)
   end
-  local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn)
-  if ok then o.clip:Show() else hide() end
+  local wasFading = BIT.BarFX and type(BIT.BarFX.IsFading) == "function" and BIT.BarFX.IsFading(o.clip) or false
+  local wasShown = (read(o.clip.IsShown, o.clip) == true) and not wasFading
+  if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(o.clip) end
+  local ok = pcall(applyOverlay, o, fill, orient, hostRev, segRev, spanSize, cost, topIn, botIn, wasShown)
+  if ok then o.clip:Show() else hide(true) end
 end
 
 -- The spell on the cast bar, when the event's own spell id is withheld.
@@ -209,7 +237,7 @@ frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
       if host then build(host) elseif not overlay then createOverlay(UIParent) end
     end
     shownCast = nil
-    return hide()
+    return hide(true)
   end
   if type(castGUID) ~= "string" or isSecret(castGUID) then castGUID = nil end
   if event ~= "UNIT_SPELLCAST_START" then
@@ -225,9 +253,26 @@ frame:SetScript("OnEvent", function(_, event, _, castGUID, spellID)
     shownCast = nil
     return hide()
   end
+  if sabDrawsManaCost() then
+    shownCast = nil
+    return hide(true)
+  end
   shownCast = castGUID
-  if not enabled() then return hide() end
+  if not enabled() then return hide(true) end
   if type(spellID) ~= "number" or isSecret(spellID) then spellID = castingSpellID() end
   local cost = spellID and manaCost(spellID)
   if cost then show(cost) else hide() end
 end)
+
+if BIT.SABCompat and type(BIT.SABCompat.OnChange) == "function" then
+  BIT.SABCompat.OnChange(function()
+    if sabDrawsManaCost() then
+      shownCast = nil
+      hide(true)
+    elseif enabled() then
+      local spellID = castingSpellID()
+      local cost = spellID and manaCost(spellID)
+      if cost then show(cost) end
+    end
+  end)
+end

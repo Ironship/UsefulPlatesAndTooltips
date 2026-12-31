@@ -160,11 +160,19 @@ local function hasNativeSmooth()
     return BIT.HasSmoothBarInterpolation and BIT.HasSmoothBarInterpolation() or false
 end
 
-local function hideLayer(layer)
+local function hideLayer(layer, canFade)
     if not layer then return end
+    if layer.scrollFx then layer.scrollFx:SetEnabled(false) end
     if layer.barShown then
         layer.barShown = false
+        if canFade and BIT.BarFX and type(BIT.BarFX.FadeOut) == "function" then
+            BIT.BarFX.FadeOut(layer.clip, 0.22)
+            return
+        end
         pcall(setBarValue, layer.bar, 0, true)
+    end
+    if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then
+        BIT.BarFX.CancelFade(layer.clip)
     end
     pcall(layer.clip.Hide, layer.clip)
 end
@@ -172,23 +180,43 @@ end
 local function hideOverlay(o)
     if not o then return end
     if o.healthBar then pendingSmooth[o.healthBar] = nil end
-    if not o.shown then return end
+    local canFade = not o.sample and not o.isPlate and not o.snap
+        and BIT.BarFX ~= nil and type(BIT.BarFX.FadeOut) == "function"
+    if not o.shown then
+        o.snap = false
+        if not canFade and BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then
+            BIT.BarFX.CancelFade(o.clip, true)
+            if o.others then BIT.BarFX.CancelFade(o.others.clip, true) end
+            if o.hot then BIT.BarFX.CancelFade(o.hot.clip, true) end
+            if o.overDirect then BIT.BarFX.CancelFade(o.overDirect.clip, true) end
+            if o.overHot then BIT.BarFX.CancelFade(o.overHot.clip, true) end
+        end
+        return
+    end
+    local ownWasBarShown = o.barShown
     o.shown = false
     o.barShown = false
     o.hadHot = false
     o.fxHadHot = false
+    o.snap = false
     o.labelShown = false
     o.lblPlainAmt = nil
-    pcall(setBarValue, o.bar, 0, true)
-    pcall(o.clip.Hide, o.clip)
-    hideLayer(o.others)
-    hideLayer(o.hot)
-    hideLayer(o.overDirect)
-    hideLayer(o.overHot)
+    if o.scrollFx then o.scrollFx:SetEnabled(false) end
+    if canFade and ownWasBarShown then
+        BIT.BarFX.FadeOut(o.clip, 0.22)
+    else
+        if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(o.clip) end
+        pcall(setBarValue, o.bar, 0, true)
+        pcall(o.clip.Hide, o.clip)
+    end
+    hideLayer(o.others, canFade)
+    hideLayer(o.hot, canFade)
+    hideLayer(o.overDirect, canFade)
+    hideLayer(o.overHot, canFade)
     if o.labelHost then pcall(o.labelHost.Hide, o.labelHost) end
     if BIT.TextOverlay and o.healthBar then BIT.TextOverlay.Release(o.healthBar, "heal") end
     if o.particlesFx then
-        if o.particlesFx.Stop then o.particlesFx:Stop() else o.particlesFx:SetEnabled(false) end
+        if not canFade and o.particlesFx.Stop then o.particlesFx:Stop() else o.particlesFx:SetEnabled(false) end
     end
 end
 
@@ -667,12 +695,13 @@ end
 local function setLayer(layer, maxHealth, value, immediate, ownerOverlay)
     if not layer then return end
     if value == nil or (not isSecret(value) and (type(value) ~= "number" or value <= 0)) then
-        if layer.barShown then
-            layer.barShown = false
-            pcall(setBarValue, layer.bar, 0, true)
-        end
-        layer.clip:Hide()
+        local canFade = not immediate and ownerOverlay ~= nil
+            and not ownerOverlay.sample and not ownerOverlay.isPlate and not ownerOverlay.snap
+        hideLayer(layer, canFade)
         return
+    end
+    if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then
+        BIT.BarFX.CancelFade(layer.clip)
     end
     layer.bar:SetMinMaxValues(0, maxHealth)
     -- WoW's C++ StatusBar snaps when SetValue(..., ExponentialEaseOut) runs on a hidden frame.
@@ -845,6 +874,8 @@ local function applyHealBar(o, healthBar, maxHealth, incoming, plainZero, everyo
     -- Keep the direct band empty while only the other bands carry healing.
     if plainZero then
         o.barShown = false
+        if o.scrollFx then o.scrollFx:SetEnabled(false) end
+        if BIT.BarFX and type(BIT.BarFX.CancelFade) == "function" then BIT.BarFX.CancelFade(o.clip) end
         o.bar:SetMinMaxValues(0, maxHealth)
         setBarValue(o.bar, 0, true)
         o.bar:Show()
@@ -871,13 +902,48 @@ end
 -- Lightweight particles on primary unit frames, party/raid frames & nameplates.
 local PRIMARY_FX_UNITS = { player = true, target = true, focus = true }
 
+local function syncHealBandScroll(layer, healthBar, active, colorId, opacityPct, textureId, reversed)
+    if not layer then return end
+    if not active then
+        if layer.scrollFx then layer.scrollFx:SetEnabled(false) end
+        return
+    end
+    local spanTex = layer.bar and layer.bar:GetStatusBarTexture() or nil
+    if not spanTex or type(BIT.BarFX.AttachScroll) ~= "function" then
+        if layer.scrollFx then layer.scrollFx:SetEnabled(false) end
+        return
+    end
+    local r, g, b, a = colorOf(colorId, opacityPct)
+    local path, _, raw = resolveTextureEntry(textureId)
+    if raw then r, g, b = 1, 1, 1 end
+    local speedU = reversed and -0.08 or 0.08
+    if not layer.scrollFx then
+        local okS, sc = pcall(BIT.BarFX.AttachScroll, layer.clip, spanTex, path, {
+            layerHost = layer.bar, barHost = healthBar, maskBar = healthBar,
+            blend = "ADD", speedU = speedU, speedV = 0.02, levelOffset = 1,
+        })
+        if okS then layer.scrollFx = sc end
+    end
+    local sc = layer.scrollFx
+    if sc then
+        sc:SetHost(layer.clip, layer.bar, healthBar)
+        sc:SetSpan(spanTex, healthBar)
+        sc:SetMask(healthBar)
+        sc:SetTexture(path)
+        sc:SetSpeed(speedU, 0.02)
+        sc:SetColor(r, g, b, a * 0.32)
+        sc:SetEnabled(true)
+    end
+end
+
 function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainDirect)
     if not settings then return end
     local isPlate = o.isPlate == true and not o.sample
     local isGroup = not o.sample and not isPlate and type(o.unit) == "string"
         and (o.unit:match("^party%d+$") ~= nil or o.unit:match("^raid%d+$") ~= nil or (o.compact == true and o.unit == "player"))
     local capped = isPlate or isGroup
-    local allow = o.sample or capped or (type(o.unit) == "string" and PRIMARY_FX_UNITS[o.unit] == true)
+    local isPrimary = not o.sample and not capped and type(o.unit) == "string" and PRIMARY_FX_UNITS[o.unit] == true
+    local allow = o.sample or capped or isPrimary
     local overLayer = (o.overReady and settings.overheal == true)
         and ((o.overHot and o.overHot.barShown and o.overHot)
             or (o.overDirect and o.overDirect.barShown and o.overDirect)) or nil
@@ -900,6 +966,14 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
         end
     end
     if not BIT.BarFX then return end
+    local canScroll = isPrimary and not o.vertical and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+    local wantDirectScroll = canScroll and hasDirect and type(settings.fillTexture) == "string" and settings.fillTexture:sub(1, 3) == "fx_"
+    local wantHotScroll = canScroll and hasHot and type(settings.hotTexture) == "string" and settings.hotTexture:sub(1, 3) == "fx_"
+    syncHealBandScroll(o, healthBar, wantDirectScroll, settings.fillColor, settings.fillOpacity, settings.fillTexture, o.reversed == true)
+    syncHealBandScroll(o.hot, healthBar, wantHotScroll, settings.hotColor, settings.hotOpacity, settings.hotTexture, o.reversed == true)
+    if hasHot and not o.fxHadHot and o.hot and o.hot.scrollFx and o.hot.scrollFx.enabled then
+        o.hot.scrollFx:AddEnergy(0.4)
+    end
     -- Particles mean your healing is landing (an active HoT/bandage/food ticking, or a direct heal cast of yours);
     -- never for resting HP, secret-zero placeholders, or other healers' share alone.
     local wantPart = allow and settings.particlesFx == true and (hasHot or hasPlainDirect)
@@ -918,10 +992,11 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
     local dir = BIT.BarFX.Direction(o.vertical == true, o.reversed == true)
     local partParent = isPlate and (o.parent or healthBar) or o.fxHost or healthBar
     local partLayerHost = isPlate and (o.hot and o.hot.bar or o.bar) or healthBar
+    local priority = isPlate and 1 or (isGroup and 2 or 3)
     if not o.particlesFx then
         -- Unclipped non-protected host (o.fxHost / plate widget host): labelHost hides when Show a number is off.
         -- Plate: o.hot.bar (+22) + 7 = +29 (above overheal +26, below labelHost +31). Unit frame: healthBar + 12 (below labelHost +14).
-        local okP, part = pcall(BIT.BarFX.AttachParticles, partParent, { layerHost = partLayerHost, barHost = healthBar, visibilityHost = visHost, anchorTex = anchorTex, direction = dir, poolSize = capped and 10 or 16, levelOffset = isPlate and 7 or 12, clampToBar = (overLayer == nil), preview = o.sample == true })
+        local okP, part = pcall(BIT.BarFX.AttachParticles, partParent, { layerHost = partLayerHost, barHost = healthBar, visibilityHost = visHost, anchorTex = anchorTex, direction = dir, poolSize = capped and 10 or 16, levelOffset = isPlate and 7 or 12, clampToBar = (overLayer == nil), preview = o.sample == true, priority = priority })
         if okP then o.particlesFx = part end
     end
     if o.particlesFx then
@@ -930,6 +1005,7 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
         local hr, hg, hb = colorOf(colId, opId)
         o.particlesFx.preview = (o.sample == true)
         o.particlesFx.clampToBar = (overLayer == nil)
+        if o.particlesFx.SetPriority then o.particlesFx:SetPriority(priority) end
         o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost)
         o.particlesFx:SetAnchor(fxTex, dir)
         o.particlesFx:SetStyle(styleKey, hr, hg, hb, 1)
@@ -953,6 +1029,25 @@ local function visiblePlateBar(bar)
     return type(alpha) ~= "number" or alpha > 0
 end
 
+local function sabDrawsHeal(o, healthBar, unit, isPlate, compact)
+    if (o and o.sample) or not BIT.SABCompat or type(BIT.SABCompat.Draws) ~= "function" then return false end
+    unit = unit or (o and o.unit)
+    isPlate = isPlate or (o and o.isPlate)
+    compact = compact or (o and o.compact)
+    local surface
+    if isPlate then
+        surface = "plate"
+    elseif compact or (type(unit) == "string" and unit:match("^raid%d+$")) then
+        surface = "raid"
+    elseif type(unit) == "string" and unit:match("^party%d+$") then
+        surface = "party"
+    elseif unit == "player" then
+        surface = "player"
+    end
+    if not surface then return false end
+    return BIT.SABCompat.Draws("heals", surface, healthBar) == true
+end
+
 -- One unit's incoming heals on one health bar. Secret-safe: the reading (plain or secret) is
 -- fed only into SetMinMaxValues/SetValue; only a proven-plain zero hides the segment.
 local function updateBar(unit, healthBar, enabled, plate, compact)
@@ -963,7 +1058,8 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
         and plainAsk(InCombatLockdown) ~= true then
         o = overlayFor(healthBar, plate)
     end
-    if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+    if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string"
+        or sabDrawsHeal(o, healthBar, unit, plate ~= nil, compact) then
         if o then o.snap = true end
         hideOverlay(o)
         return
@@ -1005,7 +1101,7 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
     end
     local hot = ns.Hots and ns.Hots.AmountFor(unit, ns.HotHorizon()) or nil
     if plainZero and everyone == nil and hot == nil then
-        if o then o.unit = unit; o.snap = false end
+        if o then o.unit = unit end
         hideOverlay(o)
         return
     end
@@ -1461,6 +1557,10 @@ end
 local function updateMana()
     local powerType = plainAsk(UnitPowerType, "player")
     if powerType ~= nil and powerType ~= 0 then return hideMana() end
+    local host = playerManaBar()
+    if BIT.SABCompat and type(BIT.SABCompat.Draws) == "function" and BIT.SABCompat.Draws("drink", "player", host) then
+        return hideMana()
+    end
     local amount = settings and settings.player ~= false and settings.showDrink ~= false and ns.Hots
         and ns.Hots.ManaFor("player", ns.HotHorizon()) or nil
     if not amount then return hideMana() end
@@ -1470,7 +1570,6 @@ local function updateMana()
     if maxMana == nil or (not isSecret(maxMana) and (type(maxMana) ~= "number" or maxMana <= 0)) then
         return hideMana()
     end
-    local host = playerManaBar()
     local fill = host and plainAsk(host.GetStatusBarTexture, host) or nil
     if not fill then return hideMana() end
     if not manaOverlay then
@@ -1483,6 +1582,7 @@ local function updateMana()
     end
     local o = manaOverlay
     if o.host ~= host then
+        if plainAsk(InCombatLockdown) == true and plainAsk(host.IsProtected, host) == true then return hideMana() end
         o.clip:SetParent(host)
         o.clip:ClearAllPoints()
         o.clip:SetAllPoints(host)
@@ -1534,10 +1634,11 @@ local function updateMana()
         if ok and settings.particlesFx == true and drinkTex then
             if not o.particlesFx then
                 -- Mana bar ladder: Drink clip (+6), bar (+7), particles (+10).
-                local okP, part = pcall(BIT.BarFX.AttachParticles, host, { barHost = host, anchorTex = drinkTex, direction = dir, style = "drink", poolSize = 8, levelOffset = 10 })
+                local okP, part = pcall(BIT.BarFX.AttachParticles, host, { barHost = host, anchorTex = drinkTex, direction = dir, style = "drink", poolSize = 8, levelOffset = 10, priority = 3 })
                 if okP then o.particlesFx = part end
             end
             if o.particlesFx then
+                if o.particlesFx.SetPriority then o.particlesFx:SetPriority(3) end
                 o.particlesFx:SetHost(host, nil, host)
                 o.particlesFx:SetAnchor(drinkTex, dir)
                 o.particlesFx:SetStyle("drink", 0.62, 0.88, 1, 1)
@@ -2015,6 +2116,21 @@ ns._settings = function() return settings end
 ns._defaults = function() return DEFAULTS end
 ns._updateAll = updateAll
 ns.DEFAULTS = DEFAULTS
+
+if BIT.SABCompat and type(BIT.SABCompat.OnChange) == "function" then
+    BIT.SABCompat.OnChange(function()
+        if settings then
+            updateAll(false)
+            pcall(updateMana)
+        end
+    end)
+end
+
+if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+    BIT.Style.Subscribe("*", function()
+        if settings then updateAll(false) end
+    end)
+end
 
 if BIT.RegisterWaker then
     BIT.RegisterWaker("HealPrediction", function()

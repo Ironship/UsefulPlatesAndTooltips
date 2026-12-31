@@ -5,7 +5,7 @@
 ## Notes-ruRU: Тестовая версия Retail: урон заклинаний, периодический урон, лечение, эффекты разбойника, ресурсы, щиты и числа урона. /upt
 ## Author: Ironship
 ## Version: 0.9.189-retail-beta.1
-## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, AutoBar
+## OptionalDeps: ElvUI, HydraUI, DaylightUI, EllesmereUI, EllesmereUIActionBars, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIRaidFrames, AutoBar, SmoothAnimatedBars
 ## SavedVariables: UsefulPlatesAndTooltipsDB, UsefulPlatesAndTooltips_SpellDamageInfoDB, UsefulPlatesAndTooltips_DoTInfoDB, UsefulPlatesAndTooltips_ResourceDingDB
 
 Core\Init.lua
@@ -44,6 +44,7 @@ Core\LookRows.lua
 Core\Frames.lua
 Core\Preview.lua
 Core\BarFX.lua
+Core\Integrations\SmoothAnimatedBarsCompat.lua
 Core\TextOverlay.lua
 Core\Presets.lua
 

@@ -74,6 +74,49 @@ local function frameRow(parent, spec)
   return row
 end
 
+-- Smooth Animated Bars (Core/Integrations/SmoothAnimatedBarsCompat.lua): shown only while it is loaded. Returns the
+-- height it takes (0 when not shown).
+local function sabCard(content, y)
+  local SAB = BIT.SABCompat
+  if not (SAB and SAB.Loaded()) then return 0 end
+  local UI = BIT.UI
+  local card = CreateFrame("Frame", nil, content, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  card:SetPoint("TOPLEFT", 10, y)
+  card:SetPoint("RIGHT", -10, 0)
+  UI.Backdrop(card, 0.09)
+
+  local cy = 10
+  local head = UI.Header(card, "SMOOTH ANIMATED BARS")
+  head:SetPoint("TOPLEFT", 10, -cy)
+  head:SetPoint("RIGHT", -10, 0)
+  cy = cy + 26
+
+  local row = BIT.Looks.Rows.Check(card, "Let Smooth Animated Bars draw them",
+    function() return SAB.Prefer() == "sab" end,
+    function(on) SAB.SetPrefer(on and "sab" or "ours") end,
+    { tooltip = "On: where Smooth Animated Bars already draws DoTs, heals, shields or mana cost, this addon hides its "
+      .. "own copy of them there (kill icons, numbers and the rest stay). Off: this addon draws its own everywhere." })
+  row:SetPoint("TOPLEFT", card, "TOPLEFT", 4, -cy)
+  cy = cy + math.max(ROW, math.ceil(row:GetHeight() or ROW)) + 4
+
+  local status = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  status:SetPoint("TOPLEFT", 10, -cy)
+  status:SetPoint("RIGHT", -10, 0)
+  status:SetJustifyH("LEFT")
+  local function show()
+    local list = SAB.Summary()
+    status:SetText(list ~= "" and string.format(BIT.L("Smooth Animated Bars draws now: %s."), list)
+      or BIT.L("Smooth Animated Bars draws none of these now."))
+    row:Refresh()
+  end
+  show()
+  card:SetScript("OnShow", function() SAB.Refresh() show() end)
+  SAB.OnChange(function() if card:IsVisible() then show() end end)
+  cy = cy + math.max(28, (status:GetStringHeight() or 14) + 14) -- room for a second line
+  card:SetHeight(cy + 6)
+  return card:GetHeight() + 10
+end
+
 local function build(content)
   local UI = BIT.UI
   local y = -8
@@ -116,8 +159,10 @@ local function build(content)
   reset:SetWidth(math.max(140, math.ceil(reset:GetFontString():GetStringWidth() or 0) + 24))
   reset:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
   card:SetHeight(cy + 34)
+  y = y - card:GetHeight() - 10
 
-  content:SetHeight(-y + card:GetHeight() + 12)
+  y = y - sabCard(content, y)
+  content:SetHeight(-y + 2)
 end
 
 BIT.RegisterTab("Frames", {

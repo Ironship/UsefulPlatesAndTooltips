@@ -27,6 +27,8 @@ local SYNC_INTERVAL = 0.1
 local NAMED_KEYS = { "Text", "TextString", "LeftText", "RightText", "HealthBarText" }
 
 local entries = setmetatable({}, { __mode = "k" })
+local hookedRegions = setmetatable({}, { __mode = "k" })
+local mirroredEntry = setmetatable({}, { __mode = "k" })
 local activeEntries = {}
 local activeCount = 0
 local driver = nil
@@ -38,6 +40,26 @@ local function pass(mine, setName, theirs, getName)
     local set = mine[setName]
     if type(get) == "function" and type(set) == "function" then
         set(mine, get(theirs))
+    end
+end
+
+local function onTheirsTextChanged(theirs)
+    if isSecret(theirs) or type(theirs) ~= "table" then return end
+    local entry = mirroredEntry[theirs]
+    if not entry or not entry.active then return end
+    local mine = entry.copies[theirs]
+    if not mine then return end
+    pcall(pass, mine, "SetText", theirs, "GetText")
+end
+
+local function hookSourceText(theirs)
+    if hookedRegions[theirs] or type(hooksecurefunc) ~= "function" then return end
+    hookedRegions[theirs] = true
+    if type(theirs.SetText) == "function" then
+        pcall(hooksecurefunc, theirs, "SetText", onTheirsTextChanged)
+    end
+    if type(theirs.SetFormattedText) == "function" then
+        pcall(hooksecurefunc, theirs, "SetFormattedText", onTheirsTextChanged)
     end
 end
 
@@ -116,19 +138,21 @@ local function copyFont(mine, theirs, isPlate)
             local okT, tp, ts, tf = pcall(theirs.GetFont, theirs)
             local okO, op, os, of = pcall(obj.GetFont, obj)
             if okT and okO and not isSecret(tp) and not isSecret(ts) and not isSecret(op) and not isSecret(os)
+                and not isSecret(tf) and not isSecret(of)
                 and type(tp) == "string" and type(ts) == "number"
                 and (tp ~= op or math.abs(ts - (os or 0)) > 0.01 or (tf or "") ~= (of or "")) then
                 overridden = true
-                local fl = (not isSecret(tf) and type(tf) == "string") and tf or ""
-                local key = tp .. "|" .. ts .. "|" .. fl
-                if mine._fontKey ~= key then
-                    mine._fontObj, mine._fontKey, mine._textH, mine._lineH = nil, key, nil, nil
+                local fl = type(tf) == "string" and tf or ""
+                if mine._fontObj ~= nil or mine._fontPath ~= tp or mine._fontSize ~= ts or mine._fontFlags ~= fl then
+                    mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = nil, tp, ts, fl
+                    mine._textH, mine._lineH = nil, nil
                     pcall(mine.SetFont, mine, tp, ts, fl)
                 end
             end
         end
         if not overridden and mine._fontObj ~= obj then
-            mine._fontObj, mine._fontKey, mine._textH, mine._lineH = obj, nil, nil, nil
+            mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = obj, nil, nil, nil
+            mine._textH, mine._lineH = nil, nil
             pcall(mine.SetFontObject, mine, obj)
         end
     elseif type(theirs.GetFont) == "function" then
@@ -136,9 +160,9 @@ local function copyFont(mine, theirs, isPlate)
         if okF and type(path) == "string" and type(size) == "number"
             and not isSecret(path) and not isSecret(size) then
             local fl = (not isSecret(flags) and type(flags) == "string") and flags or ""
-            local key = path .. "|" .. size .. "|" .. fl
-            if mine._fontKey ~= key then
-                mine._fontObj, mine._fontKey, mine._textH, mine._lineH = nil, key, nil, nil
+            if mine._fontObj ~= nil or mine._fontPath ~= path or mine._fontSize ~= size or mine._fontFlags ~= fl then
+                mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = nil, path, size, fl
+                mine._textH, mine._lineH = nil, nil
                 pcall(mine.SetFont, mine, path, size, fl)
             end
         end
@@ -189,7 +213,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
     if type(theirs.GetScale) == "function" then
         local okIg, ign = pcall(theirs.IsIgnoringParentScale, theirs)
         local okSc, sc = pcall(theirs.GetScale, theirs)
-        if not (okIg and type(ign) == "boolean") then ign = mine._ignScale or false end
+        if not (okIg and not isSecret(ign) and type(ign) == "boolean") then ign = mine._ignScale or false end
         if not (okSc and type(sc) == "number" and not isSecret(sc) and sc > 0) then sc = mine._scale or 1 end
         if not ign and type(hostFrame) == "table" and type(hostFrame.GetEffectiveScale) == "function"
             and type(theirs.GetParent) == "function" then
@@ -224,7 +248,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
     end
 
     local okJ, just = pcall(theirs.GetJustifyH, theirs)
-    local pt = wholeLine and "ENDS" or (okJ and (just == "LEFT" or just == "RIGHT") and just) or "CENTER"
+    local pt = wholeLine and "ENDS" or (okJ and not isSecret(just) and (just == "LEFT" or just == "RIGHT") and just) or "CENTER"
     if mine._anchor ~= theirs or mine._pt ~= pt then
         mine._anchor, mine._pt = theirs, pt
         mine:ClearAllPoints()
@@ -339,6 +363,39 @@ end
 
 local seenScratch = {}
 local applyTopHold
+
+local function mirrorOne(entry, frame, isPlate, theirs, wholeLine)
+    if isSecret(theirs) or type(theirs) ~= "table" or seenScratch[theirs] then return end
+    if type(theirs.GetText) ~= "function" then return end
+    if type(theirs.GetObjectType) == "function" then
+        local okT, t = pcall(theirs.GetObjectType, theirs)
+        if not okT or isSecret(t) or t ~= "FontString" then return end
+    end
+    seenScratch[theirs] = true
+    local mine = entry.copies[theirs]
+    if alreadyAboveOverlay(theirs, frame) then
+        if mirroredEntry[theirs] == entry then mirroredEntry[theirs] = nil end
+        if mine and mine._shown ~= false then
+            mine._shown = false
+            mine:Hide()
+        end
+        return
+    end
+    if not mine then
+        mine = makeCopy(frame)
+        entry.copies[theirs] = mine
+    end
+    mirroredEntry[theirs] = entry
+    hookSourceText(theirs)
+    local okS, shown = pcall(theirs.IsVisible or theirs.IsShown, theirs)
+    if not okS then
+        shown = false
+    elseif not isSecret(shown) then
+        shown = shown == true
+    end
+    copyFontString(mine, theirs, shown, wholeLine, isPlate, frame)
+end
+
 local function syncEntry(entry)
     local bar = entry.bar
     if not isBarVisible(bar) then
@@ -355,49 +412,21 @@ local function syncEntry(entry)
         entry.shown = true
         entry.frame:Show()
     end
+
     for k in pairs(seenScratch) do seenScratch[k] = nil end
     local frame = entry.frame
     local isPlate = entry.plate ~= nil
 
-    local function mirrorOne(theirs, wholeLine)
-        if isSecret(theirs) or type(theirs) ~= "table" or seenScratch[theirs] then return end
-        if type(theirs.GetText) ~= "function" then return end
-        if type(theirs.GetObjectType) == "function" then
-            local okT, t = pcall(theirs.GetObjectType, theirs)
-            if not okT or isSecret(t) or t ~= "FontString" then return end
-        end
-        seenScratch[theirs] = true
-        local mine = entry.copies[theirs]
-        if alreadyAboveOverlay(theirs, frame) then
-            if mine and mine._shown ~= false then
-                mine._shown = false
-                mine:Hide()
-            end
-            return
-        end
-        if not mine then
-            mine = makeCopy(frame)
-            entry.copies[theirs] = mine
-        end
-        local okS, shown = pcall(theirs.IsVisible or theirs.IsShown, theirs)
-        if not okS then
-            shown = false
-        elseif not isSecret(shown) then
-            shown = shown == true
-        end
-        copyFontString(mine, theirs, shown, wholeLine, isPlate, frame)
-    end
-
     -- 1. Named Blizzard texts on the bar itself AND its container (Blizzard modern HealthBarsContainer).
     for i = 1, #NAMED_KEYS do
         local key = NAMED_KEYS[i]
-        mirrorOne(bar[key], false)
+        mirrorOne(entry, frame, isPlate, bar[key], false)
     end
     if type(bar.GetParent) == "function" then
         local okP, parent = pcall(bar.GetParent, bar)
         if okP and not isSecret(parent) and type(parent) == "table" and parent ~= UIParent then
             for i = 1, #NAMED_KEYS do
-                mirrorOne(parent[NAMED_KEYS[i]], false)
+                mirrorOne(entry, frame, isPlate, parent[NAMED_KEYS[i]], false)
             end
         end
     end
@@ -411,10 +440,13 @@ local function syncEntry(entry)
         local inside = nameInsideBar()
         if inside == nil then inside = regionInsideBar(nameFS, bar) end
         if inside then
-            mirrorOne(nameFS, true)
-        elseif entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
-            entry.copies[nameFS]._shown = false
-            entry.copies[nameFS]:Hide()
+            mirrorOne(entry, frame, isPlate, nameFS, true)
+        else
+            if mirroredEntry[nameFS] == entry then mirroredEntry[nameFS] = nil end
+            if entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
+                entry.copies[nameFS]._shown = false
+                entry.copies[nameFS]:Hide()
+            end
         end
     end
 
@@ -423,16 +455,19 @@ local function syncEntry(entry)
         local regs = fillRegions(bar)
         if regs then
             for i = 1, #regs do
-                mirrorOne(regs[i], false)
+                mirrorOne(entry, frame, isPlate, regs[i], false)
             end
         end
     end
 
     -- Hide any stale copies whose source FontString disappeared from this bar.
     for src, mine in pairs(entry.copies) do
-        if not seenScratch[src] and mine._shown ~= false then
-            mine._shown = false
-            mine:Hide()
+        if not seenScratch[src] then
+            if mirroredEntry[src] == entry then mirroredEntry[src] = nil end
+            if mine._shown ~= false then
+                mine._shown = false
+                mine:Hide()
+            end
         end
     end
 end
@@ -511,7 +546,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
         frame:SetAllPoints(healthBar)
         frame:Hide()
         if BIT.OwnOverlays then BIT.OwnOverlays[frame] = true end
-        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = {}, shown = false }
+        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = {}, shown = false, active = false }
         entries[healthBar] = entry
         syncFrameParentAndScale(entry)
     elseif plate and entry.plate ~= plate then
@@ -529,6 +564,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
 
     local wasActive = activeEntries[entry] == true
     if not wasActive then
+        entry.active = true
         activeEntries[entry] = true
         activeCount = activeCount + 1
         updateDriver()
@@ -548,6 +584,7 @@ function TO.Release(healthBar, ownerKey)
         applyTopHold(entry)
         return
     end
+    entry.active = false
     if activeEntries[entry] then
         activeEntries[entry] = nil
         activeCount = math.max(0, activeCount - 1)

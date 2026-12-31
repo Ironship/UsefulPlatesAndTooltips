@@ -144,6 +144,7 @@ local function hideOverlay(overlay)
     if BIT.TextOverlay then BIT.TextOverlay.Release(overlay.healthBar, "shield") end
   end
   local snapped = overlay.snap == true
+  if overlay.scrollFx then overlay.scrollFx:SetEnabled(false) end
   if not overlay.shown then
     overlay.snap = false
     overlay.wasPlainActive = false
@@ -220,7 +221,8 @@ local function findFillEntry(id)
 end
 
 local function chosenFill()
-  local id = currentSettings().fillTexture
+  local s = currentSettings()
+  local id = s.fillTexture or s.texture
   if type(id) == "string" and id:sub(1, 4) == "lsm:" and BIT.Looks then
     return BIT.Looks.Texture(id)
   end
@@ -594,9 +596,23 @@ local function isPowerWordShield(spellID)
   return lookupSpellName(spellID) == pwsName
 end
 
+local function sabDrawsPlayerShield(healthBar)
+  return BIT.SABCompat ~= nil and type(BIT.SABCompat.Draws) == "function"
+    and BIT.SABCompat.Draws("shield", "player", healthBar) == true
+end
+
+local function sabDrawsWeakenedSoul(pBar)
+  return BIT.SABCompat ~= nil and type(BIT.SABCompat.Draws) == "function"
+    and BIT.SABCompat.Draws("weakenedSoul", "player", pBar) == true
+end
+
 local function syncWeakenedSoulFromAura()
   if not soulFX or not settings or settings.player == false or settings.weakenedSoul ~= true then return end
-  if BIT.IsRetail and BIT.IsRetail() then soulFX:Stop(); soulFX:SetEnabled(false); return end
+  if sabDrawsWeakenedSoul(soulFX.host) or (BIT.IsRetail and BIT.IsRetail()) then
+    soulFX:Stop()
+    soulFX:SetEnabled(false)
+    return
+  end
   if plainAsk(UnitAffectingCombat, "player") == true then return end
   local getter = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
   if type(getter) ~= "function" then return end
@@ -618,13 +634,13 @@ function M._syncWeakenedSoulState()
   -- Weakened Soul (15s PW:S lockout) only applies to priests on non-Retail clients.
   local priest = BIT.PlayerClass and BIT.PlayerClass() == "PRIEST"
   local retail = BIT.IsRetail and BIT.IsRetail()
-  local on = priest and not retail and settings and settings.player ~= false and settings.weakenedSoul == true
+  local pBar = (priest and not retail and settings and settings.player ~= false and settings.weakenedSoul == true)
+    and playerBar() or nil
+  local on = pBar ~= nil and not sabDrawsWeakenedSoul(pBar)
   if not on then
     if soulFX then soulFX:Stop(); soulFX:SetEnabled(false) end
     return
   end
-  local pBar = playerBar()
-  if not pBar then return end
   if not soulFX then
     if plainAsk(InCombatLockdown) == true and plainAsk(pBar.IsProtected, pBar) == true then return end
     soulFX = BIT.BarFX.AttachWeakenedSoul(pBar, { enabled = true, levelOffset = 5 })
@@ -633,6 +649,28 @@ function M._syncWeakenedSoulState()
     soulFX:SetEnabled(true)
   end
   syncWeakenedSoulFromAura()
+end
+
+local function resolveShieldScrollColor(entry)
+  local style = (type(BIT.Style) == "table" and type(BIT.Style.Resolve) == "function")
+    and plainAsk(BIT.Style.Resolve, "ShieldsInfo") or nil
+  local colors = type(style) == "table" and style.colors or nil
+  local c = type(colors) == "table" and (colors.absorb or colors.text) or nil
+  local sr, sg, sb = 0.55, 0.86, 1.0
+  local baseAlpha = overlayAlpha()
+  if type(c) == "table" then
+    local cBase = type(c[4]) == "number" and c[4] or 1
+    local op = (type(style) == "table" and type(style.opacity) == "number") and style.opacity or 1
+    baseAlpha = cBase * op * baseAlpha
+    if entry and entry.raw then
+      sr, sg, sb = 1, 1, 1
+    elseif type(c[1]) == "number" and type(c[2]) == "number" and type(c[3]) == "number" then
+      sr, sg, sb = c[1], c[2], c[3]
+    end
+  elseif entry and entry.raw then
+    sr, sg, sb = 1, 1, 1
+  end
+  return sr, sg, sb, baseAlpha
 end
 
 function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
@@ -653,13 +691,44 @@ function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
   local isGroup = not isPlate and type(unit) == "string"
     and (unit:match("^party%d+$") ~= nil or unit:match("^raid%d+$") ~= nil or (o.party == true and unit == "player"))
   local capped = isPlate or isGroup
-  local allow = capped or (not o.party and type(unit) == "string" and PRIMARY_SHIELD_UNITS[unit] == true)
+  local isPrimary = not o.sample and not capped and not o.party and type(unit) == "string" and PRIMARY_SHIELD_UNITS[unit] == true
+  local allow = capped or isPrimary
   local wantFx = allow and settings.shieldFx == true
   o._fxSecret = isSecretAbsorb == true
   local fillTex = ask(o.bar.GetStatusBarTexture, o.bar)
   local dir = BIT.BarFX.Direction(o.orientation == "VERTICAL", o.reverse == true)
   local maskTarget = isPlate and nil or healthBar
   local visHost = isPlate and healthBar or nil
+  local priority = isPlate and 1 or (isGroup and 2 or 3)
+  local texId = settings.fillTexture or settings.texture
+  local wantScroll = isPrimary and o.shown and not o.edge and o.orientation ~= "VERTICAL"
+    and type(texId) == "string" and texId:sub(1, 3) == "fx_"
+    and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+    and fillTex ~= nil and type(BIT.BarFX.AttachScroll) == "function"
+  if wantScroll then
+    local entry = chosenFill()
+    local path = (entry and type(entry.path) == "string" and entry.path) or WHITE
+    local sr, sg, sb, baseAlpha = resolveShieldScrollColor(entry)
+    local speedU = (o.reverse == true) and -0.035 or 0.035
+    if not o.scrollFx then
+      local okS, sc = pcall(BIT.BarFX.AttachScroll, o.bar, fillTex, path, {
+        layerHost = o.bar, barHost = healthBar, maskBar = healthBar,
+        blend = "ADD", speedU = speedU, speedV = 0.01, levelOffset = 1,
+      })
+      if okS then o.scrollFx = sc end
+    end
+    if o.scrollFx then
+      o.scrollFx:SetHost(o.bar, o.bar, healthBar)
+      o.scrollFx:SetSpan(fillTex, healthBar)
+      o.scrollFx:SetMask(healthBar)
+      o.scrollFx:SetTexture(path)
+      o.scrollFx:SetSpeed(speedU, 0.01)
+      o.scrollFx:SetColor(sr, sg, sb, baseAlpha * 0.25)
+      o.scrollFx:SetEnabled(true)
+    end
+  elseif o.scrollFx then
+    o.scrollFx:SetEnabled(false)
+  end
   if wantFx and fillTex then
     local partParent = isPlate and (o.parent or healthBar) or o.fxHost or healthBar
     local partLayerHost = isPlate and o.bar or healthBar
@@ -668,12 +737,13 @@ function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
     if not o.particlesFx then
       -- Parent to non-protected o.fxHost (or unclipped plate widget host) so glass shatter shards stay visible after o.bar hides,
       -- while anchoring crackTex & shards strictly to barHost = healthBar (never fullscreen TargetDisplayHost).
-      o.particlesFx = BIT.BarFX.AttachParticles(partParent, { layerHost = partLayerHost, barHost = healthBar, maskBar = maskTarget, visibilityHost = visHost, anchorTex = fillTex, direction = dir, style = "shield", poolSize = capped and 10 or 16, levelOffset = partOffset })
+      o.particlesFx = BIT.BarFX.AttachParticles(partParent, { layerHost = partLayerHost, barHost = healthBar, maskBar = maskTarget, visibilityHost = visHost, anchorTex = fillTex, direction = dir, style = "shield", poolSize = capped and 10 or 16, levelOffset = partOffset, priority = priority })
     end
     if o.particlesFx.levelOffset ~= partOffset then
       o.particlesFx.levelOffset = partOffset
       o.particlesFx.frame._bfxLvl = nil
     end
+    if o.particlesFx.SetPriority then o.particlesFx:SetPriority(priority) end
     o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost, maskTarget or false)
     o.particlesFx:SetAnchor(fillTex, dir)
     o.particlesFx:SetStyle("shield", nil, nil, nil, 1)
@@ -699,7 +769,8 @@ local function updateBar(unit, healthBar, enabled, plate, isPartyFrame)
       and plainAsk(InCombatLockdown) ~= true then
     o = overlayFor(healthBar, plate)
   end
-  if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string" then
+  if type(healthBar) ~= "table" or not enabled or isSecret(unit) or type(unit) ~= "string"
+      or (unit == "player" and plate == nil and not isPartyFrame and not (o and o.party) and sabDrawsPlayerShield(healthBar)) then
     if o then o.snap = true end
     hideOverlay(o)
     return
@@ -1320,8 +1391,13 @@ local function updateAll(incremental)
   local fBar, fOwner = focusBar()
   local ttBar, ttOwner = targetTargetBar()
   if full or dirtyUnits.player then
-    if settings.player and pOwner then muteBlizzardShields(pBar, pOwner, "player") end
-    updateBar("player", pBar, settings.player)
+    local sabShield = sabDrawsPlayerShield(pBar)
+    if settings.player and pOwner and not sabShield then
+      muteBlizzardShields(pBar, pOwner, "player")
+    elseif pOwner and mutedFrames[pOwner] then
+      unmuteBlizzardFrame(pOwner)
+    end
+    updateBar("player", pBar, settings.player and not sabShield)
   end
   if full or dirtyUnits.target then
     if settings.target and tOwner then muteBlizzardShields(tBar, tOwner, "target") end
@@ -1566,13 +1642,18 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
     if soulFX then soulFX:Stop() end
     return
   elseif event == "UNIT_COMBAT" then
-    if settings and settings.shieldFx == true and not isSecret(arg1) and type(arg1) == "string"
+    if settings and not isSecret(arg1) and type(arg1) == "string"
         and not isSecret(arg2) and arg2 == "ABSORB" then
       for _, o in pairs(overlays) do
         if o.shown and type(o.unit) == "string"
             and (o.unit == arg1 or (type(UnitIsUnit) == "function" and plainAsk(UnitIsUnit, o.unit, arg1) == true)) then
           o.hadAbsorbHit = true
-          if o.particlesFx and o.particlesFx.enabled then o.particlesFx:TriggerAbsorb() end
+          if settings.shieldFx == true and o.particlesFx and o.particlesFx.enabled then
+            o.particlesFx:TriggerAbsorb()
+          end
+          if o.scrollFx and o.scrollFx.enabled then
+            o.scrollFx:AddEnergy(0.7)
+          end
         end
       end
     end
@@ -1593,7 +1674,7 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
       local castGUID = (not isSecret(arg2) and type(arg2) == "string") and arg2 or nil
       local selfCast = pwsSentSelf and (pwsSentGUID == nil or castGUID == nil or castGUID == pwsSentGUID)
       pwsSentGUID, pwsSentSelf = nil, false
-      if selfCast and settings and settings.weakenedSoul == true then
+      if selfCast and settings and settings.weakenedSoul == true and not sabDrawsWeakenedSoul() then
         M._syncWeakenedSoulState()
         if soulFX and soulFX.enabled then soulFX:Start(15) end
       end
@@ -1743,6 +1824,15 @@ local function prepareShieldSettings()
   end
   M.settings = settings
 end
+if BIT.SABCompat and type(BIT.SABCompat.OnChange) == "function" then
+  BIT.SABCompat.OnChange(function()
+    if settings then
+      if M._syncWeakenedSoulState then pcall(M._syncWeakenedSoulState) end
+      updateAll(false)
+    end
+  end)
+end
+
 if BIT.RegisterWaker then BIT.RegisterWaker("ShieldsInfo", prepareShieldSettings) end
 
 local loader = CreateFrame("Frame")
@@ -1807,6 +1897,12 @@ end
 local CAPABILITIES = { roles = { "absorb", "muted", "text" }, shapes = false,
   geometry = false, border = false, font = true, scale = false, opacity = true }
 
+
+if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+  BIT.Style.Subscribe("*", function()
+    if settings then restyleOverlays() end
+  end)
+end
 
 -- Shared internal table for Modules/ShieldsInfo/Options.lua.
 M._core = {

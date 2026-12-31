@@ -419,6 +419,26 @@ function Style.Resolve(moduleName, legacy)
     end
   end
 
+  -- Global bar-FX reduced motion opt-in (off by default; distinct from HunterRangeFinder's
+  -- Style.Defaults.reducedMotion = true, which keeps Hunter range dots steady in Classic).
+  function BIT.GlobalReducedMotion()
+    local root = (type(BIT.GlobalDB) == "function" and BIT.GlobalDB()) or _G.UsefulPlatesAndTooltipsDB
+    return type(root) == "table" and root.reducedMotion == true or false
+  end
+
+  function BIT.SetGlobalReducedMotion(on)
+    local root = (type(BIT.GlobalDB) == "function" and BIT.GlobalDB()) or _G.UsefulPlatesAndTooltipsDB
+    if type(root) ~= "table" then
+      _G.UsefulPlatesAndTooltipsDB = {}
+      root = _G.UsefulPlatesAndTooltipsDB
+    end
+    local val = on == true
+    if root.reducedMotion ~= val then
+      root.reducedMotion = val
+      notify("*")
+    end
+  end
+
   ---------------------------------------------------------------------------------------------
   -- Applying the style to widgets
   ---------------------------------------------------------------------------------------------
