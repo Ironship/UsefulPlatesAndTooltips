@@ -294,6 +294,9 @@ local SCHOOL_STYLES = {
     fire = {
         sprite = "Spark", altSprite = "Mote", blend = "ADD", rate = 4.2, sizeMin = 4, sizeMax = 8, lifeMin = 0.55, lifeMax = 1.05,
         vxMin = -8, vxMax = 8, vyMin = 12, vyMax = 24, gravity = 14,
+        floatingIcon = "FireFlame2D", iconInterval = 1.9, iconSizeMin = 13, iconSizeMax = 17,
+        iconVyMin = 14, iconVyMax = 21, iconGrav = 8, iconSpin = 0,
+        iconFrom = { 1.00, 1.00, 0.96 }, iconTo = { 1.00, 0.44, 0.10 },
         from = { 1.00, 0.92, 0.55 }, to = { 1.00, 0.28, 0.04 },
     },
     shadow = {
@@ -306,6 +309,9 @@ local SCHOOL_STYLES = {
     frost = {
         sprite = "Star", altSprite = "Mote", blend = "ADD", rate = 3.0, sizeMin = 4, sizeMax = 8, lifeMin = 0.7, lifeMax = 1.25,
         vxMin = -6, vxMax = 6, vyMin = -12, vyMax = -3, gravity = -8,
+        floatingIcon = "FrostFlake2D", iconInterval = 1.9, iconSizeMin = 13, iconSizeMax = 17,
+        iconVyMin = -13, iconVyMax = -7, iconGrav = -2, iconSpin = 1.5,
+        iconFrom = { 1.00, 1.00, 1.00 }, iconTo = { 0.56, 0.88, 1.00 },
         from = { 0.88, 0.98, 1.00 }, to = { 0.34, 0.76, 1.00 },
     },
     holy = {
@@ -626,10 +632,13 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     return p
 end
 
--- Crisp 2D stylized floating skull (poison green or shadow violet, zero 3D PlayerModel): rises, sways gently and dissolves.
-function ParticleMT:_spawnFloatingSkull(w, h, st)
+-- Crisp 2D stylized floating school icon (poison/shadow skull, frost snowflake, fire flame; zero 3D PlayerModel).
+function ParticleMT:_spawnFloatingIcon(w, h, st)
     local dir = self.direction
     local vert = dir == "top" or dir == "bottom"
+    local vyMin = (st and st.iconVyMin) or 12
+    local vyMax = (st and st.iconVyMax) or 18
+    local falling = vyMax < 0
     local x, y
     if vert then
         x = randRange(-w * 0.25, w * 0.25)
@@ -638,19 +647,22 @@ function ParticleMT:_spawnFloatingSkull(w, h, st)
         local rightEdge = dir ~= "left"
         local span = max(10, min(w, 72))
         x = rightEdge and randRange(-span * 0.65, -2) or randRange(2, span * 0.65)
-        y = randRange(0, max(2, h * 0.35))
+        y = falling and randRange(h * 0.20, max(6, h * 0.60)) or randRange(0, max(2, h * 0.35))
     end
-    local sprite = (st and st.floatingSkull) or "PoisonSkull2D"
-    local sf = st and st.skullFrom
-    local stTo = st and st.skullTo
+    local sprite = (st and (st.floatingIcon or st.floatingSkull)) or "PoisonSkull2D"
+    local sf = st and (st.iconFrom or st.skullFrom)
+    local stTo = st and (st.iconTo or st.skullTo)
+    local spin = (st and st.iconSpin) or 0
+    if spin ~= 0 then spin = (random(0, 1) == 0) and spin or -spin end
     self:_spawn(
         x, y,
-        randRange(-3, 3), randRange(12, 18), 2,
-        randRange(14, 18), randRange(1.25, 1.65),
+        randRange(-3, 3), randRange(vyMin, vyMax), (st and st.iconGrav) or 2,
+        randRange((st and st.iconSizeMin) or 14, (st and st.iconSizeMax) or 18),
+        randRange(1.25, 1.65),
         sprite, "BLEND",
         sf and sf[1] or 1.00, sf and sf[2] or 1.00, sf and sf[3] or 0.96,
         stTo and stTo[1] or 0.52, stTo and stTo[2] or 1.00, stTo and stTo[3] or 0.34,
-        0, true
+        spin, true
     )
 end
 
@@ -819,8 +831,8 @@ function ParticleMT:TriggerCrit()
         p.burst = true
     end
     self.energy = min(1.5, (self.energy or 0) + 0.8)
-    if st.floatingSkull then
-        self:_spawnFloatingSkull(w, h, st)
+    if st.floatingIcon or st.floatingSkull then
+        self:_spawnFloatingIcon(w, h, st)
     end
     self.flashAlpha = 0.85
     self.flashR, self.flashG, self.flashB = cf[1], cf[2], cf[3]
@@ -991,11 +1003,11 @@ function ParticleMT:_step(dt)
             self.emitAcc = self.emitAcc - 1
             self:_spawnAmbient(st, w, h, false)
         end
-        if st.floatingSkull then
+        if st.floatingIcon or st.floatingSkull then
             self.skullAge = self.skullAge + dt
-            if self.skullAge >= 2.6 then
+            if self.skullAge >= (st.iconInterval or 2.6) then
                 self.skullAge = 0
-                self:_spawnFloatingSkull(w, h, st)
+                self:_spawnFloatingIcon(w, h, st)
             end
         end
         if st.heartbeat then
@@ -1102,11 +1114,11 @@ function ParticleMT:_step(dt)
                 else
                     tex:SetPoint("CENTER", anchor, edgePoint, p.x, p.y)
                 end
-                if p.sway and type(tex.SetRotation) == "function" then
-                    tex:SetRotation(sin(p.age * 3.8) * 0.14)
-                elseif p.spin ~= 0 and type(tex.SetRotation) == "function" then
+                if p.spin ~= 0 and type(tex.SetRotation) == "function" then
                     p.rot = p.rot + p.spin * dt
                     tex:SetRotation(p.rot)
+                elseif p.sway and type(tex.SetRotation) == "function" then
+                    tex:SetRotation(sin(p.age * 3.8) * 0.14)
                 end
                 setLook(tex, r, g, b, alpha)
                 setShown(tex, true)

@@ -448,6 +448,140 @@ def sprite_shadow_skull_2d(x, y, w, h):
     return _sprite_skull_2d(x, y, w, h, SHADOW_SKULL_PAL)
 
 
+def _dist_seg(px, py, ax, ay, bx, by):
+    vx, vy = bx - ax, by - ay
+    wx, wy = px - ax, py - ay
+    denom = vx * vx + vy * vy
+    t = clamp((wx * vx + wy * vy) / denom) if denom > 1e-9 else 0.0
+    return math.hypot(px - (ax + vx * t), py - (ay + vy * t))
+
+
+def sprite_frost_flake_2d(x, y, w, h):
+    """Crisp 6-pointed crystalline 2D snowflake (64x64) with dark ice contrast rim and frost glow."""
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    r = math.hypot(nx, ny)
+    ang = math.atan2(ny, nx)
+
+    # Fold into 6-fold radial symmetry: angle within [0, pi/6] from the nearest arm axis
+    sector = math.pi / 3.0
+    a = abs(((ang + math.pi / 6.0) % sector) - math.pi / 6.0)
+    # Local coords where +lx runs along the snowflake arm and ly is perpendicular distance to arm
+    lx = r * math.cos(a)
+    ly = r * math.sin(a)
+
+    # 1. Main crystal arm (tapered tip at r = 0.78)
+    d_arm = _dist_seg(lx, ly, 0.0, 0.0, 0.76, 0.0) - (0.068 - 0.022 * clamp(lx / 0.76))
+    # 2. Inner V-branch pair at r = 0.36
+    d_b1 = _dist_seg(lx, ly, 0.34, 0.0, 0.54, 0.20) - 0.046
+    # 3. Outer V-branch pair at r = 0.56
+    d_b2 = _dist_seg(lx, ly, 0.55, 0.0, 0.70, 0.15) - 0.040
+    # 4. Crisp hexagonal crystal core plate (flat hex radius ~0.22)
+    hex_r = lx * 0.8660254 + ly * 0.5
+    d_core = max(hex_r, ly * 1.15) - 0.21
+    # Tiny diamond crystal finial at arm tip
+    d_tip = math.hypot((lx - 0.76) * 1.1, ly * 1.4) - 0.062
+
+    sdf = min(d_arm, d_b1, d_b2, d_core, d_tip)
+
+    body = 1.0 - smoothstep(-0.025, 0.032, sdf)
+    outline = (1.0 - smoothstep(0.0, 0.065, abs(sdf))) * 0.88
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(abs(nx), abs(ny)))
+    outer_glow = (1.0 - smoothstep(0.0, 0.28, max(0.0, sdf))) * 0.45 * border_fade
+
+    # Bright glacier-white core fading to crisp cyan-blue along the crystal arms
+    core_shine = clamp(1.0 - r * 0.85)
+    # Subtle darker hex facet inset ring so the center reads like cut ice
+    inner_cut = (1.0 - smoothstep(0.0, 0.035, abs(d_core + 0.075))) * 0.35
+    rr = clamp(0.56 + 0.44 * core_shine - inner_cut * 0.28)
+    gg = clamp(0.88 + 0.12 * core_shine - inner_cut * 0.12)
+    bb = clamp(1.00 - inner_cut * 0.04)
+
+    out_r, out_g, out_b = 0.06, 0.18, 0.36
+    glow_r, glow_g, glow_b = 0.38, 0.86, 1.00
+
+    if body > 0.01:
+        edge_w = clamp(outline * 0.72)
+        fr = rr * (1.0 - edge_w) + out_r * edge_w
+        fg = gg * (1.0 - edge_w) + out_g * edge_w
+        fb = bb * (1.0 - edge_w) + out_b * edge_w
+        fa = clamp(max(body, outer_glow))
+        return fr, fg, fb, fa
+
+    if outer_glow > 0.01:
+        return glow_r, glow_g, glow_b, outer_glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def sprite_fire_flame_2d(x, y, w, h):
+    """Crisp stylized 2D flame icon (64x64) with white-gold core, side flame licks, dark outline and warm glow."""
+    raw_nx = (x + 0.5) / w * 2.0 - 1.0
+    raw_ny = (y + 0.5) / h * 2.0 - 1.0
+    # Shift slightly down so tip and bottom glow have generous margin inside 64x64
+    nx = raw_nx
+    ny = raw_ny - 0.04
+
+    # Vertical parameter t: 0 at rounded flame base (ny = +0.68), 1 at pointed tip (ny = -0.78)
+    t = clamp((0.68 - ny) / 1.46)
+    # Gentle S-curve sway of main flame spine
+    spine_x = 0.08 * math.sin(t * math.pi * 1.45) - 0.04 * (t ** 1.6)
+    # Tear-drop width envelope: round full belly near t=0.25, sharp tapered tip at t=1
+    half_w = 0.54 * (math.sin(t * math.pi) ** 0.72) * (1.0 - 0.42 * (t ** 1.5))
+    if ny > 0.68 or ny < -0.78:
+        d_main = math.hypot(nx - spine_x, ny - clamp(ny, -0.78, 0.68)) + 0.02
+    else:
+        d_main = abs(nx - spine_x) - half_w
+
+    # Left flickering flame lick
+    lt = clamp((0.52 - ny) / 0.88)
+    lx_spine = -0.28 - 0.14 * (lt ** 1.1)
+    lw = 0.24 * (math.sin(lt * math.pi) ** 0.75) * (1.0 - 0.35 * lt)
+    d_left = (math.hypot(nx - lx_spine, ny - clamp(ny, -0.36, 0.52)) + 0.02) if (ny > 0.52 or ny < -0.36) else (abs(nx - lx_spine) - lw)
+
+    # Right smaller flame lick
+    rt = clamp((0.56 - ny) / 0.96)
+    rx_spine = 0.26 + 0.13 * (rt ** 1.15)
+    rw = 0.23 * (math.sin(rt * math.pi) ** 0.75) * (1.0 - 0.35 * rt)
+    d_right = (math.hypot(nx - rx_spine, ny - clamp(ny, -0.40, 0.56)) + 0.02) if (ny > 0.56 or ny < -0.40) else (abs(nx - rx_spine) - rw)
+
+    # Smooth union (min) of main tongue + side licks + rounded ember base
+    d_base = math.hypot(nx / 0.46, (ny - 0.34) / 0.34) - 1.0
+    sdf = min(d_main, d_left, d_right, d_base * 0.36)
+
+    body = 1.0 - smoothstep(-0.035, 0.04, sdf)
+    outline = (1.0 - smoothstep(0.0, 0.075, abs(sdf))) * 0.85
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(abs(raw_nx), abs(raw_ny)))
+    outer_glow = (1.0 - smoothstep(0.0, 0.30, max(0.0, sdf))) * 0.45 * border_fade
+
+    # Molten white-yellow inner flame teardrop nestled inside the base
+    ct = clamp((0.56 - ny) / 0.90)
+    cx = 0.04 * math.sin(ct * math.pi * 1.2)
+    cw = 0.26 * (math.sin(ct * math.pi) ** 0.78) * (1.0 - 0.3 * ct)
+    d_core = 1.0 if (ny > 0.56 or ny < -0.34) else (abs(nx - cx) - cw)
+    core = 1.0 - smoothstep(-0.06, 0.10, d_core)
+
+    # Outer fiery crimson-orange -> warm gold mid -> bright white-gold inner core
+    heat = clamp(1.0 - t * 0.65)
+    rr = clamp(0.96 + 0.04 * heat)
+    gg = clamp(0.24 + 0.48 * heat + 0.26 * core)
+    bb = clamp(0.04 + 0.12 * heat + 0.62 * core)
+
+    out_r, out_g, out_b = 0.26, 0.04, 0.02
+    glow_r, glow_g, glow_b = 1.00, 0.44, 0.06
+
+    if body > 0.01:
+        edge_w = clamp(outline * 0.72)
+        fr = rr * (1.0 - edge_w) + out_r * edge_w
+        fg = gg * (1.0 - edge_w) + out_g * edge_w
+        fb = bb * (1.0 - edge_w) + out_b * edge_w
+        fa = clamp(max(body, outer_glow))
+        return fr, fg, fb, fa
+
+    if outer_glow > 0.01:
+        return glow_r, glow_g, glow_b, outer_glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
 SPRITES = [
     ("Spark.tga", 32, 32, sprite_spark),
     ("Mote.tga", 32, 32, sprite_mote),
@@ -460,6 +594,8 @@ SPRITES = [
     ("Glow.tga", 64, 64, sprite_glow),
     ("PoisonSkull2D.tga", 64, 64, sprite_poison_skull_2d),
     ("ShadowSkull2D.tga", 64, 64, sprite_shadow_skull_2d),
+    ("FrostFlake2D.tga", 64, 64, sprite_frost_flake_2d),
+    ("FireFlame2D.tga", 64, 64, sprite_fire_flame_2d),
 ]
 
 if __name__ == "__main__":
