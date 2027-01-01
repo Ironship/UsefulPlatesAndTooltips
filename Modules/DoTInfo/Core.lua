@@ -4096,7 +4096,9 @@ end
 
 local function refresh()
     local now = GetTime()
-    if not previewHost and BIT.Plate and BIT.Plate.UnitFrame then
+    if not previewHost and BIT.Plate and BIT.Plate.UnitFrame
+        and (not healthBar or not ns._targetFrameCheckedAt or now - ns._targetFrameCheckedAt >= CFG.LAYER_CHECK_INTERVAL) then
+        ns._targetFrameCheckedAt = now
         local host, bar, portrait = BIT.Plate.UnitFrame("target")
         if host ~= targetHost or bar ~= healthBar or (portrait or host or UIParent) ~= skullAnchor then attach() end
     end
@@ -4842,6 +4844,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns._unitKeyMemoAt = nil
+        ns._targetFrameCheckedAt = nil
         if ns._clearShieldCache then ns._clearShieldCache() end
         if ns.apiIdentityChanged then ns.apiIdentityChanged("target") end
         if ns.Retail then

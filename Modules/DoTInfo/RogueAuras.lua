@@ -1382,7 +1382,8 @@ end
 -- Forever: every UNIT_AURA of the target or a plate runs the whole update for every entry. Looks, sizes and the list of
 -- plain DoTs are looked at about four times a second per entry however many events arrive (right away when the unit,
 -- the switch or a forced refresh changes); CustomAuraContainerTemplate already listens to UNIT_AURA natively.
-local HEAVY_INTERVAL = 0.25
+local HEAVY_INTERVAL = 0.75
+local PERIODIC_INTERVAL = 0.25
 local entryGeomScratch = {}
 
 -- The experiment's second row for a spec whose plain DoT the addon draws (it needs the DoT's name to find it).
@@ -1562,7 +1563,7 @@ function R.UpdateRogueAuras()
     local last = activeSpecs[#activeSpecs]
     local throttle = forever or wantGeneric() or (last ~= nil and last.spread == true)
     if throttle and not building and not rebuildGeneric and lastPeriodicUpdate
-        and now - lastPeriodicUpdate < HEAVY_INTERVAL then
+        and now - lastPeriodicUpdate < PERIODIC_INTERVAL then
         return
     end
     lastPeriodicUpdate = now

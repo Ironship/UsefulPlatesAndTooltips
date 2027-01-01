@@ -88,7 +88,34 @@ local function onAutoBarRefresh()
   if ns.Refresh then ns.Refresh() end
 end
 
-local function onAutoBarUpdateCount()
+local updateButton
+local abPendingCountBtns = setmetatable({}, { __mode = "k" })
+local abCountTimer = false
+local function flushAutoBarCounts()
+  abCountTimer = false
+  if not ns.db or type(updateButton) ~= "function" then return end
+  for btn in pairs(abPendingCountBtns) do
+    abPendingCountBtns[btn] = nil
+    if autoBarButtons[btn] then pcall(updateButton, btn, false) end
+  end
+end
+
+local function onAutoBarUpdateCount(abObj)
+  -- Ammo/consumable stack counts change on every shot/use: refresh only the affected AutoBar button
+  -- instead of dirtying and walking all 100+ player action buttons.
+  local btn = type(abObj) == "table" and abObj.frame or nil
+  if type(btn) == "table" and autoBarButtons[btn] then
+    abPendingCountBtns[btn] = true
+    if not abCountTimer then
+      abCountTimer = true
+      if C_Timer and type(C_Timer.After) == "function" then
+        C_Timer.After(0.15, flushAutoBarCounts)
+      else
+        flushAutoBarCounts()
+      end
+    end
+    return
+  end
   if ns.Refresh then ns.Refresh() end
 end
 
@@ -1386,11 +1413,47 @@ local function memoFallback(button, slot)
   if bm then return bm[1], bm[2], bm[3] end
 end
 
-local function updateButton(button, pet)
-  -- Closed AutoBar flyout popups are invisible: skip resolving attributes/spells until OnShow opens them.
-  if not pet and autoBarPopupButtons[button] and type(button.IsVisible) == "function" then
+local hiddenBarHooked = setmetatable({}, { __mode = "k" })
+local function onHiddenBarShow()
+  if ns.Refresh then ns.Refresh() end
+end
+
+local function hookHiddenAncestor(button)
+  if type(InCombatLockdown) == "function" then
+    local okC, locked = pcall(InCombatLockdown)
+    if okC and locked == true then return end
+  end
+  local cur = button
+  for _ = 1, 5 do
+    if type(cur) ~= "table" then return end
+    if type(cur.IsShown) == "function" then
+      local okS, shown = pcall(cur.IsShown, cur)
+      if okS and not isSecret(shown) and shown == false then
+        if not hiddenBarHooked[cur] and type(cur.HookScript) == "function" then
+          hiddenBarHooked[cur] = true
+          pcall(cur.HookScript, cur, "OnShow", onHiddenBarShow)
+        end
+        return
+      end
+    end
+    if type(cur.GetParent) ~= "function" then return end
+    local okP, parent = pcall(cur.GetParent, cur)
+    if not okP or isSecret(parent) or type(parent) ~= "table" or parent == _G.UIParent then return end
+    cur = parent
+  end
+end
+
+updateButton = function(button, pet)
+  -- Invisible buttons (closed AutoBar popups, hidden MultiBar5..7, OverrideActionBar, hidden gamepad pages)
+  -- draw nothing: skip resolving/computing until their hidden bar or button shows again.
+  if type(button.IsVisible) == "function" then
     local okV, vis = pcall(button.IsVisible, button)
-    if okV and not isSecret(vis) and vis == false then return end
+    if okV and not isSecret(vis) and vis == false then
+      if not pet and not autoBarPopupButtons[button] then
+        hookHiddenAncestor(button)
+      end
+      return
+    end
   end
   local slot, memoCount
   local spellID, itemID

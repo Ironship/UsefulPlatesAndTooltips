@@ -1381,7 +1381,7 @@ local partySeenScratch, plateSeenScratch = {}, {}
 local dirtyUnits = {}
 local dirtyCompactFrames = setmetatable({}, { __mode = "k" })
 local hasDirtyUnits, hasDirtyCompact, plateDirty = false, false, false
-local FULL_SWEEP_INTERVAL = 1.0
+local FULL_SWEEP_INTERVAL = 2.0
 
 local function updateAll(incremental)
   if not settings then return end
@@ -1498,12 +1498,6 @@ local function updateAll(incremental)
   local seen = plateSeenScratch
   if full then clearMap(seen) end
   if settings.nameplates then
-    local anyShownPlate = false
-    if not full and not plateDirty and not hasDirtyUnits then
-      for _, o in pairs(overlays) do
-        if o.plate and o.shown then anyShownPlate = true; break end
-      end
-    end
     if full or plateDirty then
       for _, np in ipairs(nameplateBars()) do
         if full then seen[np.bar] = true end
@@ -1513,34 +1507,41 @@ local function updateAll(incremental)
         if o then o.plate = true; o.party = false end
       end
       plateDirty = false
-    elseif hasDirtyUnits or anyShownPlate then
-      for _, np in ipairs(nameplateBars()) do
-        if dirtyUnits[np.unit] then
-          if np.owner then muteBlizzardShields(np.bar, np.owner, np.unit) end
-          updateBar(np.unit, np.bar, settings.nameplates, np.plate)
-          local o = overlays[np.bar]
-          if o then o.plate = true; o.party = false end
-        else
-          local o = overlays[np.bar]
-          if o and o.shown then
-            local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(np.unit)
-            local castOn = BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
-              and BIT.Plate.CastOnUnit(np.unit, np.plate, np.bar)
-            local edge = (dotOn == true) or (castOn == true)
-            if edge ~= o.edge then
-              pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
-              pcall(syncBarLayer, o, np.bar, true, edge)
-              if M._syncShieldFX then pcall(M._syncShieldFX, o, np.unit, np.bar, false, o._fxSecret) end
-            end
+    elseif hasDirtyUnits then
+      local anyPlateDirty = dirtyUnits.target == true
+      if not anyPlateDirty then
+        for u in pairs(dirtyUnits) do
+          if type(u) == "string" and u:sub(1, 9) == "nameplate" then anyPlateDirty = true; break end
+        end
+      end
+      if anyPlateDirty then
+        for _, np in ipairs(nameplateBars()) do
+          if dirtyUnits[np.unit] then
+            if np.owner then muteBlizzardShields(np.bar, np.owner, np.unit) end
+            updateBar(np.unit, np.bar, settings.nameplates, np.plate)
+            local o = overlays[np.bar]
+            if o then o.plate = true; o.party = false end
           end
         end
       end
     end
-    -- Immediately hide any plate overlay whose underlying health bar just turned hidden / name-only / alpha 0.
+    -- Sync edge-yield on shown plate overlays and hide any whose underlying health bar turned hidden / alpha 0.
     for bar, o in pairs(overlays) do
-      if o.plate and o.shown and not visiblePlateBar(bar) then
-        o.snap = true
-        hideOverlay(o)
+      if o.plate and o.shown then
+        if not visiblePlateBar(bar) then
+          o.snap = true
+          hideOverlay(o)
+        elseif not full and type(o.unit) == "string" then
+          local dotOn = BIT.Plate and type(BIT.Plate.DotOnUnit) == "function" and BIT.Plate.DotOnUnit(o.unit)
+          local castOn = BIT.Plate and type(BIT.Plate.CastOnUnit) == "function"
+            and BIT.Plate.CastOnUnit(o.unit, o.plateRef, bar)
+          local edge = (dotOn == true) or (castOn == true)
+          if edge ~= o.edge then
+            pcall(applyOverlayMode, o, edge, o.orientation == "VERTICAL")
+            pcall(syncBarLayer, o, bar, true, edge)
+            if M._syncShieldFX then pcall(M._syncShieldFX, o, o.unit, bar, false, o._fxSecret) end
+          end
+        end
       end
     end
   end

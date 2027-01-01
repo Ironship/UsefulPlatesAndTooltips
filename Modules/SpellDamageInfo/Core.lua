@@ -141,7 +141,7 @@ end
 -- /reload brought the numbers back, and the one thing a /reload renews that nothing else did is this
 -- cache. (That the sickness is in the text is not proven: no sick description has been read.) A text
 -- that cannot be read now leaves the last one in use.
-local RECHECK = 2
+local RECHECK = 10
 -- A refresh of the bars spends at most PARSE_BUDGET milliseconds on reading texts (each read costs about a
 -- millisecond: on Retail a buff can change every one at once, and after a talent change or a loading screen the
 -- cache is empty and every button's spell needs its first reading). A text over budget keeps its last reading, a spell
@@ -1874,7 +1874,7 @@ local frame = CreateFrame("Frame")
 
 local UPDATE_EVENTS = {
   "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
-  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PET_BAR_UPDATE", "PET_BAR_UPDATE_USABLE",
+  "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PET_BAR_UPDATE",
   -- an item's data can arrive after its button was drawn (a consumable dragged onto a
   -- bar): paint the numbers again once it is here
   "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
@@ -1980,6 +1980,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
       if ns.RefreshFinishers then ns.RefreshFinishers() end
     end
   elseif event == "MODIFIER_STATE_CHANGED" then
+    -- Ignore Shift/Ctrl/Alt pressed while typing in chat or an edit box.
+    if type(GetCurrentKeyBoardFocus) == "function" then
+      local okF, focus = pcall(GetCurrentKeyBoardFocus)
+      if okF and not isSecret(focus) and focus ~= nil then return end
+    end
     ns.Refresh()
     if C_Timer and type(C_Timer.After) == "function" and not frame._modPending then
       frame._modPending = true

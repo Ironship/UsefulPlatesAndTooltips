@@ -308,6 +308,22 @@ local function isRetailClient()
     return BIT.IsRetail ~= nil and BIT.IsRetail() == true
 end
 
+local HEALER_CLASSES = {
+    DRUID = true, PRIEST = true, SHAMAN = true, PALADIN = true, MONK = true, EVOKER = true,
+}
+-- Non-healer classes on Classic/Forever cannot cast HoT buffs on party/raid/other units during combat
+-- (bandages and Mend Pet/Health Funnel are tracked via channels/pet). Retail keeps scanning for pet HoTs like Spirit Mend.
+local function playerCanHealOthers()
+    if isRetailClient() then return true end
+    local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+    if type(cls) ~= "string" or cls == "" then
+        local _, c = ask(UnitClass, "player")
+        cls = c
+    end
+    if type(cls) ~= "string" or cls == "" then return true end
+    return HEALER_CLASSES[cls] == true
+end
+
 local function spellNameByID(spellID)
     local fn = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
     return ask(fn, spellID)
@@ -417,6 +433,15 @@ local function auraHots(unit)
     dirtyAuras[unit] = nil
     local isSelf = unit == "player" or ask(UnitIsUnit, unit, "player") == true
     local isPet = not isSelf and (unit == "pet" or ask(UnitIsUnit, unit, "pet") == true)
+    -- Skip 1..40 GetBuffDataByIndex AuraData allocations on allies in combat when this class has no ally HoTs.
+    if not isSelf and not isPet and not playerCanHealOthers() and next(active) == nil
+        and ask(InCombatLockdown) == true then
+        local list = (cached and cached.list) or {}
+        clearMap(list)
+        if not cached then cached = {}; auraCache[unit] = cached end
+        cached.list, cached.at, cached.unreadable = list, now, nil
+        return list
+    end
     -- Scan into a fresh table (reusing a spare buffer per unit) so any error/secret/truncated scan
     -- leaves the previously cached/active fallback table untouched.
     local list = (cached and cached.spare) or {}
@@ -1203,9 +1228,15 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         if not isSecret(unit) and type(unit) == "string" then
             if auraCache[unit] then dirtyAuras[unit] = true end
             if ns.MarkUnitDirty and not ns.off then
-                if unit == "player" or unit == "pet" or unit == "target" or unit == "focus"
-                    or isGroupToken(unit) or (isPlateToken(unit) and (auraCache[unit] ~= nil or ask(InCombatLockdown) ~= true)) then
+                if unit == "player" or unit == "pet" then
                     ns.MarkUnitDirty(unit)
+                elseif (unit == "target" or unit == "focus" or isGroupToken(unit)
+                    or (isPlateToken(unit) and (auraCache[unit] ~= nil or ask(InCombatLockdown) ~= true)))
+                    and (type(UnitCanAssist) ~= "function" or ask(UnitCanAssist, "player", unit) ~= false) then
+                    -- Never wake 20 Hz heal updates for enemy debuffs or non-healer combat party aura bursts.
+                    if playerCanHealOthers() or Hots.HasAnyActive() or ask(InCombatLockdown) ~= true then
+                        ns.MarkUnitDirty(unit)
+                    end
                 end
             end
             if unit == "player" then

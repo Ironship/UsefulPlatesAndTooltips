@@ -2264,10 +2264,12 @@ function HunterFXMT:SetEnabled(on)
     if self.enabled == want then return end
     self.enabled = want
     if want then
+        self._visAt = nil
         setShown(self.frame, true)
         registerActive(self)
     else
         self.band = nil
+        self._visAt = nil
         self:_hideAll()
         setShown(self.frame, false)
         unregisterActive(self)
@@ -2286,6 +2288,7 @@ function HunterFXMT:SetState(bandName, shape, activeCount, totalSlots, scatter, 
     self.g = (not isSecret(g) and type(g) == "number") and g or 0.85
     self.b = (not isSecret(b) and type(b) == "number") and b or 0.3
     if self.enabled and bandName and bandName ~= "OOR" then
+        if changedBand or not activeIndex[self] then self._visAt = nil end
         setShown(self.frame, true)
         registerActive(self)
     end
@@ -2321,11 +2324,22 @@ function HunterFXMT:_step(dt)
         setShown(self.frame, false)
         return stepTinyPool(self.pool, dt)
     end
-    if not safeShown(self.scene) then
+    local now = type(GetTime) == "function" and GetTime() or 0
+    if not self._visAt or (now - self._visAt) >= 0.25 then
+        self._visAt = now
+        self._sceneVis = safeShown(self.scene)
+        if self._sceneVis then
+            syncFrameLayer(self.frame, self.scene, self.levelOffset)
+        end
+    end
+    if not self._sceneVis then
         setShown(self.frame, false)
+        if not self.preview then
+            self._visAt = nil
+            return false -- sleep until OnShow / SetState wakes us
+        end
         return true
     end
-    syncFrameLayer(self.frame, self.scene, self.levelOffset)
     setShown(self.frame, true)
     self.t = self.t + dt
     self.u = (self.u + dt * 0.36) % 1
@@ -2337,17 +2351,31 @@ function HunterFXMT:_step(dt)
         else flashBoost = 1 - self.flashAge / 0.32 end
     end
 
+    local function cachedSize(obj, fw, fh)
+        if self._szObj == obj and self._szAt and (now - self._szAt) < 0.5 then
+            return self._szW, self._szH
+        end
+        local w, h = safeSize(obj, fw, fh)
+        self._szObj, self._szAt, self._szW, self._szH = obj, now, w, h
+        return w, h
+    end
+
     local band = self.band
     if band == "DEAD" then
         setShown(self.caustic, false)
         setShown(self.rim, false)
         local icon = self.scene.deadIcon
         if type(icon) == "table" and safeShown(icon) then
-            local iw, ih = safeSize(icon, 24, 24)
+            local iw, ih = cachedSize(icon, 24, 24)
             local pulse = 0.5 + 0.5 * sin(self.t * 8.5)
-            self.halo:ClearAllPoints()
-            self.halo:SetPoint("CENTER", icon, "CENTER", 0, 0)
-            setSize(self.halo, iw * (1.45 + 0.38 * pulse), ih * (1.45 + 0.38 * pulse))
+            if self._haloAnchor ~= icon then
+                self._haloAnchor = icon
+                self.halo:ClearAllPoints()
+                self.halo:SetPoint("CENTER", icon, "CENTER", 0, 0)
+            end
+            local hw = floor(iw * (1.45 + 0.38 * pulse) * 2 + 0.5) / 2
+            local hh = floor(ih * (1.45 + 0.38 * pulse) * 2 + 0.5) / 2
+            setSize(self.halo, hw, hh)
             setShown(self.halo, true)
             setLook(self.halo, 1.00, 0.18, 0.16, 0.38 + 0.45 * pulse)
             setShown(self.glint, false)
@@ -2367,16 +2395,25 @@ function HunterFXMT:_step(dt)
         setShown(self.rim, false)
         local icon = self.scene.meleeIcon
         if type(icon) == "table" and safeShown(icon) then
-            local iw, ih = safeSize(icon, 24, 24)
+            local iw, ih = cachedSize(icon, 24, 24)
             local pulse = 0.5 + 0.5 * sin(self.t * 4.6)
-            self.halo:ClearAllPoints()
-            self.halo:SetPoint("CENTER", icon, "CENTER", 0, 0)
-            setSize(self.halo, iw * (1.40 + 0.26 * pulse), ih * (1.40 + 0.26 * pulse))
+            if self._haloAnchor ~= icon then
+                self._haloAnchor = icon
+                self.halo:ClearAllPoints()
+                self.halo:SetPoint("CENTER", icon, "CENTER", 0, 0)
+            end
+            local hw = floor(iw * (1.40 + 0.26 * pulse) * 2 + 0.5) / 2
+            local hh = floor(ih * (1.40 + 0.26 * pulse) * 2 + 0.5) / 2
+            setSize(self.halo, hw, hh)
             setShown(self.halo, true)
             setLook(self.halo, 0.30, 1.00, 0.48, 0.28 + 0.30 * pulse)
-            self.glint:ClearAllPoints()
-            self.glint:SetPoint("CENTER", icon, "CENTER", iw * 0.22, ih * 0.22)
-            local gsz = iw * (0.45 + 0.35 * pulse)
+            local gx, gy = floor(iw * 0.22 * 2 + 0.5) / 2, floor(ih * 0.22 * 2 + 0.5) / 2
+            if self._glintAnchor ~= icon or self._glintX ~= gx or self._glintY ~= gy then
+                self._glintAnchor, self._glintX, self._glintY = icon, gx, gy
+                self.glint:ClearAllPoints()
+                self.glint:SetPoint("CENTER", icon, "CENTER", gx, gy)
+            end
+            local gsz = floor(iw * (0.45 + 0.35 * pulse) * 2 + 0.5) / 2
             setSize(self.glint, gsz, gsz)
             setShown(self.glint, true)
             setLook(self.glint, 0.85, 1.00, 0.88, 0.45 + 0.50 * pulse)
@@ -2389,17 +2426,23 @@ function HunterFXMT:_step(dt)
         setShown(self.glint, false)
         local fill = self.scene.bar and self.scene.bar.markers and self.scene.bar.markers[1]
         if type(fill) == "table" and safeShown(fill) then
-            local fw, fh = safeSize(fill, 60, 12)
-            self.caustic:ClearAllPoints()
-            self.caustic:SetAllPoints(fill)
+            local fw, fh = cachedSize(fill, 60, 12)
+            if self._causticAnchor ~= fill then
+                self._causticAnchor = fill
+                self.caustic:ClearAllPoints()
+                self.caustic:SetAllPoints(fill)
+            end
             setCoords(self.caustic, self.u, self.u + max(0.5, fw / 72), self.v, self.v + max(0.35, fh / 24))
             setShown(self.caustic, true)
             setLook(self.caustic, min(1, self.r + 0.2), min(1, self.g + 0.2), min(1, self.b + 0.2), 0.36 + 0.28 * flashBoost)
-            local wob = floor(sin(self.t * 5.8) * 0.9 * 4 + 0.5) / 4
-            self.rim:ClearAllPoints()
-            self.rim:SetPoint("TOP", fill, "TOPRIGHT", wob, 1)
-            self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", wob, -1)
-            setWidth(self.rim, 6 + 3 * flashBoost)
+            local wob = floor(sin(self.t * 5.8) * 0.9 * 2 + 0.5) / 2
+            if self._rimAnchor ~= fill or self._rimWob ~= wob then
+                self._rimAnchor, self._rimWob = fill, wob
+                self.rim:ClearAllPoints()
+                self.rim:SetPoint("TOP", fill, "TOPRIGHT", wob, 1)
+                self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", wob, -1)
+            end
+            setWidth(self.rim, floor((6 + 3 * flashBoost) * 2 + 0.5) / 2)
             setShown(self.rim, true)
             setLook(self.rim, min(1, self.r + 0.35), min(1, self.g + 0.35), min(1, self.b + 0.35), 0.58 + 0.38 * flashBoost)
         else
@@ -2411,17 +2454,24 @@ function HunterFXMT:_step(dt)
         setShown(self.rim, false)
         local slot = self.scene.slots and self.scene.slots[self.activeCount]
         if type(slot) == "table" and safeShown(slot) then
-            local sw, sh = safeSize(slot, 14, 14)
+            local sw, sh = cachedSize(slot, 14, 14)
             local pulse = 0.5 + 0.5 * sin(self.t * (self.scatter and self.activeCount == 3 and 7.2 or 4.2))
-            self.halo:ClearAllPoints()
-            self.halo:SetPoint("CENTER", slot, "CENTER", 0, 0)
+            if self._haloAnchor ~= slot then
+                self._haloAnchor = slot
+                self.halo:ClearAllPoints()
+                self.halo:SetPoint("CENTER", slot, "CENTER", 0, 0)
+            end
             local scale = 1.65 + 0.35 * pulse + 0.55 * flashBoost
-            setSize(self.halo, sw * scale, sh * scale)
+            setSize(self.halo, floor(sw * scale * 2 + 0.5) / 2, floor(sh * scale * 2 + 0.5) / 2)
             setShown(self.halo, true)
             setLook(self.halo, self.r, self.g, self.b, 0.32 + 0.36 * pulse + 0.32 * flashBoost)
-            self.glint:ClearAllPoints()
-            self.glint:SetPoint("CENTER", slot, "CENTER", sw * 0.14, sh * 0.16)
-            local gsz = max(6, min(sw, sh) * (0.55 + 0.35 * pulse))
+            local gx, gy = floor(sw * 0.14 * 2 + 0.5) / 2, floor(sh * 0.16 * 2 + 0.5) / 2
+            if self._glintAnchor ~= slot or self._glintX ~= gx or self._glintY ~= gy then
+                self._glintAnchor, self._glintX, self._glintY = slot, gx, gy
+                self.glint:ClearAllPoints()
+                self.glint:SetPoint("CENTER", slot, "CENTER", gx, gy)
+            end
+            local gsz = floor(max(6, min(sw, sh) * (0.55 + 0.35 * pulse)) * 2 + 0.5) / 2
             setSize(self.glint, gsz, gsz)
             setShown(self.glint, true)
             setLook(self.glint, min(1, self.r + 0.35), min(1, self.g + 0.35), min(1, self.b + 0.35), (0.35 + 0.50 * pulse))
@@ -2983,8 +3033,10 @@ function ScrollMT:SetEnabled(on)
     if self.enabled == want then return end
     self.enabled = want
     if want then
+        self._checkAt = nil
         registerActive(self)
     else
+        self._checkAt = nil
         setShown(self.clip, false)
         unregisterActive(self)
     end
@@ -3011,7 +3063,7 @@ function ScrollMT:SetTexture(path)
         self.tex2:SetTexture(path, "REPEAT", "REPEAT")
         self.tex2._bfxL = nil
     end
-    self._sizeAt = nil
+    self._checkAt = nil
 end
 
 function ScrollMT:SetSpeed(u, v)
@@ -3032,11 +3084,12 @@ function ScrollMT:AddEnergy(x)
 end
 
 function ScrollMT:SetHost(parent, layerHost, barHost, visibilityHost)
+    local changed = false
     if parent and parent ~= self.parent and not (type(InCombatLockdown) == "function" and InCombatLockdown()) then
-        if pcall(self.clip.SetParent, self.clip, parent) then self.parent = parent end
+        if pcall(self.clip.SetParent, self.clip, parent) then self.parent = parent; changed = true end
     end
-    if layerHost ~= nil then self.layerHost = layerHost end
-    if visibilityHost ~= nil then self.visibilityHost = visibilityHost end
+    if layerHost ~= nil and layerHost ~= self.layerHost then self.layerHost = layerHost; changed = true end
+    if visibilityHost ~= nil and visibilityHost ~= self.visibilityHost then self.visibilityHost = visibilityHost; changed = true end
     if barHost and barHost ~= self.barHost then
         self.barHost = barHost
         self.tex:ClearAllPoints()
@@ -3047,16 +3100,18 @@ function ScrollMT:SetHost(parent, layerHost, barHost, visibilityHost)
             self.tex2:SetAllPoints(barHost)
             self.tex2._bfxL = nil
         end
-        self._sizeAt = nil
+        changed = true
     end
+    if changed then self._checkAt = nil end
 end
 
 function ScrollMT:SetSpan(spanTex, barHost)
+    local changed = false
     if spanTex and spanTex ~= self.span then
         self.span = spanTex
         self.clip:ClearAllPoints()
         self.clip:SetAllPoints(spanTex)
-        self._sizeAt = nil
+        changed = true
     end
     if barHost and barHost ~= self.barHost then
         self.barHost = barHost
@@ -3068,8 +3123,9 @@ function ScrollMT:SetSpan(spanTex, barHost)
             self.tex2:SetAllPoints(barHost)
             self.tex2._bfxL = nil
         end
-        self._sizeAt = nil
+        changed = true
     end
+    if changed then self._checkAt = nil end
 end
 
 function ScrollMT:SetMask(maskBar)
@@ -3090,26 +3146,38 @@ function ScrollMT:_step(dt)
         setShown(self.clip, false)
         return false -- SetColor with a visible alpha wakes it
     end
-    if not safeShown(self.parent) or not safeShown(self.span)
-        or (self.visibilityHost and not safeShown(self.visibilityHost)) then
+    local now = type(GetTime) == "function" and GetTime() or 0
+    if not self._checkAt or (now - self._checkAt) >= 0.5 then
+        self._checkAt = now
+        local vis = safeShown(self.parent) and safeShown(self.span)
+            and (not self.visibilityHost or safeShown(self.visibilityHost))
+        self._visOk = vis
+        self._spanZero = false
+        if vis then
+            syncFrameLayer(self.clip, self.layerHost or self.parent, self.levelOffset)
+            -- Skip UV updates on plain zero-width bars (secret widths return nil and keep scrolling).
+            if type(self.span.GetWidth) == "function" then
+                local okW, sw = pcall(self.span.GetWidth, self.span)
+                if okW and not isSecret(sw) and type(sw) == "number" and sw <= 0.5 then
+                    self._spanZero = true
+                end
+            end
+            -- Read non-secret full barHost dimensions first so secret spanTex widths in combat never squish or swim!
+            local w, h = plainSize(self.barHost)
+            if not w then w, h = plainSize(self.span) end
+            self._cachedW, self._cachedH = w, h
+            self._pixelArt = isPixelArt()
+        end
+    end
+    if not self._visOk or self._spanZero then
         setShown(self.clip, false)
         return true
     end
-    syncFrameLayer(self.clip, self.layerHost or self.parent, self.levelOffset)
     if self.energyDecay and self.energy > 0 then
         self.energy = max(0, self.energy - 0.8 * dt)
     end
     local su, sv = 2.5, 0.35
-    local now = type(GetTime) == "function" and GetTime() or 0
-    local w, h
-    if self._sizeAt and (now - self._sizeAt) < 0.25 then
-        w, h = self._cachedW, self._cachedH
-    else
-        -- Read non-secret full barHost dimensions first so secret spanTex widths in combat never squish or swim!
-        w, h = plainSize(self.barHost)
-        if not w then w, h = plainSize(self.span) end
-        self._sizeAt, self._cachedW, self._cachedH = now, w, h
-    end
+    local w, h = self._cachedW, self._cachedH
     if w then
         su = max(1 / 64, floor(w / self.tile * 64 + 0.5) / 64)
         sv = max(1 / 64, floor(h / self.tileH * 64 + 0.5) / 64)
@@ -3120,7 +3188,7 @@ function ScrollMT:_step(dt)
     setCoords(self.tex, self.u, self.u + su, self.v, self.v + sv)
     if self.tex2 then
         -- Two-layer counter-drifting UV parallax (1.37x irrational scale ratio breaks wallpaper repetition).
-        if isPixelArt() then
+        if self._pixelArt then
             setShown(self.tex2, false)
         else
             self.u2 = (self.u2 - self.speedU * 0.61 * mult * dt) % 1

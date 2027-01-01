@@ -68,7 +68,24 @@ ns._const = {
     CHANNEL_AOE = { "target area", "nearby enemies", "all enemies", "zielgebiet", "umkreis" },
     UNITS = { "target", "focus", "mouseover", "softenemy" },
     UNITS_MO_LAST = { "target", "focus", "softenemy", "mouseover" },
+    COMBO_CLASSES = { ROGUE = true, DRUID = true },
 }
+
+-- Only Rogue and Druid use combo-point direct finishers; skip finisher scanning/polling for all other classes.
+-- Returns true when class is unknown (unit-test mocks).
+function ns._usesComboPoints()
+    if BIT.PlayerClass then
+        local cls = BIT.PlayerClass()
+        if type(cls) == "string" and cls ~= "" then return ns._const.COMBO_CLASSES[cls] == true end
+    end
+    if type(UnitClass) == "function" then
+        local ok, _, cls = pcall(UnitClass, "player")
+        if ok and not isSecret(cls) and type(cls) == "string" and cls ~= "" then
+            return ns._const.COMBO_CLASSES[cls] == true
+        end
+    end
+    return true
+end
 
 -- Is every school of the reported mask one of the expected cast's?
 local function schoolMatches(expects, mask)
@@ -1771,6 +1788,7 @@ function ns.setDisplayHost(host)
         killWindow:Hide()
     end
     positionKill()
+    if host and ns._wakeDriver then ns._wakeDriver() end
 end
 
 -- state: { name, min, max, value, school, health (percent of max), samples } or nil.
@@ -1779,6 +1797,7 @@ function ns.setPreviewState(state)
     updatePreviewHealth(previewHost)
     updatePreviewHealth(previewPlate)
     appliedSignature = nil
+    if state and ns._wakeDriver then ns._wakeDriver() end
 end
 
 local function attach()
@@ -2293,6 +2312,7 @@ local function playFlash()
             end
         end
         ns._fx.burstOtherSurfaces()
+        if ns._wakeDriver then ns._wakeDriver() end
     end
 end
 ns.playFlash = playFlash
@@ -3070,6 +3090,7 @@ function ns.setPlatePreview(host)
         local w = widgetsByPlate[old.plate]
         if w then hidePlateWidgets(w, true) end
     end
+    if host and ns._wakeDriver then ns._wakeDriver() end
 end
 
 local seenPlates = {}
@@ -3316,7 +3337,7 @@ ns._finisherCache = { valid = false, at = -math.huge }
 -- carries combo points and SpellDamageInfo can price at least one finisher on the bars at that count.
 local function refreshFinisherPreview(now)
     finisherPreview = nil
-    if not settings.finisherPreview or castInProgress or previewState or previewHost then return end
+    if not settings.finisherPreview or not ns._usesComboPoints() or castInProgress or previewState or previewHost then return end
     local enemyUnit = selectedEnemy()
     if not enemyUnit then return end
     local module = sdi()
@@ -3441,6 +3462,15 @@ local function safeRefresh()
         if not apiOk and not reportedErrors[apiErr] then
             reportedErrors[apiErr] = true
             trace("ERROR in API update: " .. tostring(apiErr))
+        end
+    end
+    if ns._wakeDriver then
+        local wantFin = settings and settings.finisherPreview and ns._usesComboPoints()
+            and (finisherScan.dirty or (finisherScan.ids and #finisherScan.ids > 0))
+            and selectedEnemy() ~= nil
+        if castInProgress or previewState or previewHost or previewPlate or wantFin
+            or ns._fx.hasPending or ns._displayShown or ns._frameOverlaysShown or next(seenPlates) then
+            ns._wakeDriver()
         end
     end
 end
@@ -3640,6 +3670,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         local _, powerType = ...
         if not isSecret(powerType) and powerType == "COMBO_POINTS" then
             ns._finisherCache.valid = false
+            if settings.finisherPreview and ns._usesComboPoints() and ns._wakeDriver then ns._wakeDriver() end
         end
 
     elseif event == "UNIT_AURA" then
@@ -3665,6 +3696,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
         finisherScan.dirty = true
+        if settings.finisherPreview and ns._usesComboPoints() and ns._wakeDriver then ns._wakeDriver() end
 
     elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_REGEN_ENABLED"
         or event == "SPELL_TEXT_UPDATE" or event == "SPELL_DATA_LOAD_RESULT" or event == "SPELLS_CHANGED"
@@ -3688,6 +3720,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         finisherScan.dirty = true
         if event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
             or event == "TRAIT_CONFIG_UPDATED" then ns._dirtyTalents = true end
+        if settings.finisherPreview and ns._usesComboPoints() and ns._wakeDriver then ns._wakeDriver() end
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         keyMemoAt = nil
@@ -3768,6 +3801,13 @@ frame:SetScript("OnEvent", function(self, event, ...)
     end
 end)
 
+ns._wakeDriver = function()
+    if ns.off then return end
+    if type(frame.IsShown) ~= "function" or not frame:IsShown() then
+        frame:Show()
+    end
+end
+
 local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(self, elapsed)
     if not settings then return end
@@ -3775,11 +3815,13 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < CFG.UPDATE_INTERVAL then return end
     sinceUpdate = 0
-    local wantFinisher = settings.finisherPreview
+    local wantFinisher = settings.finisherPreview and ns._usesComboPoints()
         and (finisherScan.dirty or (finisherScan.ids and #finisherScan.ids > 0))
         and selectedEnemy() ~= nil
-    if not castInProgress and not previewState and not previewHost and not wantFinisher
+    if not castInProgress and not previewState and not previewHost and not previewPlate and not wantFinisher
         and not ns._displayShown and not ns._frameOverlaysShown and not next(seenPlates) then
+        -- Sleep OnUpdate when completely idle (events still fire on hidden frames and wake us immediately).
+        if not ns._fx.hasPending and type(self.Hide) == "function" then self:Hide() end
         return
     end
     safeRefresh()

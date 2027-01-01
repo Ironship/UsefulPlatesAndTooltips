@@ -960,59 +960,99 @@ end
 -- the plate (throttled), and only accept a display anchored to (or parented to) THIS plate so stale displays never
 -- leave markers floating in space.
 local platyDisplays = setmetatable({}, { __mode = "k" })
+local platySeen = setmetatable({}, { __mode = "k" })
+local platyContainers = setmetatable({}, { __mode = "k" })
+local platyUIParentCount = -1
 local platyLastScan = -math.huge
+local platyTargetLastScan = -math.huge
+local platyTargetFails = 0
 local PLATY_RESCAN_INTERVAL = 2
 
-local function addPlatyChildren(ok, ...)
+-- Inspect one child inside a single pcall (replaces 3 separate read/readField pcalls per child).
+local function inspectPlatyChildBody(child, checkContainer)
+  local sec = type(issecretvalue) == "function" and issecretvalue or nil
+  if sec and sec(child) then return false, false end
+  local isForb = child.IsForbidden
+  if type(isForb) == "function" then
+    local f = isForb(child)
+    if (not sec or not sec(f)) and f == true then return false, false end
+  end
+  local w = child.widgets
+  local hasWidgets = w ~= nil and (not sec or not sec(w)) and type(w) == "table"
+  local isContainer = false
+  if checkContainer then
+    local getName = child.GetName
+    if type(getName) == "function" then
+      local name = getName(child)
+      if type(name) == "string" and (not sec or not sec(name)) and name:find("^Platynator") then
+        isContainer = true
+      end
+    end
+  end
+  return hasWidgets, isContainer
+end
+
+local function addPlatyChildren(useSeen, trackContainers, ok, ...)
   if not ok then return false end
   local added = false
   local n = select("#", ...)
   for i = 1, n do
     local child = select(i, ...)
-    if type(child) == "table" and not platyDisplays[child]
-        and read(child.IsForbidden, child) ~= true
-        and type(readField(child, "widgets")) == "table" then
-      platyDisplays[child] = true
-      added = true
+    if type(child) == "table" and not platyDisplays[child] and (not useSeen or not platySeen[child]) then
+      local okC, hasWidgets, isContainer = pcall(inspectPlatyChildBody, child, trackContainers)
+      if okC then
+        if useSeen then platySeen[child] = true end
+        if hasWidgets then
+          platyDisplays[child] = true
+          added = true
+        end
+        if isContainer and platyContainers[child] == nil then
+          platyContainers[child] = -1
+        end
+      end
     end
   end
   return added
 end
 
-local function addPlatyDisplays(parent)
+local function addPlatyDisplays(parent, useSeen, trackContainers)
   if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return false end
-  return addPlatyChildren(pcall(parent.GetChildren, parent))
+  return addPlatyChildren(useSeen, trackContainers, pcall(parent.GetChildren, parent))
 end
 
-local function scanPlatyContainerChildren(ok, ...)
-  if not ok then return end
-  local n = select("#", ...)
-  for i = 1, n do
-    local child = select(i, ...)
-    if type(child) == "table" then
-      if not platyDisplays[child] and read(child.IsForbidden, child) ~= true
-          and type(readField(child, "widgets")) == "table" then
-        platyDisplays[child] = true
-      end
-      local name = read(child.GetName, child)
-      if type(name) == "string" and not isSecret(name) and name:find("^Platynator") then
-        addPlatyDisplays(child)
-      end
+local function scanKnownPlatyContainers(force)
+  local added = false
+  for container, prevCount in pairs(platyContainers) do
+    local cur = read(container.GetNumChildren, container)
+    if force or cur == nil or cur ~= prevCount then
+      platyContainers[container] = cur or -1
+      if addPlatyDisplays(container, not force, false) then added = true end
     end
   end
+  return added
 end
 
 -- deep: also looks inside UIParent frames named "Platynator...", in case its fixed target display hangs off a
--- container of its own (DoesItDie 6101b81). Calls UIParent:GetChildren() only once.
-local function scanPlatyDisplays(plate, deep)
+-- container of its own (DoesItDie 6101b81). Skips UIParent:GetChildren() whenever GetNumChildren() is unchanged,
+-- and inspects only unseen children in a single pcall when new frames appear.
+local function scanPlatyDisplays(plate, deep, force)
   local t0 = BIT.Perf and BIT.Perf.Begin()
-  if deep and type(UIParent) == "table" and type(UIParent.GetChildren) == "function" then
-    scanPlatyContainerChildren(pcall(UIParent.GetChildren, UIParent))
-  else
-    addPlatyDisplays(UIParent)
+  if force then
+    platyUIParentCount = -1
+    for k in pairs(platySeen) do platySeen[k] = nil end
   end
-  addPlatyDisplays(plate)
+  local added = false
+  if type(UIParent) == "table" and type(UIParent.GetChildren) == "function" then
+    local curCount = read(UIParent.GetNumChildren, UIParent)
+    if force or curCount == nil or curCount ~= platyUIParentCount then
+      if addPlatyDisplays(UIParent, not force, true) then added = true end
+      if curCount ~= nil then platyUIParentCount = curCount end
+    end
+    if deep and scanKnownPlatyContainers(force) then added = true end
+  end
+  if addPlatyDisplays(plate, false, false) then added = true end
   if BIT.Perf then BIT.Perf.End("PlateLayout.scanPlaty", t0) end
+  return added
 end
 
 local function platyOnPlate(display, plate)
@@ -1053,16 +1093,14 @@ local function findPlatynatorBar(plate, unit)
   if type(Platynator) ~= "table" then return nil end
   local bar = platyBarFor(plate, unit)
   if bar then return bar end
-  if addPlatyDisplays(plate) then
+  if addPlatyDisplays(plate, false) then
     bar = platyBarFor(plate, unit)
     if bar then return bar end
   end
   local now = GetTime()
   if now - platyLastScan < PLATY_RESCAN_INTERVAL then return nil end
   platyLastScan = now
-  local t0 = BIT.Perf and BIT.Perf.Begin()
-  local added = addPlatyDisplays(UIParent)
-  if BIT.Perf then BIT.Perf.End("PlateLayout.scanPlaty", t0) end
+  local added = scanPlatyDisplays(plate, false, false)
   if added then return platyBarFor(plate, unit) end
   return nil
 end
@@ -1101,16 +1139,20 @@ local function platyTargetBarFor(plate, unit)
   end
 end
 
-local platyTargetLastScan = -math.huge
-
 local function findPlatyTargetBar(plate, unit, force)
   local bar = platyTargetBarFor(plate, unit)
-  if bar then return bar end
+  if bar then
+    platyTargetFails = 0
+    return bar
+  end
   local now = GetTime()
-  if not force and now - platyTargetLastScan < PLATY_RESCAN_INTERVAL then return nil end
+  local wait = PLATY_RESCAN_INTERVAL * (2 ^ math.min(platyTargetFails, 3))
+  if not force and now - platyTargetLastScan < wait then return nil end
   platyTargetLastScan = now
-  scanPlatyDisplays(plate, true)
-  return platyTargetBarFor(plate, unit)
+  scanPlatyDisplays(plate, true, force == true)
+  bar = platyTargetBarFor(plate, unit)
+  platyTargetFails = bar and 0 or (platyTargetFails + 1)
+  return bar
 end
 
 -- The bar of Platynator's fixed target display for the current target. With no plate, finds the target's plate
@@ -1143,7 +1185,7 @@ end
 -- Diagnostic summary for /dotinfo plates when Platynator is loaded.
 function Plate.PlatynatorProbe(plate, unit)
   if type(Platynator) ~= "table" or type(plate) ~= "table" then return nil end
-  scanPlatyDisplays(plate)
+  scanPlatyDisplays(plate, true, true)
   local out = {}
   for display in pairs(platyDisplays) do
     if read(display.IsForbidden, display) ~= true
@@ -1247,6 +1289,10 @@ clearPlateCaches = function()
   for k in pairs(unitFrameCache) do unitFrameCache[k] = nil end
   platyLastScan = -math.huge
   platyTargetLastScan = -math.huge
+  platyTargetFails = 0
+  platyUIParentCount = -1
+  platyUIParentDeepCount = -1
+  for k in pairs(platySeen) do platySeen[k] = nil end
 end
 
 function Plate.HealthBar(plate, unit)
@@ -1302,6 +1348,9 @@ do
       for k in pairs(reverseCache) do reverseCache[k] = nil end
       platyLastScan = -math.huge
       platyTargetLastScan = -math.huge
+      platyTargetFails = 0
+      platyUIParentCount = -1
+      platyUIParentDeepCount = -1
       return
     end
     if event == "PLAYER_FOCUS_CHANGED" then
@@ -1313,7 +1362,6 @@ do
       unitFrameCache.targettarget = nil
       local targetPlate = currentTargetPlate()
       if type(targetPlate) == "table" then lookupCache[targetPlate] = nil end
-      platyTargetLastScan = -math.huge
       return
     end
     if type(unit) ~= "string" or isSecret(unit) then return end
@@ -1325,10 +1373,6 @@ do
       searchCache[plate] = nil
       rightEdgeCache[plate] = nil
       hostCache[plate] = nil
-      local targetPlate = currentTargetPlate()
-      if (targetPlate and plate == targetPlate) or (event == "NAME_PLATE_UNIT_REMOVED" and not targetPlate) then
-        platyTargetLastScan = -math.huge
-      end
     end
   end)
   if BIT.Perf then BIT.Perf.Watch(watcher, "OnEvent", "PlateLayout") end

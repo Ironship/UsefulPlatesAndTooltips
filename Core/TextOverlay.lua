@@ -23,7 +23,9 @@ local isSecret = BIT.IsSecret or function(v)
     return type(issecretvalue) == "function" and issecretvalue(v) or false
 end
 
-local SYNC_INTERVAL = 0.1
+local SYNC_INTERVAL = 0.2
+local STYLE_INTERVAL = 1.0
+local HIDDEN_RETRY_INTERVAL = 0.5
 local NAMED_KEYS = { "Text", "TextString", "LeftText", "RightText", "HealthBarText" }
 
 local entries = setmetatable({}, { __mode = "k" })
@@ -186,7 +188,7 @@ local function copyFont(mine, theirs, isPlate)
     end
 end
 
-local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame)
+local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame, now)
     local secretShown = isSecret(shown)
     if not secretShown and not shown then
         if mine._shown ~= false then
@@ -195,157 +197,161 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
         end
         return
     end
-    copyFont(mine, theirs, isPlate)
-    if wholeLine and not mine._lineH and type(mine.GetLineHeight) == "function" and type(mine.SetFontHeight) == "function" then
-        local okH, lh = pcall(mine.GetLineHeight, mine)
-        if okH and type(lh) == "number" and not isSecret(lh) and lh > 0 then
-            mine._lineH = lh
-            pcall(mine.SetFontHeight, mine, lh)
-        end
-    end
-    if type(theirs.GetTextColor) == "function" then
-        local okC, r, g, b, a = pcall(theirs.GetTextColor, theirs)
-        if okC then
-            if isSecret(r) or isSecret(g) or isSecret(b) or isSecret(a) then
-                mine._tcR = nil
-                pcall(mine.SetTextColor, mine, r, g, b, a)
-            elseif mine._tcR ~= r or mine._tcG ~= g or mine._tcB ~= b or mine._tcA ~= a then
-                mine._tcR, mine._tcG, mine._tcB, mine._tcA = r, g, b, a
-                pcall(mine.SetTextColor, mine, r, g, b, a)
+    local fullStyle = not mine._styleAt or (now - mine._styleAt) >= STYLE_INTERVAL or mine._anchor ~= theirs
+    if fullStyle then
+        mine._styleAt = now
+        copyFont(mine, theirs, isPlate)
+        if wholeLine and not mine._lineH and type(mine.GetLineHeight) == "function" and type(mine.SetFontHeight) == "function" then
+            local okH, lh = pcall(mine.GetLineHeight, mine)
+            if okH and type(lh) == "number" and not isSecret(lh) and lh > 0 then
+                mine._lineH = lh
+                pcall(mine.SetFontHeight, mine, lh)
             end
         end
-    end
-    if type(theirs.GetVertexColor) == "function" then
-        local okC, r, g, b = pcall(theirs.GetVertexColor, theirs)
-        if okC and (isSecret(r) or isSecret(g) or isSecret(b) or r ~= mine._vr or g ~= mine._vg or b ~= mine._vb) then
-            if isSecret(r) or isSecret(g) or isSecret(b) then
-                mine._vr = nil
-            else
-                mine._vr, mine._vg, mine._vb = r, g, b
-            end
-            pcall(mine.SetVertexColor, mine, r, g, b)
-        end
-    end
-    if type(theirs.GetShadowColor) == "function" then
-        local okS, r, g, b, a = pcall(theirs.GetShadowColor, theirs)
-        if okS then
-            if isSecret(r) or isSecret(g) or isSecret(b) or isSecret(a) then
-                mine._scR = nil
-                pcall(mine.SetShadowColor, mine, r, g, b, a)
-            elseif mine._scR ~= r or mine._scG ~= g or mine._scB ~= b or mine._scA ~= a then
-                mine._scR, mine._scG, mine._scB, mine._scA = r, g, b, a
-                pcall(mine.SetShadowColor, mine, r, g, b, a)
-            end
-        end
-    end
-    if type(theirs.GetShadowOffset) == "function" then
-        local okO, x, y = pcall(theirs.GetShadowOffset, theirs)
-        if okO then
-            if isSecret(x) or isSecret(y) then
-                mine._soX = nil
-                pcall(mine.SetShadowOffset, mine, x, y)
-            elseif mine._soX ~= x or mine._soY ~= y then
-                mine._soX, mine._soY = x, y
-                pcall(mine.SetShadowOffset, mine, x, y)
-            end
-        end
-    end
-    local okJH, jh = pcall(theirs.GetJustifyH, theirs)
-    if okJH then
-        if isSecret(jh) then
-            mine._jH = nil
-            pcall(mine.SetJustifyH, mine, jh)
-        elseif mine._jH ~= jh then
-            mine._jH = jh
-            pcall(mine.SetJustifyH, mine, jh)
-        end
-    end
-    if type(theirs.GetJustifyV) == "function" then
-        local okJV, jv = pcall(theirs.GetJustifyV, theirs)
-        if okJV then
-            if isSecret(jv) then
-                mine._jV = nil
-                pcall(mine.SetJustifyV, mine, jv)
-            elseif mine._jV ~= jv then
-                mine._jV = jv
-                pcall(mine.SetJustifyV, mine, jv)
-            end
-        end
-    end
-    if type(theirs.IsSnappingToPixelGrid) == "function" and type(mine.SetSnapToPixelGrid) == "function" then
-        local okSn, sn = pcall(theirs.IsSnappingToPixelGrid, theirs)
-        if okSn then
-            if isSecret(sn) then
-                mine._snap = nil
-                pcall(mine.SetSnapToPixelGrid, mine, sn)
-            elseif mine._snap ~= sn then
-                mine._snap = sn
-                pcall(mine.SetSnapToPixelGrid, mine, sn)
-            end
-        end
-    end
-
-    if type(theirs.GetScale) == "function" then
-        local okIg, ign = pcall(theirs.IsIgnoringParentScale, theirs)
-        local okSc, sc = pcall(theirs.GetScale, theirs)
-        if not (okIg and not isSecret(ign) and type(ign) == "boolean") then ign = mine._ignScale or false end
-        if not (okSc and type(sc) == "number" and not isSecret(sc) and sc > 0) then sc = mine._scale or 1 end
-        if not ign and type(hostFrame) == "table" and type(hostFrame.GetEffectiveScale) == "function"
-            and type(theirs.GetParent) == "function" then
-            local okTp, tp = pcall(theirs.GetParent, theirs)
-            if okTp and type(tp) == "table" and not isSecret(tp) and type(tp.GetEffectiveScale) == "function" then
-                local okTs, ts = pcall(tp.GetEffectiveScale, tp)
-                local okHs, hs = pcall(hostFrame.GetEffectiveScale, hostFrame)
-                if okTs and okHs and not isSecret(ts) and not isSecret(hs)
-                    and type(ts) == "number" and type(hs) == "number" and ts > 0 and hs > 0 then
-                    local ratio = ts / hs
-                    if math.abs(ratio - 1) > 0.0005 then sc = sc * ratio end
+        if type(theirs.GetTextColor) == "function" then
+            local okC, r, g, b, a = pcall(theirs.GetTextColor, theirs)
+            if okC then
+                if isSecret(r) or isSecret(g) or isSecret(b) or isSecret(a) then
+                    mine._tcR = nil
+                    pcall(mine.SetTextColor, mine, r, g, b, a)
+                elseif mine._tcR ~= r or mine._tcG ~= g or mine._tcB ~= b or mine._tcA ~= a then
+                    mine._tcR, mine._tcG, mine._tcB, mine._tcA = r, g, b, a
+                    pcall(mine.SetTextColor, mine, r, g, b, a)
                 end
             end
         end
-        if mine._ignScale ~= ign or not mine._scale or math.abs(sc - mine._scale) > 0.0005 then
-            mine._ignScale, mine._scale = ign, sc
-            if type(mine.SetIgnoreParentScale) == "function" then
-                pcall(mine.SetIgnoreParentScale, mine, not ign)
-                pcall(mine.SetScale, mine, sc)
-                pcall(mine.SetIgnoreParentScale, mine, ign)
+        if type(theirs.GetVertexColor) == "function" then
+            local okC, r, g, b = pcall(theirs.GetVertexColor, theirs)
+            if okC and (isSecret(r) or isSecret(g) or isSecret(b) or r ~= mine._vr or g ~= mine._vg or b ~= mine._vb) then
+                if isSecret(r) or isSecret(g) or isSecret(b) then
+                    mine._vr = nil
+                else
+                    mine._vr, mine._vg, mine._vb = r, g, b
+                end
+                pcall(mine.SetVertexColor, mine, r, g, b)
+            end
+        end
+        if type(theirs.GetShadowColor) == "function" then
+            local okS, r, g, b, a = pcall(theirs.GetShadowColor, theirs)
+            if okS then
+                if isSecret(r) or isSecret(g) or isSecret(b) or isSecret(a) then
+                    mine._scR = nil
+                    pcall(mine.SetShadowColor, mine, r, g, b, a)
+                elseif mine._scR ~= r or mine._scG ~= g or mine._scB ~= b or mine._scA ~= a then
+                    mine._scR, mine._scG, mine._scB, mine._scA = r, g, b, a
+                    pcall(mine.SetShadowColor, mine, r, g, b, a)
+                end
+            end
+        end
+        if type(theirs.GetShadowOffset) == "function" then
+            local okO, x, y = pcall(theirs.GetShadowOffset, theirs)
+            if okO then
+                if isSecret(x) or isSecret(y) then
+                    mine._soX = nil
+                    pcall(mine.SetShadowOffset, mine, x, y)
+                elseif mine._soX ~= x or mine._soY ~= y then
+                    mine._soX, mine._soY = x, y
+                    pcall(mine.SetShadowOffset, mine, x, y)
+                end
+            end
+        end
+        local okJH, jh = pcall(theirs.GetJustifyH, theirs)
+        if okJH then
+            if isSecret(jh) then
+                mine._jH = nil
+                pcall(mine.SetJustifyH, mine, jh)
+            elseif mine._jH ~= jh then
+                mine._jH = jh
+                pcall(mine.SetJustifyH, mine, jh)
+            end
+        end
+        if type(theirs.GetJustifyV) == "function" then
+            local okJV, jv = pcall(theirs.GetJustifyV, theirs)
+            if okJV then
+                if isSecret(jv) then
+                    mine._jV = nil
+                    pcall(mine.SetJustifyV, mine, jv)
+                elseif mine._jV ~= jv then
+                    mine._jV = jv
+                    pcall(mine.SetJustifyV, mine, jv)
+                end
+            end
+        end
+        if type(theirs.IsSnappingToPixelGrid) == "function" and type(mine.SetSnapToPixelGrid) == "function" then
+            local okSn, sn = pcall(theirs.IsSnappingToPixelGrid, theirs)
+            if okSn then
+                if isSecret(sn) then
+                    mine._snap = nil
+                    pcall(mine.SetSnapToPixelGrid, mine, sn)
+                elseif mine._snap ~= sn then
+                    mine._snap = sn
+                    pcall(mine.SetSnapToPixelGrid, mine, sn)
+                end
+            end
+        end
+
+        if type(theirs.GetScale) == "function" then
+            local okIg, ign = pcall(theirs.IsIgnoringParentScale, theirs)
+            local okSc, sc = pcall(theirs.GetScale, theirs)
+            if not (okIg and not isSecret(ign) and type(ign) == "boolean") then ign = mine._ignScale or false end
+            if not (okSc and type(sc) == "number" and not isSecret(sc) and sc > 0) then sc = mine._scale or 1 end
+            if not ign and type(hostFrame) == "table" and type(hostFrame.GetEffectiveScale) == "function"
+                and type(theirs.GetParent) == "function" then
+                local okTp, tp = pcall(theirs.GetParent, theirs)
+                if okTp and type(tp) == "table" and not isSecret(tp) and type(tp.GetEffectiveScale) == "function" then
+                    local okTs, ts = pcall(tp.GetEffectiveScale, tp)
+                    local okHs, hs = pcall(hostFrame.GetEffectiveScale, hostFrame)
+                    if okTs and okHs and not isSecret(ts) and not isSecret(hs)
+                        and type(ts) == "number" and type(hs) == "number" and ts > 0 and hs > 0 then
+                        local ratio = ts / hs
+                        if math.abs(ratio - 1) > 0.0005 then sc = sc * ratio end
+                    end
+                end
+            end
+            if mine._ignScale ~= ign or not mine._scale or math.abs(sc - mine._scale) > 0.0005 then
+                mine._ignScale, mine._scale = ign, sc
+                if type(mine.SetIgnoreParentScale) == "function" then
+                    pcall(mine.SetIgnoreParentScale, mine, not ign)
+                    pcall(mine.SetScale, mine, sc)
+                    pcall(mine.SetIgnoreParentScale, mine, ign)
+                else
+                    pcall(mine.SetScale, mine, sc)
+                end
+            end
+        end
+
+        if wholeLine then
+            if mine._wrap ~= false then
+                mine._wrap = false
+                pcall(mine.SetWordWrap, mine, false)
+            end
+            if mine._maxLines ~= 1 and type(mine.SetMaxLines) == "function" then
+                mine._maxLines = 1
+                pcall(mine.SetMaxLines, mine, 1)
+            end
+        elseif type(theirs.CanWordWrap) == "function" then
+            local okW, ww = pcall(theirs.CanWordWrap, theirs)
+            if okW then
+                if isSecret(ww) then
+                    mine._wrap = nil
+                    pcall(mine.SetWordWrap, mine, ww)
+                elseif mine._wrap ~= ww then
+                    mine._wrap = ww
+                    pcall(mine.SetWordWrap, mine, ww)
+                end
+            end
+        end
+
+        local pt = wholeLine and "ENDS" or (okJH and not isSecret(jh) and (jh == "LEFT" or jh == "RIGHT") and jh) or "CENTER"
+        if mine._anchor ~= theirs or mine._pt ~= pt then
+            mine._anchor, mine._pt = theirs, pt
+            mine:ClearAllPoints()
+            if pt == "ENDS" then
+                mine:SetPoint("LEFT", theirs, "LEFT")
+                mine:SetPoint("RIGHT", theirs, "RIGHT")
             else
-                pcall(mine.SetScale, mine, sc)
+                mine:SetPoint(pt, theirs, pt)
             end
-        end
-    end
-
-    if wholeLine then
-        if mine._wrap ~= false then
-            mine._wrap = false
-            pcall(mine.SetWordWrap, mine, false)
-        end
-        if mine._maxLines ~= 1 and type(mine.SetMaxLines) == "function" then
-            mine._maxLines = 1
-            pcall(mine.SetMaxLines, mine, 1)
-        end
-    elseif type(theirs.CanWordWrap) == "function" then
-        local okW, ww = pcall(theirs.CanWordWrap, theirs)
-        if okW then
-            if isSecret(ww) then
-                mine._wrap = nil
-                pcall(mine.SetWordWrap, mine, ww)
-            elseif mine._wrap ~= ww then
-                mine._wrap = ww
-                pcall(mine.SetWordWrap, mine, ww)
-            end
-        end
-    end
-
-    local pt = wholeLine and "ENDS" or (okJH and not isSecret(jh) and (jh == "LEFT" or jh == "RIGHT") and jh) or "CENTER"
-    if mine._anchor ~= theirs or mine._pt ~= pt then
-        mine._anchor, mine._pt = theirs, pt
-        mine:ClearAllPoints()
-        if pt == "ENDS" then
-            mine:SetPoint("LEFT", theirs, "LEFT")
-            mine:SetPoint("RIGHT", theirs, "RIGHT")
-        else
-            mine:SetPoint(pt, theirs, pt)
         end
     end
 
@@ -451,16 +457,23 @@ end
 local seenScratch = {}
 local applyTopHold
 
-local function mirrorOne(entry, frame, isPlate, theirs, wholeLine)
+local function mirrorOne(entry, frame, isPlate, theirs, wholeLine, now, checkLayout)
     if isSecret(theirs) or type(theirs) ~= "table" or seenScratch[theirs] then return end
     if type(theirs.GetText) ~= "function" then return end
-    if type(theirs.GetObjectType) == "function" then
+    local mine = entry.copies[theirs]
+    if not mine and type(theirs.GetObjectType) == "function" then
         local okT, t = pcall(theirs.GetObjectType, theirs)
         if not okT or isSecret(t) or t ~= "FontString" then return end
     end
     seenScratch[theirs] = true
-    local mine = entry.copies[theirs]
-    if alreadyAboveOverlay(theirs, frame) then
+    local above
+    if checkLayout or entry._aboveCache[theirs] == nil then
+        above = alreadyAboveOverlay(theirs, frame)
+        entry._aboveCache[theirs] = above
+    else
+        above = entry._aboveCache[theirs]
+    end
+    if above then
         if mirroredEntry[theirs] == entry then mirroredEntry[theirs] = nil end
         if mine and mine._shown ~= false then
             mine._shown = false
@@ -480,20 +493,30 @@ local function mirrorOne(entry, frame, isPlate, theirs, wholeLine)
     elseif not isSecret(shown) then
         shown = shown == true
     end
-    copyFontString(mine, theirs, shown, wholeLine, isPlate, frame)
+    copyFontString(mine, theirs, shown, wholeLine, isPlate, frame, now)
 end
 
-local function syncEntry(entry)
+local function syncEntry(entry, forceLayout)
+    local now = type(GetTime) == "function" and GetTime() or 0
+    if not forceLayout and entry._hiddenAt and (now - entry._hiddenAt) < HIDDEN_RETRY_INTERVAL then
+        return
+    end
     local bar = entry.bar
     if not isBarVisible(bar) then
+        entry._hiddenAt = now
         if entry.shown then
             entry.shown = false
             entry.frame:Hide()
         end
         return
     end
-    if syncFrameParentAndScale(entry) and applyTopHold then
-        applyTopHold(entry)
+    entry._hiddenAt = nil
+    local checkLayout = forceLayout or not entry._layoutAt or (now - entry._layoutAt) >= STYLE_INTERVAL
+    if checkLayout then
+        entry._layoutAt = now
+        if syncFrameParentAndScale(entry) and applyTopHold then
+            applyTopHold(entry)
+        end
     end
     if not entry.shown then
         entry.shown = true
@@ -507,14 +530,20 @@ local function syncEntry(entry)
     -- 1. Named Blizzard texts on the bar itself AND its container (Blizzard modern HealthBarsContainer).
     for i = 1, #NAMED_KEYS do
         local key = NAMED_KEYS[i]
-        mirrorOne(entry, frame, isPlate, bar[key], false)
+        mirrorOne(entry, frame, isPlate, bar[key], false, now, checkLayout)
     end
-    if type(bar.GetParent) == "function" then
-        local okP, parent = pcall(bar.GetParent, bar)
-        if okP and not isSecret(parent) and type(parent) == "table" and parent ~= UIParent then
-            for i = 1, #NAMED_KEYS do
-                mirrorOne(entry, frame, isPlate, parent[NAMED_KEYS[i]], false)
-            end
+    if checkLayout or entry._barParent == nil then
+        if type(bar.GetParent) == "function" then
+            local okP, parent = pcall(bar.GetParent, bar)
+            entry._barParent = (okP and not isSecret(parent) and type(parent) == "table" and parent ~= UIParent) and parent or false
+        else
+            entry._barParent = false
+        end
+    end
+    local parent = entry._barParent
+    if parent then
+        for i = 1, #NAMED_KEYS do
+            mirrorOne(entry, frame, isPlate, parent[NAMED_KEYS[i]], false, now, checkLayout)
         end
     end
 
@@ -527,7 +556,7 @@ local function syncEntry(entry)
         local inside = nameInsideBar()
         if inside == nil then inside = regionInsideBar(nameFS, bar) end
         if inside then
-            mirrorOne(entry, frame, isPlate, nameFS, true)
+            mirrorOne(entry, frame, isPlate, nameFS, true, now, checkLayout)
         else
             if mirroredEntry[nameFS] == entry then mirroredEntry[nameFS] = nil end
             if entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
@@ -538,12 +567,26 @@ local function syncEntry(entry)
     end
 
     -- 3. Any other FontStrings directly on the health bar (e.g. HealthBarTextForever, custom UI addons).
-    if type(bar.GetRegions) == "function" then
-        local regs = fillRegions(bar)
-        if regs then
-            for i = 1, #regs do
-                mirrorOne(entry, frame, isPlate, regs[i], false)
+    if checkLayout or not entry._extraRegions then
+        local extras = entry._extraRegions
+        if not extras then extras = {}; entry._extraRegions = extras end
+        for i = #extras, 1, -1 do extras[i] = nil end
+        if type(bar.GetRegions) == "function" then
+            local regs = fillRegions(bar)
+            if regs then
+                for i = 1, #regs do
+                    local r = regs[i]
+                    if not isSecret(r) and type(r) == "table" and type(r.GetText) == "function" then
+                        extras[#extras + 1] = r
+                    end
+                end
             end
+        end
+    end
+    local extras = entry._extraRegions
+    if extras then
+        for i = 1, #extras do
+            mirrorOne(entry, frame, isPlate, extras[i], false, now, checkLayout)
         end
     end
 
@@ -634,7 +677,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
         frame:SetAllPoints(healthBar)
         frame:Hide()
         if BIT.OwnOverlays then BIT.OwnOverlays[frame] = true end
-        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = {}, shown = false, active = false }
+        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = {}, _aboveCache = setmetatable({}, { __mode = "k" }), shown = false, active = false }
         entries[healthBar] = entry
         syncFrameParentAndScale(entry)
     elseif plate and entry.plate ~= plate then
@@ -659,7 +702,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
     end
     local layerChanged = applyTopHold(entry)
     if not wasActive or layerChanged or plateChanged then
-        pcall(syncEntry, entry)
+        pcall(syncEntry, entry, true)
     end
 end
 

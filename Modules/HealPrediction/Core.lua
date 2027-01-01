@@ -199,6 +199,7 @@ local function hideOverlay(o)
     o.shown = false
     o.barShown = false
     o.hadHot = false
+    o.hadPlainDirect = false
     o.fxHadHot = false
     o.snap = false
     o.labelShown = false
@@ -1139,6 +1140,7 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
     local ok, err = pcall(applyHealBar, o, healthBar, maxHealth, incoming, plainZero, everyone, hot, immediate)
     if ok then
         o.hadHot = hot ~= nil
+        o.hadPlainDirect = (not plainZero) and (not isSecret(incoming))
         o.snap = false
     else
         o.layoutSignature, o.layW, o.lblPos, o.lblPlainAmt = nil, nil, nil, nil
@@ -1668,7 +1670,7 @@ end
 local seenScratch = {}
 local dirtyUnits = {}
 local hasDirtyUnits, hotDirty, plateDirtySweep = false, false, false
-local FULL_SWEEP_INTERVAL = 1.0
+local FULL_SWEEP_INTERVAL = 2.0
 local function anySurfaceEnabled()
     return settings and (settings.player or settings.target or settings.focus or settings.targettarget
         or settings.pet or settings.party or settings.raid or settings.nameplates)
@@ -1684,14 +1686,16 @@ function ns.MarkUnitDirty(unit)
     hasDirtyUnits = true
 end
 
-local function updatePrimaryUnit(unit, bar, enabled, full, hasHots, seen)
+local function updatePrimaryUnit(unit, bar, enabled, full, seen)
     if full and type(bar) == "table" then seen[bar] = true end
-    if full or dirtyUnits[unit] or hasHots then
+    if full or dirtyUnits[unit] then
         updateBar(unit, bar, enabled)
         return
     end
     local o = type(bar) == "table" and overlays[bar] or nil
-    if o and (o.hadHot or o.shown) then
+    -- Resting Forever secret-0 bars are fed by UNIT_HEAL_PREDICTION + 2s full sweep; only live HoTs,
+    -- plain direct heals, or overheal bands need 0.2s incremental polling.
+    if o and (o.hadHot or o.hadPlainDirect or (o.shown and o.overReady)) then
         updateBar(unit, bar, enabled)
     end
 end
@@ -1714,11 +1718,11 @@ local function updateAll(incremental)
     local seen = seenScratch
     local hasHots = ns.Hots and type(ns.Hots.HasAnyActive) == "function" and ns.Hots.HasAnyActive() or false
     local pBar, tBar, fBar, ttBar, petB = playerBar(), targetBar(), focusBar(), targetTargetBar(), petBar()
-    updatePrimaryUnit("player", pBar, settings.player, full, hasHots, seen)
-    updatePrimaryUnit("target", tBar, settings.target, full, hasHots, seen)
-    updatePrimaryUnit("focus", fBar, settings.focus, full, hasHots, seen)
-    updatePrimaryUnit("targettarget", ttBar, settings.targettarget, full, hasHots, seen)
-    updatePrimaryUnit("pet", petB, settings.pet, full, hasHots, seen)
+    updatePrimaryUnit("player", pBar, settings.player, full, seen)
+    updatePrimaryUnit("target", tBar, settings.target, full, seen)
+    updatePrimaryUnit("focus", fBar, settings.focus, full, seen)
+    updatePrimaryUnit("targettarget", ttBar, settings.targettarget, full, seen)
+    updatePrimaryUnit("pet", petB, settings.pet, full, seen)
     local cpf = _G.CompactPartyFrame
     local soloPartyVisible = type(cpf) == "table" and plainAsk(cpf.IsVisible, cpf) == true
     if (settings.party or settings.raid) and (type(IsInGroup) ~= "function" or plainAsk(IsInGroup) ~= false
@@ -1750,13 +1754,26 @@ local function updateAll(incremental)
                 updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
             end
             plateDirtySweep = false
-        elseif hasDirtyUnits or (ns.Hots and ns.Hots.HasAnyActive()) then
-            local pBars = nameplateBars()
-            for i = 1, #pBars do
-                local entry = pBars[i]
-                local o = overlays[entry.bar]
-                if dirtyUnits[entry.unit] or (o and o.hadHot) then
-                    updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+        elseif hasDirtyUnits or hasHots then
+            local anyPlateDirty = dirtyUnits.target == true
+            if not anyPlateDirty and hasDirtyUnits then
+                for u in pairs(dirtyUnits) do
+                    if type(u) == "string" and u:sub(1, 9) == "nameplate" then anyPlateDirty = true; break end
+                end
+            end
+            if not anyPlateDirty and hasHots then
+                for _, o in pairs(overlays) do
+                    if o.isPlate and o.hadHot then anyPlateDirty = true; break end
+                end
+            end
+            if anyPlateDirty then
+                local pBars = nameplateBars()
+                for i = 1, #pBars do
+                    local entry = pBars[i]
+                    local o = overlays[entry.bar]
+                    if dirtyUnits[entry.unit] or (o and o.hadHot) then
+                        updateBar(entry.unit, entry.bar, settings.nameplates, entry.plate)
+                    end
                 end
             end
         end
