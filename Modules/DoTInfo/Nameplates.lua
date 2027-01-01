@@ -1224,6 +1224,8 @@ end
 
 local driver = CreateFrame("Frame")
 local sinceUpdate = 0
+local animAcc = 0
+local ANIM_STEP = 1 / 60
 local reportedError = false
 driver:SetScript("OnUpdate", function(self, elapsed)
     -- switched off in UsefulPlatesAndTooltips (Core.lua decides at ADDON_LOADED): stop for good
@@ -1256,13 +1258,21 @@ driver:SetScript("OnUpdate", function(self, elapsed)
         end
     end
     if next(animatingPlates) ~= nil then
-        for w in pairs(animatingPlates) do
-            local ok, moving = pcall(animatePlate, w, elapsed)
-            if not ok or not moving then
-                animatingPlates[w] = nil
-                w.animMoving = false
+        -- Cap smooth nameplate interpolation to 60 Hz (cuts 144-240 FPS SetValue / SetPlan traffic by 60-75%).
+        animAcc = animAcc + elapsed
+        if animAcc >= ANIM_STEP then
+            local dt = animAcc
+            animAcc = 0
+            for w in pairs(animatingPlates) do
+                local ok, moving = pcall(animatePlate, w, dt)
+                if not ok or not moving then
+                    animatingPlates[w] = nil
+                    w.animMoving = false
+                end
             end
         end
+    else
+        animAcc = 0
     end
     sinceUpdate = sinceUpdate + elapsed
     if sinceUpdate < UPDATE_INTERVAL then return end

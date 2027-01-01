@@ -51,7 +51,9 @@ local labSeen = false
 -- AutoBar keeps secure buttons (items, spells, macros) in AutoBar.buttonList / AutoBar.barList,
 -- and flyout choices under frame.popupHeader.popupButtonList. Never write fields onto those frames.
 local autoBarButtons, autoBarHooked = {}, {}
+local autoBarPopupButtons = setmetatable({}, { __mode = "k" })
 local autoBarPopupHooked = setmetatable({}, { __mode = "k" })
+local abSpellIdCache, abSpellIdCacheCount = {}, 0
 local autoBarSeen = false
 local collectDue, lastCollect = true, -100
 
@@ -90,12 +92,18 @@ local function onAutoBarUpdateCount()
   if ns.Refresh then ns.Refresh() end
 end
 
+local function onAutoBarPopupShow()
+  if ns.Refresh then ns.Refresh() end
+end
+
 local function addAutoBarFrame(frame, isPopup)
   autoBarButtons[frame] = true
+  if isPopup then autoBarPopupButtons[frame] = true end
   addCollectedButton(frame)
   if isPopup and not autoBarPopupHooked[frame] and type(frame.HookScript) == "function" then
     autoBarPopupHooked[frame] = true
     pcall(frame.HookScript, frame, "PostClick", onAutoBarRefresh)
+    pcall(frame.HookScript, frame, "OnShow", onAutoBarPopupShow)
   end
 end
 
@@ -1173,11 +1181,23 @@ local function abResolveItemID(v)
   return nil
 end
 
+local function abCacheSpellID(name, id)
+  if abSpellIdCacheCount >= 512 then
+    for k in pairs(abSpellIdCache) do abSpellIdCache[k] = nil end
+    abSpellIdCacheCount = 0
+  end
+  abSpellIdCache[name] = id
+  abSpellIdCacheCount = abSpellIdCacheCount + 1
+  return id
+end
+
 local function abResolveSpellID(button, v)
   if type(v) == "number" and v > 0 then return v end
   if type(v) == "string" and v ~= "" then
     local num = tonumber(v)
     if num and num > 0 then return num end
+    local cached = abSpellIdCache[v]
+    if cached ~= nil then return cached or nil end
     -- Ask the client first so Classic/Forever spell names always resolve to the highest known rank.
     if type(C_Spell) == "table" then
       if type(C_Spell.GetSpellInfo) == "function" then
@@ -1185,24 +1205,24 @@ local function abResolveSpellID(button, v)
         if ok and (isSecret(info) or (type(info) == "table" and isSecret(info.spellID))) then
           abSawSecret = true
         elseif ok and type(info) == "table" and type(info.spellID) == "number" and info.spellID > 0 then
-          return info.spellID
+          return abCacheSpellID(v, info.spellID)
         end
       end
       if type(C_Spell.GetSpellIDForSpellIdentifier) == "function" then
         local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, v)
         if ok and isSecret(id) then abSawSecret = true
-        elseif ok and type(id) == "number" and id > 0 then return id end
+        elseif ok and type(id) == "number" and id > 0 then return abCacheSpellID(v, id) end
       end
     end
     if type(GetSpellInfo) == "function" then
       local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, v)
       if ok and isSecret(id) then abSawSecret = true
-      elseif ok and type(id) == "number" and id > 0 then return id end
+      elseif ok and type(id) == "number" and id > 0 then return abCacheSpellID(v, id) end
     end
     local link = abReadAttr(button, "itemLink")
     if type(link) == "string" then
       local id = tonumber(link:match("spell:(%d+)"))
-      if id and id > 0 then return id end
+      if id and id > 0 then return abCacheSpellID(v, id) end
     end
     local search = _G.AutoBarSearch
     if type(search) == "table" and type(search.GetRegisteredSpellInfo) == "function" then
@@ -1210,10 +1230,10 @@ local function abResolveSpellID(button, v)
       if ok and type(info) == "table" then
         if type(info.spell_link) == "string" then
           local id = tonumber(info.spell_link:match("spell:(%d+)"))
-          if id and id > 0 then return id end
+          if id and id > 0 then return abCacheSpellID(v, id) end
         end
         if not isSecret(info.spell_id) and type(info.spell_id) == "number" and info.spell_id > 0 then
-          return info.spell_id
+          return abCacheSpellID(v, info.spell_id)
         end
       end
     end
@@ -1367,6 +1387,11 @@ local function memoFallback(button, slot)
 end
 
 local function updateButton(button, pet)
+  -- Closed AutoBar flyout popups are invisible: skip resolving attributes/spells until OnShow opens them.
+  if not pet and autoBarPopupButtons[button] and type(button.IsVisible) == "function" then
+    local okV, vis = pcall(button.IsVisible, button)
+    if okV and not isSecret(vis) and vis == false then return end
+  end
   local slot, memoCount
   local spellID, itemID
   if pet then
@@ -1798,6 +1823,10 @@ ns._buttons = {
     if not force and type(InCombatLockdown) == "function" and InCombatLockdown() == true then return end
     for k in pairs(slotMemo) do slotMemo[k] = nil end
     for k in pairs(buttonMemo) do buttonMemo[k] = nil end
+    if abSpellIdCacheCount > 0 then
+      for k in pairs(abSpellIdCache) do abSpellIdCache[k] = nil end
+      abSpellIdCacheCount = 0
+    end
   end,
   spellIDs = function()
     local ids, seen, sawSecret = {}, {}, false

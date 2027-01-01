@@ -1158,20 +1158,25 @@ local function specialWins(s, parsed)
   return false
 end
 
--- Does any pack's list of that kind of wording occur in the text?
-local function anyPack(t, kind)
-  for _, code in ipairs(order) do
-    local list = packs[code].healing[kind]
-    if list then
-      for _, w in ipairs(list) do
-        if sub(w, 1, 1) == "^" then
-          local prefix = sub(w, 2)
-          if sub(t, 1, #prefix) == prefix then return true end
-        elseif find(t, w, 1, true) then
-          return true
-        end
-      end
+-- Does any pack's list of that kind of wording occur in the text? Check the resolved language pack first.
+local function packMatches(pack, t, kind)
+  local list = pack and pack.healing and pack.healing[kind]
+  if not list then return false end
+  for _, w in ipairs(list) do
+    if sub(w, 1, 1) == "^" then
+      local prefix = sub(w, 2)
+      if sub(t, 1, #prefix) == prefix then return true end
+    elseif find(t, w, 1, true) then
+      return true
     end
+  end
+  return false
+end
+
+local function anyPack(t, kind, lang)
+  if lang and packMatches(packs[lang], t, kind) then return true end
+  for _, code in ipairs(order) do
+    if code ~= lang and packMatches(packs[code], t, kind) then return true end
   end
   return false
 end
@@ -1187,26 +1192,26 @@ local CONSUMABLE_WORDS = {
 }
 
 -- A readable amount is not proof that casting the spell starts a HoT on the selected friendly.
-local function healingInfoPrepared(t)
+local function healingInfoPrepared(t, lang)
   local info = {}
-  if anyPack(t, "targets") then
+  if anyPack(t, "targets", lang) then
     info.targets = 2
   end
   local isConsumable = hasAny(t, CONSUMABLE_WORDS)
-  local selfOnly = not info.targets and not isConsumable and anyPack(t, "selfOnly")
-  if anyPack(t, "channel") then
+  local selfOnly = not info.targets and not isConsumable and anyPack(t, "selfOnly", lang)
+  if anyPack(t, "channel", lang) then
     info.reason = "channel"
   elseif isConsumable then
     info.reason = "consumable"
-  elseif anyPack(t, "trigger") then
+  elseif anyPack(t, "trigger", lang) then
     info.reason = "trigger"
   elseif selfOnly then
     info.reason = "self"
-  elseif anyPack(t, "stack") then
+  elseif anyPack(t, "stack", lang) then
     info.reason = "stack-or-expiration"
-  elseif anyPack(t, "pet") then
+  elseif anyPack(t, "pet", lang) then
     info.reason = "pet"
-  elseif anyPack(t, "target") then
+  elseif anyPack(t, "target", lang) then
     info.target = true
   else
     info.reason = "unknown-recipient"
@@ -1245,7 +1250,7 @@ function Parser.Read(text, lang, noWeapon)
     proc = hasText and procChancePrepared(t, pLang) or false,
     lang = lang,
   }
-  e.healing = healingInfoPrepared(t or "")
+  e.healing = healingInfoPrepared(t or "", pLang)
   if e.healing.targets then
     if e.parsed then e.parsed.healTargets = e.healing.targets end
     if e.special then e.special.healTargets = e.healing.targets end

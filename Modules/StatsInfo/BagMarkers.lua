@@ -451,6 +451,7 @@ end
 -- it, exactly the events that can give an unchanged link a new answer. Capped: a session
 -- sweeping a whole bank clears it when full and re-learns the visible few.
 local verdictMemo, verdictMemoCount = {}, 0
+local nonEquipMemo, nonEquipMemoCount = {}, 0
 local function rememberVerdict(link, verdict)
   if verdictMemoCount >= 1024 then
     for k in pairs(verdictMemo) do verdictMemo[k] = nil end
@@ -458,6 +459,29 @@ local function rememberVerdict(link, verdict)
   end
   verdictMemo[link] = verdict
   verdictMemoCount = verdictMemoCount + 1
+end
+
+local function rememberNonEquippable(link)
+  if nonEquipMemoCount >= 1024 then
+    for k in pairs(nonEquipMemo) do nonEquipMemo[k] = nil end
+    nonEquipMemoCount = 0
+  end
+  nonEquipMemo[link] = true
+  nonEquipMemoCount = nonEquipMemoCount + 1
+end
+
+-- Fast O(1) synchronous check for reagents, consumables, quest items, junk (70-90% of bag slots):
+-- only returns true on an explicit boolean `false` from C_Item.IsEquippableItem (never nil/error/secret).
+local function isConfirmedNonEquippable(link)
+  if nonEquipMemo[link] then return true end
+  if C_Item and type(C_Item.IsEquippableItem) == "function" then
+    local r = ask(C_Item.IsEquippableItem, link)
+    if not isSecret(r) and r == false then
+      if active then rememberNonEquippable(link) end
+      return true
+    end
+  end
+  return false
 end
 
 local function bagVerdictStateBody(link)
@@ -514,6 +538,7 @@ end
 
 function M.BagVerdictState(link)
   if type(link) ~= "string" or isSecret(link) then return "dead" end
+  if isConfirmedNonEquippable(link) then return "dead" end
   -- Only remembered while the marker subsystem runs: its invalidation events (the revision
   -- bumps) are registered with it, while world/quest markers call this function even when
   -- the bags themselves are off -- a hit from a stale revision would freeze their arrows.
@@ -1278,8 +1303,9 @@ local function paintEUI(button, record)
   local verdict = state == "ok" and answer or nil
   if not verdict or verdict.verdict == "none" then
     if marker then M.PaintVerdictMarker(marker, nil) end
-    record.refresh = state == "ok" and refreshCounter or nil
-    record.paintedLink = state == "ok" and link or nil
+    local cacheable = state == "ok" or nonEquipMemo[link] == true
+    record.refresh = cacheable and refreshCounter or nil
+    record.paintedLink = cacheable and link or nil
     return
   end
   if not marker then
@@ -1365,8 +1391,9 @@ local function paintOverlaySlot(button, record)
   local verdict = state == "ok" and answer or nil
   if not verdict or verdict.verdict == "none" then
     if marker then M.PaintVerdictMarker(marker, nil) end
-    record.refresh = state == "ok" and refreshCounter or nil
-    record.paintedLink = state == "ok" and link or nil
+    local cacheable = state == "ok" or nonEquipMemo[link] == true
+    record.refresh = cacheable and refreshCounter or nil
+    record.paintedLink = cacheable and link or nil
     return
   end
   if not marker then
@@ -1517,6 +1544,10 @@ local function bumpRevision()
     for k in pairs(verdictMemo) do verdictMemo[k] = nil end
     verdictMemoCount = 0
   end
+  if nonEquipMemoCount > 0 then
+    for k in pairs(nonEquipMemo) do nonEquipMemo[k] = nil end
+    nonEquipMemoCount = 0
+  end
 end
 
 -- One button: the hyperlink and the stack count, then the verdict, then the marker.
@@ -1534,9 +1565,15 @@ local function evaluate(button, bag, slot)
   end
   local state, verdict = M.BagVerdictState(link)
   if state ~= "ok" then
-    -- "wait"/"dead": clear now; the arrival events (ITEM_DATA_LOAD_RESULT / ...) re-run this
+    -- "wait"/"dead": clear now; confirmed non-equippable items are cached per slot so bag updates skip them in O(1),
+    -- while "wait" and transient/secret "dead" items stay unpinned so arrival events re-run them.
     applyMarker(button, nil)
-    checked[button] = nil
+    if nonEquipMemo[link] == true then
+      if not last then last = {}; checked[button] = last end
+      last.refresh, last.link = refreshCounter, link
+    else
+      checked[button] = nil
+    end
     return
   end
   applyMarker(button, verdict)
@@ -1552,7 +1589,7 @@ end
 -- IsSwitchedOn switch at every refresh and clears/registers through a narrow seam.
 moduleOn = function() return BIT.IsSwitchedOn("StatsInfo") end
 
-local function refreshVisible()
+local function refreshVisibleBody()
   for button, record in pairs(euiSlots) do paintEUI(button, record) end
   for button, record in pairs(padBagSlots) do paintOverlaySlot(button, record) end
   for button, record in pairs(padBankSlots) do paintOverlaySlot(button, record) end
@@ -1564,6 +1601,13 @@ local function refreshVisible()
     return
   end
   eachVisibleButton(evaluate)
+end
+
+-- Wrap the whole visible-bag sweep in one M.WithMemo build so worn-gear stats and set bonuses
+-- are computed once per gear-swap sweep instead of once per equippable bag item.
+local function refreshVisible()
+  if M.WithMemo then return M.WithMemo(refreshVisibleBody) end
+  return refreshVisibleBody()
 end
 
 -- A narrow refresh API for the settings boxes (and the tests): immediate, no events sway.

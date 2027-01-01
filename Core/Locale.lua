@@ -168,9 +168,18 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
-frame:SetScript("OnEvent", function(self, _, name)
-  if name ~= BIT.name then return end
-  self:UnregisterEvent("ADDON_LOADED")
-  resolve()
-  BIT.RegisterCommand("lang", command)
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:SetScript("OnEvent", function(self, event, name)
+  if event == "ADDON_LOADED" then
+    if name ~= BIT.name then return end
+    self:UnregisterEvent("ADDON_LOADED")
+    resolve()
+    BIT.RegisterCommand("lang", command)
+  elseif event == "PLAYER_LOGIN" then
+    self:UnregisterEvent("PLAYER_LOGIN")
+    -- Language changes always require /reload, so inactive translation tables can be freed once logged in.
+    for code in pairs(packs) do
+      if code ~= activeCode then packs[code] = nil end
+    end
+  end
 end)

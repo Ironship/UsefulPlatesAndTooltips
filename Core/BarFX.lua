@@ -258,6 +258,10 @@ local function disableSnap(tex)
     end
 end
 
+local function isPixelArt()
+    return BIT.Art ~= nil and type(BIT.Art.Get) == "function" and BIT.Art.Get() == "pixel"
+end
+
 ---------------------------------------------------------------------------------------------
 -- School / Effect presets (shared across DoTInfo, CastPrediction, HealPrediction, ShieldsInfo)
 ---------------------------------------------------------------------------------------------
@@ -610,9 +614,11 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     p.spin = spin or 0
     p.sway = sway == true
     p.onBar = onBar == true
+    p.phase = randRange(0, 6.283)
     p.rot = spin ~= 0 and randRange(0, 6.28) or 0
     p.fr, p.fg, p.fb = fr, fg, fb
     p.tr, p.tg, p.tb = tr, tg, tb
+    p._anchor, p._relPt, p._px, p._py = nil, nil, nil, nil
     local tex = p.tex
     if p.sprite ~= sprite then
         p.sprite = sprite
@@ -1054,8 +1060,11 @@ function ParticleMT:_step(dt)
     -- Leading-edge flash rim (absorb / crit / heartbeat)
     if self.flashAlpha > 0.01 then
         self.flashAlpha = max(0, self.flashAlpha - dt * 2.6)
-        self.flashRim:ClearAllPoints()
-        self.flashRim:SetPoint("CENTER", anchor, edgePoint, 0, 0)
+        if self._flashAnchor ~= anchor or self._flashPt ~= edgePoint then
+            self._flashAnchor, self._flashPt = anchor, edgePoint
+            self.flashRim:ClearAllPoints()
+            self.flashRim:SetPoint("CENTER", anchor, edgePoint, 0, 0)
+        end
         if vert then
             setSize(self.flashRim, max(14, w * 1.45), 14)
         else
@@ -1070,7 +1079,9 @@ function ParticleMT:_step(dt)
     -- Integrate live particles
     local anyAlive = self.flashAlpha > 0.01 or self.shatterAge > 0
     local drag = exp(-2.4 * dt)
-    local lift = 0.3 * min(1, energy)
+    -- Keep ADD energy white-lift modest so saturated school hues stay vivid instead of clipping to flat white.
+    local lift = 0.15 * min(1, energy)
+    local pixelMode = isPixelArt()
     for i = 1, self.poolSize do
         local p = self.pool[i]
         if p.life > 0 then
@@ -1086,7 +1097,12 @@ function ParticleMT:_step(dt)
                     p.vy = p.vy * drag
                 end
                 p.x = p.x + p.vx * dt
-                if p.sway then p.x = p.x + sin(p.age * 4.4) * 8 * dt end
+                local phase = p.phase or 0
+                if p.sway then
+                    p.x = p.x + sin(p.age * 4.4 + phase) * 8 * dt
+                elseif not p.burst and (p.sprite == "Bubble" or p.sprite == "Leaf" or p.sprite == "Mote" or p.sprite == "Star") then
+                    p.x = p.x + sin(p.age * 3.4 + phase) * 4.5 * dt
+                end
                 p.y = p.y + p.vy * dt
                 local prog = p.age / p.life
                 local tex = p.tex
@@ -1095,12 +1111,22 @@ function ParticleMT:_step(dt)
                     -- Quick 10% fade-in, then (1-p)^1.5 fall-off while shrinking to half size.
                     local inv = 1 - prog
                     alpha = (prog < 0.1 and prog / 0.1 or 1) * inv * sqrt(inv) * self.alphaScale
-                    local s = floor(p.size * (1 - 0.5 * prog) * 4 + 0.5) / 4
+                    local s = pixelMode and max(2, floor(p.size * (1 - 0.5 * prog) + 0.5))
+                        or (floor(p.size * (1 - 0.5 * prog) * 4 + 0.5) / 4)
                     setSize(tex, s, s)
                 else
                     local fadeIn = prog < 0.15 and (prog / 0.15) or 1
                     local fadeOut = 1 - smoothstep(0.45, 1.0, prog)
                     alpha = fadeIn * fadeOut * self.alphaScale
+                    if not pixelMode then
+                        if p.sprite == "Bubble" then
+                            local s = floor(p.size * (0.85 + 0.30 * prog) * 4 + 0.5) / 4
+                            setSize(tex, s, s)
+                        elseif p.sprite == "Spark" then
+                            local s = floor(p.size * (1 - 0.42 * prog) * 4 + 0.5) / 4
+                            setSize(tex, s, s)
+                        end
+                    end
                 end
                 local r = p.fr + (p.tr - p.fr) * prog
                 local g = p.fg + (p.tg - p.fg) * prog
@@ -1108,17 +1134,25 @@ function ParticleMT:_step(dt)
                 if lift > 0 then
                     r, g, b = r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
                 end
-                tex:ClearAllPoints()
-                if p.onBar then
-                    tex:SetPoint("CENTER", barAnchor, "CENTER", p.x, p.y)
-                else
-                    tex:SetPoint("CENTER", anchor, edgePoint, p.x, p.y)
+                local tgtAnchor = p.onBar and barAnchor or anchor
+                local relPt = p.onBar and "CENTER" or edgePoint
+                local px = pixelMode and floor(p.x + 0.5) or (floor(p.x * 4 + 0.5) / 4)
+                local py = pixelMode and floor(p.y + 0.5) or (floor(p.y * 4 + 0.5) / 4)
+                if p._anchor ~= tgtAnchor or p._relPt ~= relPt then
+                    p._anchor, p._relPt, p._px, p._py = tgtAnchor, relPt, px, py
+                    tex:ClearAllPoints()
+                    tex:SetPoint("CENTER", tgtAnchor, relPt, px, py)
+                elseif p._px ~= px or p._py ~= py then
+                    p._px, p._py = px, py
+                    tex:SetPoint("CENTER", tgtAnchor, relPt, px, py)
                 end
-                if p.spin ~= 0 and type(tex.SetRotation) == "function" then
-                    p.rot = p.rot + p.spin * dt
-                    tex:SetRotation(p.rot)
-                elseif p.sway and type(tex.SetRotation) == "function" then
-                    tex:SetRotation(sin(p.age * 3.8) * 0.14)
+                if not pixelMode then
+                    if p.spin ~= 0 and type(tex.SetRotation) == "function" then
+                        p.rot = p.rot + p.spin * dt
+                        tex:SetRotation(p.rot)
+                    elseif p.sway and type(tex.SetRotation) == "function" then
+                        tex:SetRotation(sin(p.age * 3.8 + phase) * 0.14)
+                    end
                 end
                 setLook(tex, r, g, b, alpha)
                 setShown(tex, true)
@@ -1297,6 +1331,7 @@ function SoulMT:SetHost(healthBar)
     self.frame:SetAllPoints(healthBar)
     self.frame._bfxStrata, self.frame._bfxLvl = nil, nil
     self.insetAt = nil
+    self._axisAt, self._ashLay, self._rimLay, self._starAnchor, self._starPt = nil, nil, nil, nil, nil
     syncFrameLayer(self.frame, healthBar, self.levelOffset)
     applyMask(self.ashTex, healthBar, true)
     applyMask(self.rim, healthBar, true)
@@ -1329,25 +1364,33 @@ function SoulMT:_step(dt)
     end
     syncFrameLayer(self.frame, self.healthBar, self.levelOffset)
     setShown(self.frame, true)
-    local fill = self.healthBar
-    if type(self.healthBar.GetStatusBarTexture) == "function" then
-        local okF, fTex = pcall(self.healthBar.GetStatusBarTexture, self.healthBar)
-        if okF and not isSecret(fTex) and type(fTex) == "table" then fill = fTex end
+    local now = type(GetTime) == "function" and GetTime() or 0
+    local fill, w, h, vert, rev, topIn, botIn
+    if self._axisAt and (now - self._axisAt) < 0.5 and self._cachedFill then
+        fill, w, h, vert, rev, topIn, botIn = self._cachedFill, self._cachedW, self._cachedH, self._cachedVert, self._cachedRev, self._cachedTop, self._cachedBot
+    else
+        fill = self.healthBar
+        if type(self.healthBar.GetStatusBarTexture) == "function" then
+            local okF, fTex = pcall(self.healthBar.GetStatusBarTexture, self.healthBar)
+            if okF and not isSecret(fTex) and type(fTex) == "table" then fill = fTex end
+        end
+        w, h = safeSize(self.healthBar, 120, 18)
+        vert, rev = barAxis(self.healthBar)
+        topIn, botIn = 0, 0
+        if not vert then
+            if BIT.Plate and type(BIT.Plate.BarInset) == "function" then
+                topIn, botIn = BIT.Plate.BarInset(self.healthBar)
+            elseif type(self.healthBar.uptBarInset) == "table" then
+                topIn, botIn = self.healthBar.uptBarInset[1] or 0, self.healthBar.uptBarInset[2] or 0
+            end
+            if topIn == 0 and botIn == 0 and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
+                topIn, botIn = BIT.UI.BarMask.UnmaskedInset(self.healthBar)
+            end
+        end
+        self._axisAt, self._cachedFill, self._cachedW, self._cachedH = now, fill, w, h
+        self._cachedVert, self._cachedRev, self._cachedTop, self._cachedBot = vert, rev, topIn, botIn
     end
-    local w, h = safeSize(self.healthBar, 120, 18)
-    local vert, rev = barAxis(self.healthBar)
     local edgePt = vert and (rev and "BOTTOM" or "TOP") or (rev and "LEFT" or "RIGHT")
-    local topIn, botIn = 0, 0
-    if not vert then
-        if BIT.Plate and type(BIT.Plate.BarInset) == "function" then
-            topIn, botIn = BIT.Plate.BarInset(self.healthBar)
-        elseif type(self.healthBar.uptBarInset) == "table" then
-            topIn, botIn = self.healthBar.uptBarInset[1] or 0, self.healthBar.uptBarInset[2] or 0
-        end
-        if topIn == 0 and botIn == 0 and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
-            topIn, botIn = BIT.UI.BarMask.UnmaskedInset(self.healthBar)
-        end
-    end
     local visH = max(4, h - topIn - botIn)
     local midY = (botIn - topIn) * 0.5
 
@@ -1366,26 +1409,39 @@ function SoulMT:_step(dt)
             end
             local ashA = 0.68 * (1 - p * 0.25)
             local ashSpan = min(24, vert and h or w)
-            self.ashTex:ClearAllPoints()
+            local ashKey = (vert and "V" or "H") .. (rev and "R" or "N") .. ":" .. topIn .. ":" .. botIn
+            local ashReanchor = self._ashAnchor ~= fill or self._ashLay ~= ashKey
+            if ashReanchor then
+                self._ashAnchor, self._ashLay = fill, ashKey
+                self.ashTex:ClearAllPoints()
+            end
             if vert then
                 if rev then
-                    self.ashTex:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
-                    self.ashTex:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+                    if ashReanchor then
+                        self.ashTex:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+                        self.ashTex:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+                    end
                     setGradientV(self.ashTex, r, g, b, ashA, 0)
                 else
-                    self.ashTex:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
-                    self.ashTex:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+                    if ashReanchor then
+                        self.ashTex:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+                        self.ashTex:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+                    end
                     setGradientV(self.ashTex, r, g, b, 0, ashA)
                 end
                 setHeight(self.ashTex, ashSpan)
             elseif rev then
-                self.ashTex:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, -topIn)
-                self.ashTex:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, botIn)
+                if ashReanchor then
+                    self.ashTex:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, -topIn)
+                    self.ashTex:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, botIn)
+                end
                 setWidth(self.ashTex, ashSpan)
                 setGradientH(self.ashTex, r, g, b, ashA, 0)
             else
-                self.ashTex:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, -topIn)
-                self.ashTex:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, botIn)
+                if ashReanchor then
+                    self.ashTex:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, -topIn)
+                    self.ashTex:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, botIn)
+                end
                 setWidth(self.ashTex, ashSpan)
                 setGradientH(self.ashTex, r, g, b, 0, ashA)
             end
@@ -1393,30 +1449,34 @@ function SoulMT:_step(dt)
 
             local pulseRate = 2.5 + p * 7.5
             local pulse = 0.5 + 0.5 * sin(self.elapsed * pulseRate)
-            self.rim:ClearAllPoints()
-            if vert then
-                self.rim._bfxL = nil
-                if rev then
-                    self.rim:SetPoint("LEFT", fill, "BOTTOMLEFT", -1, 0)
-                    self.rim:SetPoint("RIGHT", fill, "BOTTOMRIGHT", 1, 0)
-                    self.rim:SetTexCoord(0, 0, 1, 0, 0, 1, 1, 1)
+            local rimKey = "A:" .. ashKey
+            local rimReanchor = self._rimAnchor ~= fill or self._rimLay ~= rimKey
+            if rimReanchor then
+                self._rimAnchor, self._rimLay = fill, rimKey
+                self.rim:ClearAllPoints()
+                if vert then
+                    self.rim._bfxL = nil
+                    if rev then
+                        self.rim:SetPoint("LEFT", fill, "BOTTOMLEFT", -1, 0)
+                        self.rim:SetPoint("RIGHT", fill, "BOTTOMRIGHT", 1, 0)
+                        self.rim:SetTexCoord(0, 0, 1, 0, 0, 1, 1, 1)
+                    else
+                        self.rim:SetPoint("LEFT", fill, "TOPLEFT", -1, 0)
+                        self.rim:SetPoint("RIGHT", fill, "TOPRIGHT", 1, 0)
+                        self.rim:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1)
+                    end
+                elseif rev then
+                    self.rim:SetPoint("TOP", fill, "TOPLEFT", 0, 1 - topIn)
+                    self.rim:SetPoint("BOTTOM", fill, "BOTTOMLEFT", 0, botIn - 1)
+                    setCoords(self.rim, 1, 0, 0, 1)
                 else
-                    self.rim:SetPoint("LEFT", fill, "TOPLEFT", -1, 0)
-                    self.rim:SetPoint("RIGHT", fill, "TOPRIGHT", 1, 0)
-                    self.rim:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1)
+                    self.rim:SetPoint("TOP", fill, "TOPRIGHT", 0, 1 - topIn)
+                    self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", 0, botIn - 1)
+                    setCoords(self.rim, 0, 1, 0, 1)
                 end
-                setHeight(self.rim, 8 + p * 4)
-            elseif rev then
-                self.rim:SetPoint("TOP", fill, "TOPLEFT", 0, 1 - topIn)
-                self.rim:SetPoint("BOTTOM", fill, "BOTTOMLEFT", 0, botIn - 1)
-                setCoords(self.rim, 1, 0, 0, 1)
-                setWidth(self.rim, 8 + p * 4)
-            else
-                self.rim:SetPoint("TOP", fill, "TOPRIGHT", 0, 1 - topIn)
-                self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", 0, botIn - 1)
-                setCoords(self.rim, 0, 1, 0, 1)
-                setWidth(self.rim, 8 + p * 4)
             end
+            local rimThick = floor((8 + p * 4) * 4 + 0.5) / 4
+            if vert then setHeight(self.rim, rimThick) else setWidth(self.rim, rimThick) end
             setShown(self.rim, true)
             setLook(self.rim, r, g, b, (0.25 + 0.65 * p) * (0.65 + 0.35 * pulse))
 
@@ -1431,9 +1491,14 @@ function SoulMT:_step(dt)
                     sx = (rev and 1 or -1) * min(20, w * 0.45) * (1 - phase)
                     sy = midY + ((i - 2.5) / 2.2) * (visH * 0.38)
                 end
-                sp:ClearAllPoints()
+                sx, sy = floor(sx * 4 + 0.5) / 4, floor(sy * 4 + 0.5) / 4
+                if sp._anchor ~= fill or sp._pt ~= edgePt then
+                    sp._anchor, sp._pt = fill, edgePt
+                    sp:ClearAllPoints()
+                end
                 sp:SetPoint("CENTER", fill, edgePt, sx, sy)
-                setSize(sp, 4 + p * 2.5, 4 + p * 2.5)
+                local spSz = floor((4 + p * 2.5) * 4 + 0.5) / 4
+                setSize(sp, spSz, spSz)
                 setShown(sp, true)
                 setLook(sp, r, g, b, sin(phase * pi) * (0.45 + 0.5 * p))
             end
@@ -1460,36 +1525,43 @@ function SoulMT:_step(dt)
             return false
         end
         local a = (1 - fp) * (1 - fp)
-        self.rim:ClearAllPoints()
-        if vert then
-            self.rim._bfxL = nil
-            if rev then
-                self.rim:SetPoint("LEFT", fill, "BOTTOMLEFT", -2, 0)
-                self.rim:SetPoint("RIGHT", fill, "BOTTOMRIGHT", 2, 0)
-                self.rim:SetTexCoord(0, 0, 1, 0, 0, 1, 1, 1)
+        local rimKey = "F:" .. (vert and "V" or "H") .. (rev and "R" or "N") .. ":" .. topIn .. ":" .. botIn
+        if self._rimAnchor ~= fill or self._rimLay ~= rimKey then
+            self._rimAnchor, self._rimLay = fill, rimKey
+            self.rim:ClearAllPoints()
+            if vert then
+                self.rim._bfxL = nil
+                if rev then
+                    self.rim:SetPoint("LEFT", fill, "BOTTOMLEFT", -2, 0)
+                    self.rim:SetPoint("RIGHT", fill, "BOTTOMRIGHT", 2, 0)
+                    self.rim:SetTexCoord(0, 0, 1, 0, 0, 1, 1, 1)
+                else
+                    self.rim:SetPoint("LEFT", fill, "TOPLEFT", -2, 0)
+                    self.rim:SetPoint("RIGHT", fill, "TOPRIGHT", 2, 0)
+                    self.rim:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1)
+                end
+            elseif rev then
+                self.rim:SetPoint("TOP", fill, "TOPLEFT", 0, 2 - topIn)
+                self.rim:SetPoint("BOTTOM", fill, "BOTTOMLEFT", 0, botIn - 2)
+                setCoords(self.rim, 1, 0, 0, 1)
             else
-                self.rim:SetPoint("LEFT", fill, "TOPLEFT", -2, 0)
-                self.rim:SetPoint("RIGHT", fill, "TOPRIGHT", 2, 0)
-                self.rim:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1)
+                self.rim:SetPoint("TOP", fill, "TOPRIGHT", 0, 2 - topIn)
+                self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", 0, botIn - 2)
+                setCoords(self.rim, 0, 1, 0, 1)
             end
-            setHeight(self.rim, 10 + fp * 14)
-        elseif rev then
-            self.rim:SetPoint("TOP", fill, "TOPLEFT", 0, 2 - topIn)
-            self.rim:SetPoint("BOTTOM", fill, "BOTTOMLEFT", 0, botIn - 2)
-            setCoords(self.rim, 1, 0, 0, 1)
-            setWidth(self.rim, 10 + fp * 14)
-        else
-            self.rim:SetPoint("TOP", fill, "TOPRIGHT", 0, 2 - topIn)
-            self.rim:SetPoint("BOTTOM", fill, "BOTTOMRIGHT", 0, botIn - 2)
-            setCoords(self.rim, 0, 1, 0, 1)
-            setWidth(self.rim, 10 + fp * 14)
         end
+        local fThick = floor((10 + fp * 14) * 4 + 0.5) / 4
+        if vert then setHeight(self.rim, fThick) else setWidth(self.rim, fThick) end
         setShown(self.rim, true)
         setLook(self.rim, SOUL_WHITE[1], SOUL_WHITE[2], SOUL_WHITE[3], a)
 
-        self.star:ClearAllPoints()
-        self.star:SetPoint("CENTER", fill, edgePt, 0, vert and 0 or midY)
-        local sz = 14 + fp * 22
+        local sy = vert and 0 or midY
+        if self._starAnchor ~= fill or self._starPt ~= edgePt or self._starY ~= sy then
+            self._starAnchor, self._starPt, self._starY = fill, edgePt, sy
+            self.star:ClearAllPoints()
+            self.star:SetPoint("CENTER", fill, edgePt, 0, sy)
+        end
+        local sz = floor((14 + fp * 22) * 2 + 0.5) / 2
         setSize(self.star, sz, sz)
         setShown(self.star, true)
         setLook(self.star, SOUL_WHITE[1], SOUL_WHITE[2], SOUL_WHITE[3], a)
@@ -1712,24 +1784,35 @@ function ShardFXMT:_step(dt)
     self.t = self.t + dt
     local n = self.shown
     local base = self.size or 14
+    local pixelMode = isPixelArt()
 
     for i = 1, n do
         local d = self.diamonds[i]
         if type(d) == "table" and safeShown(d) then
             local popAge = self.pops[i]
-            local sc = 1
+            local sc, popHop = 1, 0
             if popAge then
                 popAge = popAge + dt
-                if popAge >= 0.36 then
+                if popAge >= 0.24 then
                     self.pops[i] = nil
                 else
                     self.pops[i] = popAge
-                    local k = 1 - popAge / 0.36
-                    sc = 1 + 0.45 * k * k
+                    if pixelMode then
+                        -- Integer-pixel hop (no fractional scaling mixels on pixel art).
+                        popHop = popAge < 0.11 and 2 or 0
+                    elseif popAge < 0.09 then
+                        local u = popAge / 0.09
+                        sc = 0.74 + 0.50 * (1 - (1 - u) * (1 - u))
+                    else
+                        local u = (popAge - 0.09) / 0.15
+                        sc = 1.24 - 0.24 * smoothstep(0, 1, u)
+                    end
                 end
             end
-            local bob = floor(sin(self.t * 2.8 + i * 0.9) * 1.45 * 4 + 0.5) / 4
-            local sz = floor(base * sc * 2 + 0.5) / 2
+            local bob = pixelMode
+                and (floor(sin(self.t * 2.8 + i * 0.9) * 1.35 + 0.5) + popHop)
+                or (floor(sin(self.t * 2.8 + i * 0.9) * 1.45 * 4 + 0.5) / 4)
+            local sz = pixelMode and max(1, floor(base + 0.5)) or (floor(base * sc * 2 + 0.5) / 2)
             if d._bfxDy ~= bob or d._bfxSz ~= sz then
                 d._bfxDy, d._bfxSz = bob, sz
                 if d.gem then
@@ -1752,7 +1835,9 @@ function ShardFXMT:_step(dt)
                     d.glow:ClearAllPoints()
                     d.glow:SetPoint("CENTER", d, "CENTER", 0, bob)
                 end
-                local gs = base * ((newest and 2.05 or 1.65) + 0.28 * pulse) * sc
+                local gs = pixelMode
+                    and max(1, floor(base * (newest and 2.0 or 1.65) + 0.5))
+                    or (base * ((newest and 2.05 or 1.65) + 0.28 * pulse) * sc)
                 setSize(d.glow, gs, gs)
                 local op = self.alphaScale or 1
                 setAlpha(d.glow, ((newest and 0.65 or 0.32) + (newest and 0.35 or 0.22) * pulse) * op)
@@ -2026,12 +2111,13 @@ function DotFXMT:_step(dt)
                 local wave = 0.5 + 0.5 * sin(self.t * 4.8 - i * 0.7)
                 setCoords(sh.tex, self.u + i * 0.17, self.u + i * 0.17 + 0.85, self.v, self.v + 0.85)
                 setShown(sh.tex, true)
-                setLook(sh.tex, 1.00, 0.72, 0.34, 0.28 + 0.32 * wave)
+                -- Restrained ADD sheen alphas prevent emerald/amber combo orbs from clipping to flat white.
+                setLook(sh.tex, 1.00, 0.72, 0.34, 0.20 + 0.22 * wave)
                 if sh.fullTex then
                     local fwave = 0.5 + 0.5 * sin(self.t * 6.2 - i * 0.65)
                     setCoords(sh.fullTex, -self.u + i * 0.21, -self.u + i * 0.21 + 0.9, self.v, self.v + 0.9)
                     setShown(sh.fullTex, true)
-                    setLook(sh.fullTex, 0.58, 1.00, 0.45, 0.42 + 0.42 * fwave)
+                    setLook(sh.fullTex, 0.48, 0.95, 0.38, 0.26 + 0.24 * fwave)
                 end
             end
         end
@@ -2704,35 +2790,63 @@ function BarFX.IsFading(region)
     return g ~= nil and g:IsPlaying() == true
 end
 
--- Pop-in: Scale fromScale (1.35) -> 1 and Alpha 0 -> the region's alpha over 0.18 s (cached group, restarts).
+-- Pop-in: 2-stage C++ overshoot (0.68 -> 1.18 -> 1.0) + Alpha fade in 2D/Classic, or a crisp
+-- integer-pixel +2 px hop (zero fractional scaling mixels) when Pixel Art is active.
 local popGroups = setmetatable({}, { __mode = "k" })
+local popGroupsPx = setmetatable({}, { __mode = "k" })
 
 function BarFX.PopIn(region, fromScale)
     if isSecret(region) or type(region) ~= "table" or type(region.CreateAnimationGroup) ~= "function" then return end
-    if isSecret(fromScale) or type(fromScale) ~= "number" or fromScale <= 0 then fromScale = 1.35 end
     BarFX.CancelFade(region)
+    local targetAlpha = plainAlpha(region)
+    if isPixelArt() then
+        local old = popGroups[region]
+        if old and old:IsPlaying() then old:Stop() end
+        local gp = popGroupsPx[region]
+        if not gp then
+            gp = region:CreateAnimationGroup()
+            local t1 = gp:CreateAnimation("Translation")
+            if type(t1.SetOffset) == "function" then pcall(t1.SetOffset, t1, 0, 2) end
+            t1:SetDuration(0.06)
+            t1:SetOrder(1)
+            local t2 = gp:CreateAnimation("Translation")
+            if type(t2.SetOffset) == "function" then pcall(t2.SetOffset, t2, 0, -2) end
+            t2:SetDuration(0.07)
+            t2:SetOrder(2)
+            gp._bfxAlpha = alphaAnim(gp, 0.55, 1, 0.06, 1)
+            popGroupsPx[region] = gp
+        end
+        if gp:IsPlaying() then gp:Stop() end
+        gp._bfxAlpha:SetToAlpha(targetAlpha)
+        gp:Play()
+        return
+    end
+    local oldPx = popGroupsPx[region]
+    if oldPx and oldPx:IsPlaying() then oldPx:Stop() end
+    local peak = (not isSecret(fromScale) and type(fromScale) == "number" and fromScale > 1.05 and fromScale <= 1.6)
+        and min(1.22, 1 + (fromScale - 1) * 0.6) or 1.18
     local g = popGroups[region]
     if not g then
         g = region:CreateAnimationGroup()
-        g._bfxScale = g:CreateAnimation("Scale")
-        g._bfxScale:SetDuration(0.18)
-        g._bfxScale:SetOrder(1)
-        if type(g._bfxScale.SetSmoothing) == "function" then g._bfxScale:SetSmoothing("OUT") end
-        g._bfxAlpha = alphaAnim(g, 0, 1, 0.18, 1, "OUT")
+        g._bfxS1 = scaleAnim(g, 0.68, 0.68, peak, peak, 0.085, 1, "OUT")
+        g._bfxS2 = scaleAnim(g, peak, peak, 1, 1, 0.115, 2, "IN_OUT")
+        g._bfxAlpha = alphaAnim(g, 0, 1, 0.085, 1, "OUT")
+        g._bfxPeak = peak
         popGroups[region] = g
-    end
-    if g:IsPlaying() then g:Stop() end
-    if g._bfxFrom ~= fromScale then
-        g._bfxFrom = fromScale
-        local s = g._bfxScale
-        if type(s.SetScaleFrom) == "function" then
-            s:SetScaleFrom(fromScale, fromScale)
-            s:SetScaleTo(1, 1)
-        elseif type(s.SetScale) == "function" then
-            s:SetScale(1 / fromScale, 1 / fromScale)
+    elseif g._bfxPeak ~= peak then
+        g._bfxPeak = peak
+        if type(g._bfxS1.SetScaleFrom) == "function" then
+            g._bfxS1:SetScaleFrom(0.68, 0.68)
+            g._bfxS1:SetScaleTo(peak, peak)
+            g._bfxS2:SetScaleFrom(peak, peak)
+            g._bfxS2:SetScaleTo(1, 1)
+        elseif type(g._bfxS1.SetScale) == "function" then
+            g._bfxS1:SetScale(peak / 0.68, peak / 0.68)
+            g._bfxS2:SetScale(1 / peak, 1 / peak)
         end
     end
-    g._bfxAlpha:SetToAlpha(plainAlpha(region))
+    if g:IsPlaying() then g:Stop() end
+    g._bfxAlpha:SetToAlpha(targetAlpha)
     g:Play()
 end
 
@@ -2881,6 +2995,10 @@ function ScrollMT:SetColor(r, g, b, a)
     if isSecret(a) or type(a) ~= "number" then a = 1 end
     self.alpha = a
     setLook(self.tex, r, g, b, a)
+    if self.tex2 then
+        -- Keep counter-scrolling parallax subtle so dual ADD layers never wash out to white.
+        setLook(self.tex2, r * 0.82, g * 0.82, b * 0.82, a * 0.34)
+    end
     if self.enabled and a >= CFG.ALPHA_CUTOFF then registerActive(self) end
 end
 
@@ -2889,6 +3007,11 @@ function ScrollMT:SetTexture(path)
     self.path = path
     self.tex:SetTexture(path, "REPEAT", "REPEAT")
     self.tex._bfxL = nil -- re-apply texcoords next tick
+    if self.tex2 then
+        self.tex2:SetTexture(path, "REPEAT", "REPEAT")
+        self.tex2._bfxL = nil
+    end
+    self._sizeAt = nil
 end
 
 function ScrollMT:SetSpeed(u, v)
@@ -2919,6 +3042,12 @@ function ScrollMT:SetHost(parent, layerHost, barHost, visibilityHost)
         self.tex:ClearAllPoints()
         self.tex:SetAllPoints(barHost)
         self.tex._bfxL = nil
+        if self.tex2 then
+            self.tex2:ClearAllPoints()
+            self.tex2:SetAllPoints(barHost)
+            self.tex2._bfxL = nil
+        end
+        self._sizeAt = nil
     end
 end
 
@@ -2927,12 +3056,19 @@ function ScrollMT:SetSpan(spanTex, barHost)
         self.span = spanTex
         self.clip:ClearAllPoints()
         self.clip:SetAllPoints(spanTex)
+        self._sizeAt = nil
     end
     if barHost and barHost ~= self.barHost then
         self.barHost = barHost
         self.tex:ClearAllPoints()
         self.tex:SetAllPoints(barHost)
         self.tex._bfxL = nil
+        if self.tex2 then
+            self.tex2:ClearAllPoints()
+            self.tex2:SetAllPoints(barHost)
+            self.tex2._bfxL = nil
+        end
+        self._sizeAt = nil
     end
 end
 
@@ -2941,6 +3077,7 @@ function ScrollMT:SetMask(maskBar)
     self._maskedBar = maskBar
     if BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.Apply) == "function" then
         pcall(BIT.UI.BarMask.Apply, self.tex, maskBar, maskBar ~= nil)
+        if self.tex2 then pcall(BIT.UI.BarMask.Apply, self.tex2, maskBar, maskBar ~= nil) end
     end
 end
 
@@ -2963,9 +3100,16 @@ function ScrollMT:_step(dt)
         self.energy = max(0, self.energy - 0.8 * dt)
     end
     local su, sv = 2.5, 0.35
-    -- Read non-secret full barHost dimensions first so secret spanTex widths in combat never squish or swim!
-    local w, h = plainSize(self.barHost)
-    if not w then w, h = plainSize(self.span) end
+    local now = type(GetTime) == "function" and GetTime() or 0
+    local w, h
+    if self._sizeAt and (now - self._sizeAt) < 0.25 then
+        w, h = self._cachedW, self._cachedH
+    else
+        -- Read non-secret full barHost dimensions first so secret spanTex widths in combat never squish or swim!
+        w, h = plainSize(self.barHost)
+        if not w then w, h = plainSize(self.span) end
+        self._sizeAt, self._cachedW, self._cachedH = now, w, h
+    end
     if w then
         su = max(1 / 64, floor(w / self.tile * 64 + 0.5) / 64)
         sv = max(1 / 64, floor(h / self.tileH * 64 + 0.5) / 64)
@@ -2974,12 +3118,24 @@ function ScrollMT:_step(dt)
     self.u = (self.u + self.speedU * mult * dt) % 1
     self.v = (self.v + self.speedV * mult * dt) % 1
     setCoords(self.tex, self.u, self.u + su, self.v, self.v + sv)
+    if self.tex2 then
+        -- Two-layer counter-drifting UV parallax (1.37x irrational scale ratio breaks wallpaper repetition).
+        if isPixelArt() then
+            setShown(self.tex2, false)
+        else
+            self.u2 = (self.u2 - self.speedU * 0.61 * mult * dt) % 1
+            self.v2 = (self.v2 - self.speedV * 0.35 * mult * dt) % 1
+            setCoords(self.tex2, self.u2, self.u2 + su * 1.37, self.v2, self.v2 + sv * 1.37)
+            setShown(self.tex2, true)
+        end
+    end
     setShown(self.clip, true)
     return true
 end
 
 -- opts: barHost (full StatusBar/Frame so tile scale never stretches or goes secret!), layerHost, visibilityHost,
 -- tile (64 px), tileH (= tile), speedU (0.12), speedV (0), levelOffset (1), blend ("BLEND"|"ADD"),
+-- parallax (bool: second counter-drifting 1.37x UV layer for primary bars),
 -- mask (MaskTexture), maskBar (StatusBar for BIT.UI.BarMask), layer ("ARTWORK"), subLevel (2).
 function BarFX.AttachScroll(parent, spanTex, path, opts)
     opts = opts or {}
@@ -2992,19 +3148,30 @@ function BarFX.AttachScroll(parent, spanTex, path, opts)
     local off = opts.levelOffset or 1
     syncFrameLayer(clip, layerHost, off)
     setShown(clip, false)
-    local tex = clip:CreateTexture(nil, opts.layer or "ARTWORK", nil, opts.subLevel or 2)
+    local layer = opts.layer or "ARTWORK"
+    local subLevel = opts.subLevel or 2
+    local tex = clip:CreateTexture(nil, layer, nil, subLevel)
     tex:SetAllPoints(barHost or clip)
     tex:SetTexture(path, "REPEAT", "REPEAT")
     tex:SetBlendMode(opts.blend == "ADD" and "ADD" or "BLEND")
     disableSnap(tex)
     if opts.mask and type(tex.AddMaskTexture) == "function" then pcall(tex.AddMaskTexture, tex, opts.mask) end
+    local tex2
+    if opts.parallax == true then
+        tex2 = clip:CreateTexture(nil, layer, nil, min(7, subLevel + 1))
+        tex2:SetAllPoints(barHost or clip)
+        tex2:SetTexture(path, "REPEAT", "REPEAT")
+        tex2:SetBlendMode("ADD")
+        disableSnap(tex2)
+        if opts.mask and type(tex2.AddMaskTexture) == "function" then pcall(tex2.AddMaskTexture, tex2, opts.mask) end
+    end
     local tile = (type(opts.tile) == "number" and opts.tile > 0) and opts.tile or 64
     local obj = setmetatable({
-        clip = clip, tex = tex, parent = parent, layerHost = layerHost, barHost = barHost,
+        clip = clip, tex = tex, tex2 = tex2, parent = parent, layerHost = layerHost, barHost = barHost,
         visibilityHost = opts.visibilityHost, span = spanTex, path = path, levelOffset = off,
         tile = tile, tileH = (type(opts.tileH) == "number" and opts.tileH > 0) and opts.tileH or tile,
         speedU = opts.speedU or 0.12, speedV = opts.speedV or 0,
-        energy = 0, energyDecay = false, u = random(), v = 0, alpha = 1, enabled = false,
+        energy = 0, energyDecay = false, u = random(), v = 0, u2 = random(), v2 = random(), alpha = 1, enabled = false,
     }, ScrollMT)
     if opts.maskBar then obj:SetMask(opts.maskBar) end
     return obj

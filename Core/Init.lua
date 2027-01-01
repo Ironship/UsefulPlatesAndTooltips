@@ -99,9 +99,8 @@ local PRESERVED_PORTED_KEYS = {
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
 local function isSecret(v)
-  if type(issecretvalue) ~= "function" then return false end
-  local ok, r = pcall(issecretvalue, v)
-  return ok and r or false
+  local fn = issecretvalue
+  return type(fn) == "function" and fn(v) == true
 end
 
 local function unpackOk(ok, ...)

@@ -106,7 +106,10 @@ local function notifyActionButtonWatchers()
   for _, fn in ipairs(actionButtonWatchers) do pcall(fn) end
 end
 
-function Plate.RegisterUnitFrameSource(ownerOrFn, fn) registerSource(Plate.unitFrameSources, ownerOrFn, fn) end
+function Plate.RegisterUnitFrameSource(ownerOrFn, fn)
+  registerSource(Plate.unitFrameSources, ownerOrFn, fn)
+  if clearPlateCaches then clearPlateCaches() end
+end
 function Plate.RegisterPlateBarSource(ownerOrFn, fn)
   registerSource(Plate.plateBarSources, ownerOrFn, fn)
   if clearPlateCaches then clearPlateCaches() end
@@ -233,16 +236,25 @@ local function unitFrameBase(unit)
   return frame, bar, portrait
 end
 
+local reverseCache = setmetatable({}, { __mode = "k" })
+
 -- Whether a health bar's fill runs right to left, so marks measured from "no health" start at its right edge:
 -- a StatusBar with reverse fill (mirrored unit frames), or X-Perl's inverse bars, which fill with the health
 -- that is missing and leave the health that remains at the right end.
 function Plate.FillsReversed(bar)
   if type(bar) ~= "table" then return false end
+  local now, cached = GetTime(), reverseCache[bar]
+  if cached and now - cached.at < 1.0 then return cached.value end
   local reverse = read(bar.GetReverseFill, bar) == true
   local name = read(bar.GetName, bar)
   if type(name) == "string" and name:find("^XPerl_") and type(XPerlDB) == "table" then
     local inverse = read(function() return XPerlDB.bar.inverse end)
     if inverse then reverse = not reverse end
+  end
+  if cached then
+    cached.value, cached.at = reverse, now
+  else
+    reverseCache[bar] = { value = reverse, at = now }
   end
   return reverse
 end
@@ -323,14 +335,38 @@ function Plate.ReadBarInset(bar)
   return 0, 0
 end
 
+local unitFrameCache = {}
+local UNIT_FRAME_TTL = 0.25
+
 -- The frame, health bar and portrait of a unit's frame. The kill icon spot the player named (Core/Frames.lua) replaces
 -- the portrait of the target frame, whichever frame the bar comes from.
+-- Cached briefly (0.25s) per unit token because DoTInfo, HealPrediction, ShieldsInfo and Range all query it at 5-10 Hz;
+-- invalidated immediately on target/focus/world/source changes or when a custom /upt frame path changes.
 function Plate.UnitFrame(unit)
-  local host, bar, portrait = unitFrameBase(unit)
+  local now = GetTime()
+  local key = unit or "target"
   local Frames = BIT.Frames
+  local customUnit = Frames and (FRAME_PART[unit] and string.lower(FRAME_PART[unit]) or "target") or nil
+  local customPath = (Frames and customUnit) and Frames.Get(customUnit) or ""
+  local iconPath = (Frames and unit ~= "player" and unit ~= "focus" and unit ~= "targettarget") and Frames.Get("icon") or ""
+  local cached = unitFrameCache[key]
+  if cached and now - cached.at < UNIT_FRAME_TTL
+      and cached.customPath == customPath and cached.iconPath == iconPath then
+    return cached.host, cached.bar, cached.portrait
+  end
+  local host, bar, portrait = unitFrameBase(unit)
   if Frames and (host or bar) and unit ~= "player" and unit ~= "focus" and unit ~= "targettarget" then
-    local icon = Frames.Resolve(Frames.Get("icon"))
+    local icon = Frames.Resolve(iconPath)
     if icon then portrait = icon end
+  end
+  if cached then
+    cached.host, cached.bar, cached.portrait, cached.at = host, bar, portrait, now
+    cached.customPath, cached.iconPath = customPath, iconPath
+  else
+    unitFrameCache[key] = {
+      host = host, bar = bar, portrait = portrait, at = now,
+      customPath = customPath, iconPath = iconPath,
+    }
   end
   return host, bar, portrait
 end
@@ -597,12 +633,33 @@ function Plate.CollectAutoBarFrames(ab, onFrame)
   end
 end
 
+-- Single-pcall visibility check (replaces 3x safeMethod = 6 pcalls on every Plate.HealthBar cache hit).
+local function visibleHealthBarBody(bar)
+  local sec = type(issecretvalue) == "function" and issecretvalue or nil
+  if sec and sec(bar) then return false end
+  if type(bar) ~= "table" and type(bar) ~= "userdata" then return false end
+  local isForb = bar.IsForbidden
+  if type(isForb) == "function" then
+    local f = isForb(bar)
+    if (not sec or not sec(f)) and f == true then return false end
+  end
+  local isVis = bar.IsVisible
+  if type(isVis) == "function" then
+    local v = isVis(bar)
+    if (not sec or not sec(v)) and v == false then return false end
+  end
+  local getAlpha = bar.GetEffectiveAlpha
+  if type(getAlpha) == "function" then
+    local a = getAlpha(bar)
+    if (not sec or not sec(a)) and type(a) == "number" and a <= 0 then return false end
+  end
+  return true
+end
+
 local function visibleHealthBar(bar)
   if isSecret(bar) or (type(bar) ~= "table" and type(bar) ~= "userdata") then return false end
-  if safeMethod(bar, "IsForbidden") == true then return false end
-  if safeMethod(bar, "IsVisible") == false then return false end
-  local alpha = safeMethod(bar, "GetEffectiveAlpha")
-  return type(alpha) ~= "number" or alpha > 0
+  local ok, vis = pcall(visibleHealthBarBody, bar)
+  return ok and vis == true
 end
 
 -- For the integrations: Plate.Read is the pcall reader of this file, Plate.VisibleHealthBar its visibility test.
@@ -789,30 +846,94 @@ local function ellesmereChildFrame(plate)
   return findEllesmereChild(plate, pcall(plate.GetChildren, plate))
 end
 
+-- Single-pcall, zero-closure fast host check for Plater, ThreatPlates, Kui, Tidy/NeatPlates, ElvUI and HydraUI
+-- (replaces 12+ nested readField/read pcalls while staying live when PlaterOnScreen or TPFrame.Active flips).
+local function fastNotForbidden(f, sec)
+  local fn = f.IsForbidden
+  if type(fn) ~= "function" then return true end
+  local v = fn(f)
+  return not ((not sec or not sec(v)) and v == true)
+end
+
+local function fastBoolMethod(f, method, sec)
+  local fn = f[method]
+  if type(fn) ~= "function" then return nil end
+  local v = fn(f)
+  if v ~= nil and (not sec or not sec(v)) then return v end
+end
+
+local function widgetHostFastBody(plate)
+  local sec = type(issecretvalue) == "function" and issecretvalue or nil
+
+  local blizzUF = plate.UnitFrame
+  local uf = plate.unitFramePlater
+  if uf == nil or (sec and sec(uf)) or type(uf) ~= "table" then uf = plate.unitFrame end
+  if uf ~= nil and (not sec or not sec(uf)) and type(uf) == "table" and uf ~= blizzUF and fastNotForbidden(uf, sec) then
+    local onScreen = uf.PlaterOnScreen
+    if onScreen ~= nil and (not sec or not sec(onScreen)) and onScreen == true then return uf end
+    if onScreen == nil then
+      local pf = uf.PlateFrame
+      if pf ~= nil and (not sec or not sec(pf)) and pf == plate then return uf end
+    end
+  end
+
+  local tp = plate.TPFrame
+  if tp ~= nil and (not sec or not sec(tp)) and type(tp) == "table" and fastNotForbidden(tp, sec) then
+    local act = tp.Active
+    if act ~= nil and (not sec or not sec(act)) and act == true and fastBoolMethod(tp, "IsVisible", sec) ~= false then
+      return tp
+    end
+  end
+
+  local kui = plate.kui
+  if kui ~= nil and (not sec or not sec(kui)) and type(kui) == "table" and fastNotForbidden(kui, sec)
+      and fastBoolMethod(kui, "IsShown", sec) == true and fastBoolMethod(kui, "IsVisible", sec) ~= false then
+    local bar = kui.HealthBar
+    if not visibleHealthBarBody(bar) then bar = kui.healthBar end
+    if visibleHealthBarBody(bar) then return kui end
+  end
+
+  local ext = plate.extended
+  if ext ~= nil and (not sec or not sec(ext)) and type(ext) == "table" and fastNotForbidden(ext, sec)
+      and fastBoolMethod(ext, "IsShown", sec) == true and fastBoolMethod(ext, "IsVisible", sec) ~= false then
+    local bars = ext.bars
+    local bar = (bars ~= nil and (not sec or not sec(bars)) and type(bars) == "table") and (bars.healthbar or bars.HealthBar) or nil
+    if not visibleHealthBarBody(bar) then
+      local visual = ext.visual
+      bar = (visual ~= nil and (not sec or not sec(visual)) and type(visual) == "table") and (visual.healthbar or visual.HealthBar) or nil
+    end
+    if visibleHealthBarBody(bar) then return ext end
+  end
+
+  if type(ElvUI) == "table" then
+    local elv = plate.unitFrame
+    if elv ~= nil and (not sec or not sec(elv)) and type(elv) == "table" then
+      local uae = elv.UpdateAllElements
+      if uae ~= nil and (not sec or not sec(uae)) and type(uae) == "function"
+          and fastNotForbidden(elv, sec) and fastBoolMethod(elv, "IsVisible", sec) == true then
+        return elv
+      end
+    end
+  end
+
+  local hydra = plate._unitFrame
+  if hydra ~= nil and (not sec or not sec(hydra)) and type(hydra) == "table" then
+    local hh = hydra.Health
+    if hh ~= nil and (not sec or not sec(hh)) and type(hh) == "table"
+        and fastNotForbidden(hydra, sec) and fastBoolMethod(hydra, "IsVisible", sec) == true then
+      return hydra
+    end
+  end
+
+  return nil
+end
+
 -- Prefer known integrations (Plater, ThreatPlates, Kui, Tidy/NeatPlates, ElvUI, HydraUI, EllesmereUI),
 -- falling back to Blizzard's root nameplate frame (used by Blizzard, Platynator and DaylightUI).
 function Plate.WidgetHost(plate)
   if type(plate) ~= "table" then return nil end
-  local plater = platerUnitFrame(plate)
-  if plater then return plater end
-  local tp = threatPlatesFrame(plate)
-  if tp then return tp end
-  local kui = kuiNameplate(plate)
-  if kui then return kui end
-  local tidy = tidyPlatesFrame(plate)
-  if tidy then return tidy end
-  if type(ElvUI) == "table" then
-    local elv = readField(plate, "unitFrame")
-    if type(elv) == "table" and type(readField(elv, "UpdateAllElements")) == "function"
-        and read(elv.IsForbidden, elv) ~= true and read(elv.IsVisible, elv) == true then
-      return elv
-    end
-  end
-  local hydra = readField(plate, "_unitFrame")
-  if type(hydra) == "table" and type(readField(hydra, "Health")) == "table"
-      and read(hydra.IsForbidden, hydra) ~= true and read(hydra.IsVisible, hydra) == true then
-    return hydra
-  end
+  local ok, host = pcall(widgetHostFastBody, plate)
+  if ok and type(host) == "table" then return host end
   if type(EllesmereNameplates_NS) == "table" then
     local now, entry = GetTime(), hostCache[plate]
     if entry and now - entry.at < LOOKUP_TTL then
@@ -1122,6 +1243,8 @@ clearPlateCaches = function()
   for k in pairs(searchCache) do searchCache[k] = nil end
   for k in pairs(rightEdgeCache) do rightEdgeCache[k] = nil end
   for k in pairs(hostCache) do hostCache[k] = nil end
+  for k in pairs(reverseCache) do reverseCache[k] = nil end
+  for k in pairs(unitFrameCache) do unitFrameCache[k] = nil end
   platyLastScan = -math.huge
   platyTargetLastScan = -math.huge
 end
@@ -1170,15 +1293,24 @@ do
   watcher:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   watcher:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
+  watcher:RegisterEvent("PLAYER_FOCUS_CHANGED")
   watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
   watcher:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_ENTERING_WORLD" then
       seedVisibleUnits()
+      for k in pairs(unitFrameCache) do unitFrameCache[k] = nil end
+      for k in pairs(reverseCache) do reverseCache[k] = nil end
       platyLastScan = -math.huge
       platyTargetLastScan = -math.huge
       return
     end
+    if event == "PLAYER_FOCUS_CHANGED" then
+      unitFrameCache.focus = nil
+      return
+    end
     if event == "PLAYER_TARGET_CHANGED" then
+      unitFrameCache.target = nil
+      unitFrameCache.targettarget = nil
       local targetPlate = currentTargetPlate()
       if type(targetPlate) == "table" then lookupCache[targetPlate] = nil end
       platyTargetLastScan = -math.huge

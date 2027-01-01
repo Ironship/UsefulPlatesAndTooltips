@@ -435,10 +435,23 @@ local function applyNumber(holder, bar, anchor, value)
     else text:SetPoint("RIGHT", anchor, "RIGHT", -3, 0) end
     holder.numAnchor, holder.numPos = anchor, pos
   end
-  if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
-    text:SetText(C_StringUtil.TruncateWhenZero(value))
+  if not isSecret(value) and type(value) == "number" then
+    local rounded = math.floor(value + 0.5)
+    if holder.numPlainVal ~= rounded or not holder.numShown then
+      holder.numPlainVal = rounded
+      if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
+        text:SetText(C_StringUtil.TruncateWhenZero(value))
+      else
+        text:SetFormattedText("%.0f", value)
+      end
+    end
   else
-    text:SetFormattedText("%.0f", value)
+    holder.numPlainVal = nil
+    if C_StringUtil and type(C_StringUtil.TruncateWhenZero) == "function" then
+      text:SetText(C_StringUtil.TruncateWhenZero(value))
+    else
+      text:SetFormattedText("%.0f", value)
+    end
   end
   if not holder.numShown then
     text:Show()
@@ -448,6 +461,7 @@ end
 
 local function paintNumber(holder, bar, anchor, value, wanted)
   if not wanted then
+    holder.numPlainVal = nil
     if holder.number and holder.numShown ~= false then
       holder.numShown = false
       pcall(holder.number.Hide, holder.number)
@@ -713,7 +727,7 @@ function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
     if not o.scrollFx then
       local okS, sc = pcall(BIT.BarFX.AttachScroll, o.bar, fillTex, path, {
         layerHost = o.bar, barHost = healthBar, maskBar = healthBar,
-        blend = "ADD", speedU = speedU, speedV = 0.01, levelOffset = 1,
+        blend = "ADD", parallax = true, speedU = speedU, speedV = 0.01, levelOffset = 1,
       })
       if okS then o.scrollFx = sc end
     end
@@ -1484,6 +1498,12 @@ local function updateAll(incremental)
   local seen = plateSeenScratch
   if full then clearMap(seen) end
   if settings.nameplates then
+    local anyShownPlate = false
+    if not full and not plateDirty and not hasDirtyUnits then
+      for _, o in pairs(overlays) do
+        if o.plate and o.shown then anyShownPlate = true; break end
+      end
+    end
     if full or plateDirty then
       for _, np in ipairs(nameplateBars()) do
         if full then seen[np.bar] = true end
@@ -1493,7 +1513,7 @@ local function updateAll(incremental)
         if o then o.plate = true; o.party = false end
       end
       plateDirty = false
-    else
+    elseif hasDirtyUnits or anyShownPlate then
       for _, np in ipairs(nameplateBars()) do
         if dirtyUnits[np.unit] then
           if np.owner then muteBlizzardShields(np.bar, np.owner, np.unit) end

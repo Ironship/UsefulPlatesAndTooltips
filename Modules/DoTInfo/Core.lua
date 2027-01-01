@@ -3648,6 +3648,7 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
                 maskBar = healthBar,
                 levelOffset = 1,
                 blend = "ADD",
+                parallax = true,
                 speedU = 0.09,
                 speedV = 0.02,
             })
@@ -4946,16 +4947,25 @@ frame:SetScript("OnUpdate", function(self, elapsed)
         end
     end
     if db and ns._animating then
-        local active, moved = animateMarker(elapsed)
-        if moved then
-            local rn = ns.Retail or ns.RogueNative
-            if rn and rn.UpdatePoisonOffset then
-                rn.UpdatePoisonOffset(TargetFrame)
+        -- Cap smooth bar interpolation to 60 Hz so 144-240 FPS monitors don't push redundant C++ SetValue calls every frame.
+        local animAcc = (ns._animAcc or 0) + elapsed
+        if animAcc >= (1 / 60) then
+            ns._animAcc = 0
+            local active, moved = animateMarker(animAcc)
+            if moved then
+                local rn = ns.Retail or ns.RogueNative
+                if rn and rn.UpdatePoisonOffset then
+                    rn.UpdatePoisonOffset(TargetFrame)
+                end
             end
+            if not active then
+                ns._animating = false
+            end
+        else
+            ns._animAcc = animAcc
         end
-        if not active then
-            ns._animating = false
-        end
+    else
+        ns._animAcc = 0
     end
     if ns._glintReveal ~= nil then
         local rev = ns._glintReveal

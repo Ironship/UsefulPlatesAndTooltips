@@ -920,7 +920,7 @@ local function syncHealBandScroll(layer, healthBar, active, colorId, opacityPct,
     if not layer.scrollFx then
         local okS, sc = pcall(BIT.BarFX.AttachScroll, layer.clip, spanTex, path, {
             layerHost = layer.bar, barHost = healthBar, maskBar = healthBar,
-            blend = "ADD", speedU = speedU, speedV = 0.02, levelOffset = 1,
+            blend = "ADD", parallax = true, speedU = speedU, speedV = 0.02, levelOffset = 1,
         })
         if okS then layer.scrollFx = sc end
     end

@@ -2145,9 +2145,16 @@ function ns._fx.stepOne(st, bar, clip, dt)
         end
     end
     if st._easeActive then
+        -- Cap Classic-Era Lua easing fallback to 60 Hz so high-FPS monitors don't spam SetValue every frame.
+        local acc = (st._easeAcc or 0) + (dt or 0)
+        if acc < (1 / 60) then
+            st._easeAcc = acc
+            return true
+        end
+        st._easeAcc = 0
         local target = st._targetDamage or 0
         if BIT.BarFX and type(BIT.BarFX.Ease) == "function" and type(target) == "number" then
-            local cur = BIT.BarFX.Ease(st._shownDamage or 0, target, dt, 14)
+            local cur = BIT.BarFX.Ease(st._shownDamage or 0, target, acc, 14)
             st._shownDamage = cur
             bar:SetValue(cur)
             if cur ~= target then
@@ -2160,6 +2167,8 @@ function ns._fx.stepOne(st, bar, clip, dt)
             st._shownDamage = target
             bar:SetValue(target)
         end
+    else
+        st._easeAcc = 0
     end
     return active
 end
@@ -2227,7 +2236,7 @@ function ns._fx.syncScroll(holder, fillTexture, parentClip, layerHost, spanTex, 
     if not holder.scrollFx then
         local okS, sc = pcall(BIT.BarFX.AttachScroll, parentClip, spanTex, path, {
             layerHost = layerHost, barHost = barHost, maskBar = maskBar,
-            blend = "BLEND", speedU = su, speedV = sv, levelOffset = 1,
+            blend = "BLEND", parallax = (maskBar ~= nil), speedU = su, speedV = sv, levelOffset = 1,
         })
         if okS then holder.scrollFx = sc end
     end

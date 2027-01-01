@@ -15,18 +15,32 @@ local function orbAsset(slot, fallback)
   return fallback
 end
 
+local function applyPixelSnap(tex, on)
+  if type(tex) == "table" and type(tex.SetSnapToPixelGrid) == "function" then
+    pcall(tex.SetSnapToPixelGrid, tex, on)
+    if type(tex.SetTexelSnappingBias) == "function" then pcall(tex.SetTexelSnappingBias, tex, 0) end
+  end
+end
+
 function Orbs.ApplyArt(dot)
   if type(dot) ~= "table" then return end
   local style = BIT and BIT.Art and type(BIT.Art.Get) == "function" and BIT.Art.Get() or "2d"
   if dot._artStyle == style then return end
   dot._artStyle = style
+  local isPixel = style == "pixel"
   local orb = orbAsset("comboOrb", ORB)
-  if dot.glow then dot.glow:SetTexture(orbAsset("comboGlow", GLOW)) end
-  if dot.back then dot.back:SetTexture(orbAsset("comboOrbDark", ORB_DARK)) end
-  if type(dot.SetStatusBarTexture) == "function" then dot:SetStatusBarTexture(orb) end
+  if dot.glow then dot.glow:SetTexture(orbAsset("comboGlow", GLOW)); applyPixelSnap(dot.glow, isPixel) end
+  if dot.back then dot.back:SetTexture(orbAsset("comboOrbDark", ORB_DARK)); applyPixelSnap(dot.back, isPixel) end
+  if type(dot.SetStatusBarTexture) == "function" then
+    dot:SetStatusBarTexture(orb)
+    if type(dot.GetStatusBarTexture) == "function" then applyPixelSnap(dot:GetStatusBarTexture(), isPixel) end
+  end
   if type(dot.overlay) == "table" then
-    if type(dot.overlay.SetStatusBarTexture) == "function" then dot.overlay:SetStatusBarTexture(orb) end
-    if dot.overlay.ring then dot.overlay.ring:SetTexture(orbAsset("comboRing", RING)) end
+    if type(dot.overlay.SetStatusBarTexture) == "function" then
+      dot.overlay:SetStatusBarTexture(orb)
+      if type(dot.overlay.GetStatusBarTexture) == "function" then applyPixelSnap(dot.overlay:GetStatusBarTexture(), isPixel) end
+    end
+    if dot.overlay.ring then dot.overlay.ring:SetTexture(orbAsset("comboRing", RING)); applyPixelSnap(dot.overlay.ring, isPixel) end
   end
 end
 

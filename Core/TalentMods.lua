@@ -152,11 +152,22 @@ end
 do
   local ok, f = pcall(CreateFrame, "Frame")
   if ok and f and type(f.RegisterEvent) == "function" and type(f.SetScript) == "function" then
-    for _, e in ipairs({ "PLAYER_TALENT_UPDATE", "SPELLS_CHANGED", "TRAIT_CONFIG_UPDATED",
+    for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_TALENT_UPDATE", "SPELLS_CHANGED", "TRAIT_CONFIG_UPDATED",
       "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "PLAYER_ENTERING_WORLD" }) do
       pcall(f.RegisterEvent, f, e)
     end
-    f:SetScript("OnEvent", function()
+    local pruned = false
+    f:SetScript("OnEvent", function(_, event)
+      if not pruned and type(BIT.TalentModData) == "table" then
+        local cls = playerClass()
+        if type(cls) == "string" and BIT.TalentModData[cls] ~= nil then
+          for k in pairs(BIT.TalentModData) do
+            if k ~= cls then BIT.TalentModData[k] = nil end
+          end
+          pruned = true
+        end
+      end
+      if event == "PLAYER_LOGIN" then return end
       TM.Invalidate()
       -- NodeRank (RankProvider) also memoizes the talent tree for 300 s; clear that snapshot too.
       local cns = type(BIT.Module) == "function" and BIT.Module("CastPrediction") or nil

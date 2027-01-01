@@ -2423,7 +2423,19 @@ loader:SetScript("OnEvent", function(self, event, name)
   if event == "ADDON_LOADED" then
     if name ~= BIT.name then return end
     self:UnregisterEvent("ADDON_LOADED")
-    if not BIT.ShouldRun("StatsInfo") then self:UnregisterAllEvents() return end
+    -- Keep only the player's class specs in M.SPECS (drops 8/9 of unused class weight tables from GC graph).
+    local cls = charClass()
+    if type(cls) == "string" and type(M.SPECS) == "table" and M.SPECS[cls] ~= nil then
+      for k in pairs(M.SPECS) do
+        if k ~= cls then M.SPECS[k] = nil end
+      end
+    end
+    if not BIT.ShouldRun("StatsInfo") then
+      -- Free static EffectData tables when StatsInfo is switched off (Options only needs M.SPECS[cls]).
+      M.EFFECT_ITEMS, M.EFFECT_UNRATED, M.ITEM_SETS, M.SETS, M.SETS_UNRATED, M.CONSUMABLES = nil, nil, nil, nil, nil, nil
+      self:UnregisterAllEvents()
+      return
+    end
     prepareStatsSettings()
     local global = type(BIT.GlobalDB) == "function" and BIT.GlobalDB() or BIT.DB()
     global.statsLearned = nil -- what 0.4.x measured in play; the game's own numbers replace it

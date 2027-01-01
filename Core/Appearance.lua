@@ -560,11 +560,21 @@ function Style.Resolve(moduleName, legacy)
     end
   end
 
+  local function snapForPixel(tex, isPixel)
+    if type(tex) == "table" and type(tex.SetSnapToPixelGrid) == "function" then
+      pcall(tex.SetSnapToPixelGrid, tex, isPixel == true)
+      if type(tex.SetTexelSnappingBias) == "function" then
+        pcall(tex.SetTexelSnappingBias, tex, 0)
+      end
+    end
+  end
+
   local function paintFill(holder, c, alpha)
     local segTex = artTexture("segment", MARKER_SEGMENT)
     if segTex and segTex ~= WHITE then
       holder.fill:SetTexture(segTex)
       holder.fill:SetVertexColor(c[1], c[2], c[3], alpha)
+      snapForPixel(holder.fill, artStyle() == "pixel")
     else
       holder.fill:SetColorTexture(c[1], c[2], c[3], alpha)
     end
@@ -600,14 +610,21 @@ function Style.Resolve(moduleName, legacy)
     activeCount = math.max(0, math.min(totalCount, math.floor(activeCount)))
     local activeAlpha = c[4] * style.opacity
     local dimAlpha = activeAlpha * INACTIVE_ALPHA
+    local isPixel = artStyle() == "pixel"
     local thick = math.max(1, style.thickness * style.scale)
     local gap = math.max(0, style.gap * style.scale)
     local len = math.max(1, style.length * style.scale)
+    if isPixel then
+      thick = math.max(1, math.floor(thick + 0.5))
+      gap = math.floor(gap + 0.5)
+      len = math.max(1, math.floor(len + 0.5))
+    end
 
     if style.shape ~= "bar" then clearBorder(container) end
 
     if style.shape == "dots" then
       local borderPx = math.max(0, style.border * style.scale)
+      if isPixel then borderPx = math.floor(borderPx + 0.5) end
       local outer = thick + 2 * borderPx
       local step = outer + gap
       container:SetSize(totalCount > 0 and totalCount * step - gap or 0, outer)
@@ -669,6 +686,7 @@ function Style.Resolve(moduleName, legacy)
             pcall(function() holder.fill:SetRotation(0) end)
             holder.fill:SetTexture(gemTex)
             holder.fill:SetVertexColor(c[1], c[2], c[3], alpha)
+            snapForPixel(holder.fill, isPixel)
             local bezel = holder.bezel
             if not bezel then
               bezel = holder:CreateTexture(nil, "OVERLAY", nil, 1)
@@ -678,6 +696,7 @@ function Style.Resolve(moduleName, legacy)
             if bezelTex then
               bezel:SetTexture(bezelTex)
               bezel:SetVertexColor(1, 1, 1, active and style.opacity or (style.opacity * 0.55))
+              snapForPixel(bezel, isPixel)
               bezel:Show()
             else
               bezel:Hide()

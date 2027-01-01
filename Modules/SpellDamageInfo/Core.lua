@@ -1810,8 +1810,27 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "ADDON_LOADED" then
     if ns._buttons and ns._buttons.invalidateLabLibraries then ns._buttons.invalidateLabLibraries() end
     if arg1 == ADDON then
+      -- Drop the non-matching client branch of SpellCoefficients / SpellLevels / FormSpeeds from GC heap.
+      local activeClient = coefficientClient()
+      if type(ns.SpellCoefficients) == "table" then
+        for k in pairs(ns.SpellCoefficients) do
+          if k ~= activeClient then ns.SpellCoefficients[k] = nil end
+        end
+      end
+      if type(ns.FormSpeeds) == "table" then
+        for k in pairs(ns.FormSpeeds) do
+          if k ~= activeClient then ns.FormSpeeds[k] = nil end
+        end
+      end
+      if type(ns.SpellLevels) == "table" and activeClient ~= "forever" then
+        ns.SpellLevels.forever = nil
+      end
       -- switched off in UsefulPlatesAndTooltips: silent
-      if BIT.ShouldRun and not BIT.ShouldRun("SpellDamageInfo") then frame:UnregisterAllEvents() return end
+      if BIT.ShouldRun and not BIT.ShouldRun("SpellDamageInfo") then
+        ns.SpellCoefficients, ns.SpellLevels, ns.FormSpeeds = nil, nil, nil
+        frame:UnregisterAllEvents()
+        return
+      end
       ns.DecideLangsAtLoad()
       loadSettings()
       ns.InitInterfaceL(db.interfaceLang)
