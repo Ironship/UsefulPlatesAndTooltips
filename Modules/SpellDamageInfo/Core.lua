@@ -458,6 +458,10 @@ local function readHealingBonus()
   end
 end
 ns.RefreshHealingBonus = readHealingBonus
+function ns.HealingBonus()
+  readHealingBonus()
+  return bonus.heal or 0
+end
 
 local function readBonus()
   if type(GetSpellBonusDamage) == "function" then
@@ -1079,12 +1083,14 @@ end
 -- (Mend Pet), returning a third value ("self" / "pet") so HealPrediction routes them to that unit
 -- without misclassifying them as consumables.
 function ns.ComputeHot(spellID, allowSelf, allowPet)
-  local entry = getEntry(spellID)
+  local entry, effectiveID = getEntry(spellID)
   if not entry then return nil end
+  spellID = effectiveID or spellID
+  local retailLifebloom = isRetail() and (spellID == 33763 or spellID == 188550)
   -- Lifebloom's wording ("...expires") is classed stack-or-expiration instead of target;
-  -- its base over-time heal still starts on the friendly, only the expiry burst is excluded.
+  -- its base over-time heal starts on the friendly, and on Retail its expiry bloom is carried separately.
   local recipient
-  if entry.healing.target or entry.healing.reason == "stack-or-expiration" then
+  if entry.healing.target or entry.healing.reason == "stack-or-expiration" or retailLifebloom then
     recipient = nil
   elseif allowSelf and entry.healing.reason == "self" then
     recipient = "self"
@@ -1111,7 +1117,88 @@ function ns.ComputeHot(spellID, allowSelf, allowPet)
     view = Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
   end
   if view then view = applyTalents(view, spellID, false) end
+  if view and view.hot and retailLifebloom and view.heal
+    and type(view.heal.min) == "number" and type(view.heal.max) == "number" then
+    local burst = (view.heal.min + view.heal.max) / 2
+    if burst > 0 and burst < math.huge and burst == burst then
+      view.hot.expiryHeal = burst
+    end
+  end
   return view and view.hot, spellName(spellID), recipient
+end
+
+-- Channeled heals (Penance on ally, Forever Mend Pet, Health Funnel, Tranquility) are excluded
+-- from ComputeHot because they end immediately if the channel is interrupted. HealPrediction
+-- tracks the player's single active channel via UNIT_SPELLCAST_CHANNEL_START/STOP instead.
+-- Returns { total, duration }, family, recipient ("pet" | "party" | nil for cast target).
+ns._petChannelIDs = {
+  [136] = true, [3111] = true, [3661] = true, [3662] = true, [13542] = true, [13543] = true, [13544] = true, -- Mend Pet
+  [755] = true, [3698] = true, [3699] = true, [3700] = true, [11693] = true, [11694] = true, [11695] = true, -- Health Funnel
+}
+ns._partyChannelIDs = {
+  [740] = true, [8918] = true, [9862] = true, [9863] = true, -- Tranquility
+}
+function ns.ComputeHealChannel(spellID)
+  local entry, effectiveID = getEntry(spellID)
+  if not entry then return nil end
+  spellID = effectiveID or spellID
+  local parsed = entry.show == "special" and entry.special or (entry.show == "parsed" and entry.parsed)
+  if not parsed or entry.proc then return nil end
+  local isPet = ns._petChannelIDs[spellID] == true
+  local isParty = ns._partyChannelIDs[spellID] == true
+  if not isPet and not isParty and entry.healing.reason ~= "channel" then return nil end
+  -- Penance: tick 1 lands immediately at channel start; remaining (hits - 1) / hits land over `duration`.
+  if parsed.penanceStep and parsed.heal and parsed.hits and parsed.hits > 1 and parsed.duration and parsed.duration > 0 then
+    readHealingBonus()
+    local coef = spellCoefficients(spellID)
+    local view = (descriptionHasStats() or coef == false)
+      and Estimate.Apply(parsed, nil, nil, nil)
+      or Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
+    if view then view = applyTalents(view, spellID, false) end
+    if view and view.heal then
+      local avg = (view.heal.min + view.heal.max) / 2
+      local remaining = avg * (parsed.hits - 1) / parsed.hits
+      if remaining > 0 and remaining < math.huge and remaining == remaining then
+        return { total = remaining, duration = parsed.duration }, spellName(spellID), nil
+      end
+    end
+    return nil
+  end
+  -- Health Funnel: parsed as petHeal + healthCost (total health transferred to pet over petHealDuration).
+  if parsed.petHeal and parsed.healthCost and parsed.healthCost > 0 then
+    return { total = parsed.healthCost, duration = parsed.petHealDuration or 10 }, spellName(spellID), "pet"
+  end
+  -- Mend Pet (Forever channel), Tranquility, or any other channeled periodic heal.
+  if parsed.hot and not parsed.direct and not parsed.dot and not parsed.transfer then
+    readHealingBonus()
+    local coef = spellCoefficients(spellID)
+    local view = (descriptionHasStats() or coef == false)
+      and Estimate.Apply(parsed, nil, nil, nil)
+      or Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
+    if view then view = applyTalents(view, spellID, false) end
+    if view and view.hot and view.hot.total and view.hot.duration then
+      local recipient = isPet and "pet" or (isParty and "party" or nil)
+      return view.hot, spellName(spellID), recipient
+    end
+  end
+  -- Localized Mend Pet fallback when "jede Sekunde" parses as per-tick `every` + `heal` instead of `hot`.
+  if isPet and parsed.every and parsed.every > 0 and parsed.heal and not parsed.direct and not parsed.dot then
+    readHealingBonus()
+    local coef = spellCoefficients(spellID)
+    local view = (descriptionHasStats() or coef == false)
+      and Estimate.Apply(parsed, nil, nil, nil)
+      or Estimate.Apply(parsed, getCastTime(spellID), nil, bonus.heal, coef, ns.DownrankShareFor(spellID))
+    if view then view = applyTalents(view, spellID, false) end
+    if view and view.heal then
+      local tickAvg = (view.heal.min + view.heal.max) / 2
+      local dur = 5
+      local total = tickAvg * math.floor(dur / parsed.every + 0.5)
+      if total > 0 and total < math.huge and total == total then
+        return { total = total, duration = dur }, spellName(spellID), "pet"
+      end
+    end
+  end
+  return nil
 end
 
 -- The use-effect spell of an item (a potion's "Use:" spell), or nil when the item

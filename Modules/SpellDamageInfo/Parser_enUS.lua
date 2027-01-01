@@ -433,6 +433,8 @@ local function specialEN(t)
       n, dur = match(t, "restoring (" .. NUM .. ") health over (" .. NUM .. ") sec")
     end
     if n then return { hot = { total = num(n), duration = num(dur) } } end
+    n, every, dur = match(t, "^ *restoring (" .. NUM .. ") every (" .. NUM .. ") sec[a-z]* for (" .. NUM .. ") sec")
+    if n then return { hot = { total = num(n) * floor(num(dur) / num(every) + 0.5), duration = num(dur) } } end
   end
   local per
   n, per = match(t, "causing (" .. NUM .. ") damage and converting each extra point of rage into (" .. NUM .. ") additional damage")
@@ -552,7 +554,7 @@ Parser.RegisterPack("en", {
     target = { "heals the target", "heals a friendly target", "heal a friendly target", "heals the friendly target",
       "heal your target", "heals all friendly", "heals all party", "friendly target, healing", "the target with ",
       "wraps the target", "surrounds the target", "an ally's injuries", "injured allies", "heals them for",
-      "health to the target", "health to a friendly target", "^restores " },
+      "health to the target", "health to a friendly target", "^restores ", "^restoring " },
   },
   normaliseNumbers = normaliseNumbers,
   rewrite = rewrite,

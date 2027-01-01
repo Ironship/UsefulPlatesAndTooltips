@@ -571,6 +571,7 @@ local function parsePrepared(t, lang)
               -- A per-tick range averages to one tick amount: the over-time total
               -- downstream is a single number either way.
               result.healthCost = ((a.min + a.max) / 2) * (periodic and ticks or 1)
+              if periodic and duration then result.petHealDuration = duration end
               found = true
             end
           else

@@ -36,6 +36,7 @@ local DEFAULTS = {
     otherOpacity = 40,
     showHots = true,    -- your own heals over time, which the client's projection leaves out
     showBloom = true,
+    showHolyBinding = true,
     hotColor = "gold",
     hotOpacity = 40,
     hotWhole = true,    -- draw the whole healing a heal over time still has to do (not only the next hotHorizon seconds)
@@ -1101,6 +1102,19 @@ local function updateBar(unit, healthBar, enabled, plate, compact)
         everyone = nil
     end
     local hot = ns.Hots and ns.Hots.AmountFor(unit, ns.HotHorizon()) or nil
+    local selfBonus = ns.Hots and ns.Hots.DirectSelfHealFor and ns.Hots.DirectSelfHealFor(unit) or nil
+    if selfBonus and selfBonus > 0 then
+        if isSecret(incoming) then
+            -- Secret direct heal cannot be summed in Lua: carry Holy Binding on the HoT band instead.
+            hot = (hot or 0) + selfBonus
+        else
+            incoming = (plainZero and 0 or incoming) + selfBonus
+            plainZero = false
+            if everyone ~= nil and not isSecret(everyone) and type(everyone) == "number" then
+                everyone = everyone + selfBonus
+            end
+        end
+    end
     if plainZero and everyone == nil and hot == nil then
         if o then o.unit = unit end
         hideOverlay(o)

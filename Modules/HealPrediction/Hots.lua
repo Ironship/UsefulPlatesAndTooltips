@@ -237,7 +237,8 @@ local function estimate(spellID, allowSelf, allowPet, unit)
             return
         end
         if isSecret(family) or type(family) ~= "string" or family == "" then family = spellID end
-        entry, resolvedFamily, isCons, fixedRecipient = { total = total, duration = duration }, family, false, recipient
+        local expiryHeal = plainPositive(hot.expiryHeal) and hot.expiryHeal or nil
+        entry, resolvedFamily, isCons, fixedRecipient = { total = total, duration = duration, expiryHeal = expiryHeal }, family, false, recipient
     end
     if not entry then
         memo[spellID] = NOT_HOT
@@ -301,6 +302,106 @@ local function scanOtherConsumables(unit, fn, list, entryPool, now)
         end
     end
     return entryPool
+end
+
+local function isRetailClient()
+    return BIT.IsRetail ~= nil and BIT.IsRetail() == true
+end
+
+local function spellNameByID(spellID)
+    local fn = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
+    return ask(fn, spellID)
+end
+
+-- Forever active HoT buffs whose spell record carries an empty Description_lang (only an aura tooltip).
+-- Live tooltip parsing runs first so talents/gear/buffs are captured; linked spells and DB2 base+coeff
+-- serve as a secret-safe fallback when C_TooltipInfo is unavailable.
+local AURA_ONLY_HOTS = {
+    -- Disc Priest Contingency Plan triggered HoTs (5 ranks, 15s, 3s tick, 0.20 coeff/tick)
+    [1277456] = { base = 25,  coeff = 0.20, tick = 3, duration = 15 },
+    [1277457] = { base = 40,  coeff = 0.20, tick = 3, duration = 15 },
+    [1277458] = { base = 56,  coeff = 0.20, tick = 3, duration = 15 },
+    [1277459] = { base = 102, coeff = 0.20, tick = 3, duration = 15 },
+    [1277460] = { base = 134, coeff = 0.20, tick = 3, duration = 15 },
+    -- Priest Tier 2 (8pc) Greater Heal Renew (Rank 5 Renew equivalent, 15s, 3s tick)
+    [22009]   = { linkedSpellID = 6078, base = 63, coeff = 0.20, tick = 3, duration = 15 },
+    -- Priest Lightwell Renew (3 ranks, 10s, 2s tick, 0 coeff)
+    [7001]    = { base = 160, coeff = 0,    tick = 2, duration = 10 },
+    [27873]   = { base = 233, coeff = 0,    tick = 2, duration = 10 },
+    [27874]   = { base = 320, coeff = 0,    tick = 2, duration = 10 },
+}
+
+local function normalizeAuraTooltip(text)
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[A-Za-z0-9_]+:", ""):gsub("|r", "")
+        :gsub("\194\160", " "):gsub("\226\128\175", " ")
+    local prev
+    repeat
+        prev = text
+        text = text:gsub("%f[0-9]([1-9][0-9]*) ([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        text = text:gsub("%f[0-9]([1-9][0-9]*)%.([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+        text = text:gsub("%f[0-9]([1-9][0-9]*),([0-9][0-9][0-9])%f[^0-9]", "%1%2")
+    until text == prev
+    text = text:gsub("([0-9]),([0-9])", "%1.%2")
+    return (text:gsub("%d+%.?%d*%s*%%", ""))
+end
+
+local function readAuraTickFromTooltip(unit, instanceID)
+    local getter = C_TooltipInfo and C_TooltipInfo.GetUnitAuraByAuraInstanceID
+    if type(getter) ~= "function" or not plainPositive(instanceID) then return nil end
+    local ok, data = pcall(getter, unit, instanceID)
+    if not ok or isSecret(data) or type(data) ~= "table" or isSecret(data.lines) or type(data.lines) ~= "table" then
+        return nil
+    end
+    local lines = {}
+    for _, line in ipairs(data.lines) do
+        if isSecret(line) or type(line) ~= "table" or isSecret(line.leftText) then return nil end
+        if type(line.leftText) == "string" then lines[#lines + 1] = line.leftText end
+    end
+    local text = normalizeAuraTooltip(table.concat(lines, "\n")):lower()
+    local amt, iv = text:match("(%d+%.?%d*)[^%d\n]-every%s+(%d+%.?%d*)%s*sec")
+    if not amt then
+        iv, amt = text:match("alle%s+(%d+%.?%d*)%s*sek%.?[^%d\n]+(%d+%.?%d*)")
+    end
+    if not amt then
+        amt, iv = text:match("(%d+%.?%d*)[^%d\n]-alle%s+(%d+%.?%d*)%s*sek")
+    end
+    if not amt then
+        amt, iv = text:match("(%d+%.?%d*)[^%d\n]-раз в%s+(%d+%.?%d*)%s*сек")
+    end
+    amt, iv = tonumber(amt), tonumber(iv)
+    if plainPositive(amt) and plainPositive(iv) then return amt, iv end
+    return nil
+end
+
+local function auraOnlyEstimate(unit, id, aura, isSelf, isPet)
+    if isRetailClient() then return nil end
+    local spec = AURA_ONLY_HOTS[id]
+    if not spec then return nil end
+    local dur = (aura and plainPositive(aura.duration)) and aura.duration or spec.duration
+    local family = spellNameByID(id)
+    if type(family) ~= "string" or family == "" then family = id end
+    local tickAmt, interval = readAuraTickFromTooltip(unit, aura and aura.auraInstanceID)
+    if tickAmt and interval then
+        local ticks = math.floor(dur / interval + 0.5)
+        if ticks >= 1 then
+            return { total = tickAmt * ticks, duration = dur }, family
+        end
+    end
+    if spec.linkedSpellID then
+        local linked = estimate(spec.linkedSpellID, isSelf, isPet, unit)
+        if linked and linked.total and linked.duration then
+            return { total = linked.total, duration = linked.duration }, family
+        end
+    end
+    local ticks = math.floor(dur / spec.tick + 0.5)
+    if ticks < 1 then return nil end
+    local module = spellData()
+    local bh = (module and type(module.HealingBonus) == "function" and ask(module.HealingBonus)) or 0
+    local total = (spec.base + (plainPositive(bh) and bh or 0) * spec.coeff) * ticks
+    if total > 0 and total < math.huge then
+        return { total = total, duration = dur }, family
+    end
+    return nil
 end
 
 local function auraHots(unit)
@@ -374,6 +475,9 @@ local function auraHots(unit)
         if type(id) == "number" and (source == "player" or ask(UnitIsUnit, source, "player") == true
             or (source == nil and fromPlayer ~= false)) then
             local tmpl, family = estimate(id, isSelf, isPet, unit)
+            if not tmpl then
+                tmpl, family = auraOnlyEstimate(unit, id, aura, isSelf, isPet)
+            end
             if tmpl then
                 local duration, expires = aura.duration, aura.expirationTime
                 if isSecret(duration) or isSecret(expires)
@@ -396,6 +500,7 @@ local function auraHots(unit)
                     if not slot then slot = {}; entryPool[family] = slot end
                     slot.total = total
                     slot.duration = tmpl.duration
+                    slot.expiryHeal = tmpl.expiryHeal
                     slot.mana = tmpl.mana
                     slot.manaDuration = tmpl.manaDuration
                     slot.consumable = tmpl.consumable
@@ -489,9 +594,17 @@ local function anyOn(db)
     return db.showHots ~= false or db.showFood ~= false or db.showDrink ~= false
 end
 
+local function isForeverClass(cls)
+    return not isRetailClient() and BIT.PlayerClass ~= nil and BIT.PlayerClass() == cls
+end
+
+local lastSucceededSent
+local activeChannel     -- { key, name, plateKey, recipient, total, duration, endsAt, spellID }
+local holyBindingCast   -- { key, amount, endsAt }
+
 function Hots.OnSent(targetName, castGUID, spellID)
     local db = settings()
-    if ns.off or not db or not anyOn(db) then return end
+    if ns.off or not db or (not anyOn(db) and not (isForeverClass("PRIEST") and db.showHolyBinding ~= false)) then return end
     local key = token(castGUID, spellID)
     if not key then return end
     local now = GetTime()
@@ -514,10 +627,17 @@ function Hots.OnSucceeded(castGUID, spellID)
     local key = token(castGUID, spellID)
     local entry = key and sent[key]
     if key then sent[key] = nil end
+    local now = GetTime()
+    if entry then
+        lastSucceededSent = { key = key, spellID = spellID, entry = entry, at = now }
+    end
+    if holyBindingCast then
+        holyBindingCast = nil
+        if ns.MarkUnitDirty then ns.MarkUnitDirty("player") end
+    end
     local db = settings()
     if ns.off or not db or not anyOn(db) or isSecret(spellID) or type(spellID) ~= "number" then return end
     local hot, family, own, fixedRecipient = estimate(spellID, true, true, "player")
-    local now = GetTime()
     if hot and fixedRecipient == "self" then
         -- Food, drink and self-only HoTs (Frenzied Regeneration, Crimson Vial) are always the player's own.
         local ownKey, ownName, ownPlateKey = unitIdentity("player")
@@ -550,6 +670,7 @@ function Hots.OnSucceeded(castGUID, spellID)
     list[family] = {
         total = hot.total,
         duration = hot.duration,
+        expiryHeal = hot.expiryHeal,
         mana = hot.mana,
         manaDuration = hot.manaDuration,
         consumable = hot.consumable,
@@ -566,7 +687,7 @@ function Hots.OnSucceeded(castGUID, spellID)
 end
 
 function Hots.HasAnyActive()
-    return next(active) ~= nil
+    return next(active) ~= nil or activeChannel ~= nil or holyBindingCast ~= nil
 end
 
 local function dropActiveList(list)
@@ -598,6 +719,7 @@ local function listFor(unit)
             existing[family] = {
                 total = s.total,
                 duration = s.duration,
+                expiryHeal = s.expiryHeal,
                 mana = s.mana,
                 manaDuration = s.manaDuration,
                 consumable = s.consumable,
@@ -639,6 +761,7 @@ local function listFor(unit)
             if prev then
                 prev.total = s.total
                 prev.duration = s.duration
+                prev.expiryHeal = s.expiryHeal
                 prev.mana = s.mana
                 prev.manaDuration = s.manaDuration
                 prev.consumable = s.consumable
@@ -649,6 +772,7 @@ local function listFor(unit)
                 existing[family] = {
                     total = s.total,
                     duration = s.duration,
+                    expiryHeal = s.expiryHeal,
                     mana = s.mana,
                     manaDuration = s.manaDuration,
                     consumable = s.consumable,
@@ -680,24 +804,219 @@ local function listFor(unit)
     return existing, unit
 end
 
--- Keep the last readable Spirit when combat hides unit stats.
+-- Keep the last readable Spirit when combat hides unit stats, refreshed out of combat on
+-- login, gear, regen and player aura/stat updates (zero pcall overhead on the hot AmountFor path).
 local lastSpirit = 0
-local function playerSpirit()
+local function refreshSpirit()
+    if not isForeverClass("DRUID") then return lastSpirit end
     local _, spirit = ask(UnitStat, "player", 5)
     if plainPositive(spirit) then lastSpirit = spirit end
     return lastSpirit
 end
 
+local bloomActive, holyBindingActive
+local function invalidateTalents()
+    bloomActive = nil
+    holyBindingActive = nil
+end
+
+local function hasBloomTalent()
+    if not isForeverClass("DRUID") then return false end
+    if bloomActive ~= nil then return bloomActive end
+    local rank = ask(BIT.TalentMods and BIT.TalentMods.RankProvider, 1328621, "Bloom")
+    if type(rank) == "number" and not isSecret(rank) then
+        bloomActive = rank > 0
+        if bloomActive and lastSpirit == 0 then refreshSpirit() end
+        return bloomActive
+    end
+    return false
+end
+
 local rejuvenation, regrowth
 local function bloomHealing(family)
-    if not BIT.PlayerClass or BIT.PlayerClass() ~= "DRUID" or BIT.IsRetail() then return 0 end
+    if not isForeverClass("DRUID") then return 0 end
     -- HoT families use the localized spell name across all ranks.
-    local name = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
-    rejuvenation = rejuvenation or ask(name, 774)
-    regrowth = regrowth or ask(name, 8936)
+    rejuvenation = rejuvenation or spellNameByID(774)
+    regrowth = regrowth or spellNameByID(8936)
     if family ~= rejuvenation and family ~= regrowth then return 0 end
-    local rank = ask(BIT.TalentMods and BIT.TalentMods.RankProvider, 1328621, "Bloom")
-    return plainPositive(rank) and playerSpirit() or 0
+    if not hasBloomTalent() then return 0 end
+    return lastSpirit > 0 and lastSpirit or refreshSpirit()
+end
+
+-- Forever Priest Holy Binding (1328569): casting Flash Heal on another ally heals you for 50% as much.
+local FLASH_HEAL_IDS = {
+    [2061] = true, [9472] = true, [9473] = true, [9474] = true,
+    [10915] = true, [10916] = true, [10917] = true,
+}
+local flashHealName
+local function isFlashHeal(spellID)
+    if FLASH_HEAL_IDS[spellID] then return true end
+    flashHealName = flashHealName or spellNameByID(2061)
+    if type(flashHealName) == "string" and flashHealName ~= "" then
+        return spellNameByID(spellID) == flashHealName
+    end
+    return false
+end
+
+local function hasHolyBindingTalent()
+    if not isForeverClass("PRIEST") then return false end
+    if holyBindingActive ~= nil then return holyBindingActive end
+    local rank = ask(BIT.TalentMods and BIT.TalentMods.RankProvider, 1328569, "Holy Binding")
+    if type(rank) == "number" and not isSecret(rank) then
+        holyBindingActive = rank > 0
+        return holyBindingActive
+    end
+    return false
+end
+
+local function readTimingEnd(fn, fallbackDuration, now)
+    if type(fn) == "function" then
+        local ok, _, _, _, startMS, endMS = pcall(fn, "player")
+        if ok and plainPositive(startMS) and plainPositive(endMS) and endMS > startMS then
+            local dur = (endMS - startMS) / 1000
+            local endsAt = endMS / 1000
+            if dur > 0 and dur < 60 and endsAt > now then
+                return endsAt, dur
+            end
+        end
+    end
+    return now + fallbackDuration, fallbackDuration
+end
+
+local function onCastStart(castGUID, spellID)
+    holyBindingCast = nil
+    local db = settings()
+    if ns.off or not db or db.showHolyBinding == false or isSecret(spellID) or type(spellID) ~= "number" then return end
+    if not isForeverClass("PRIEST") or not isFlashHeal(spellID) or not hasHolyBindingTalent() then return end
+    local key = token(castGUID, spellID)
+    local entry = key and sent[key]
+    local now = GetTime()
+    if not entry or entry.ambiguous or not entry.key or now - entry.at > MAX_PENDING_SECONDS then return end
+    local ownKey, ownName = unitIdentity("player")
+    if (ownKey and entry.key == ownKey) or (ownName and entry.name == ownName) then return end
+    local module = spellData()
+    if not module or type(module.Compute) ~= "function" then return end
+    local ok, view = pcall(module.Compute, spellID, false)
+    if not ok or type(view) ~= "table" or type(view.heal) ~= "table" then return end
+    local lo, hi = view.heal.min, view.heal.max
+    if not plainPositive(lo) or not plainPositive(hi) then return end
+    local selfHeal = ((lo + hi) * 0.5) * 0.5
+    if not plainPositive(selfHeal) then return end
+    local endsAt = readTimingEnd(UnitCastingInfo or CastingInfo, 2.0, now)
+    holyBindingCast = { key = key, amount = selfHeal, endsAt = endsAt }
+    if ns.MarkUnitDirty then ns.MarkUnitDirty("player") end
+    if ns.MarkHotDirty then ns.MarkHotDirty() end
+end
+
+local function clearHolyBinding()
+    if not holyBindingCast then return end
+    holyBindingCast = nil
+    if ns.MarkUnitDirty then ns.MarkUnitDirty("player") end
+    if ns.MarkHotDirty then ns.MarkHotDirty() end
+end
+
+-- Direct self-heal bonus on the player frame from an in-flight Flash Heal with Holy Binding.
+function Hots.DirectSelfHealFor(unit)
+    if not holyBindingCast then return nil end
+    local db = settings()
+    if ns.off or not db or db.showHolyBinding == false then return nil end
+    if unit ~= "player" and ask(UnitIsUnit, unit, "player") ~= true then return nil end
+    if holyBindingCast.endsAt <= GetTime() then
+        holyBindingCast = nil
+        return nil
+    end
+    return holyBindingCast.amount
+end
+
+local function channelMatchesUnit(ch, unit)
+    if isSecret(unit) or type(unit) ~= "string" then return false end
+    if ch.recipient == "pet" then
+        return unit == "pet" or ask(UnitIsUnit, unit, "pet") == true
+    end
+    if ch.recipient == "party" then
+        if unit == "player" or ask(UnitIsUnit, unit, "player") == true then return true end
+        local function inRangeParty(u)
+            if ask(UnitExists, u) ~= true then return false end
+            if type(UnitInRange) == "function" then
+                local okR, inRange, checked = pcall(UnitInRange, u)
+                if okR and not isSecret(inRange) and (isSecret(checked) or checked ~= false) and inRange == false then
+                    return false
+                end
+            end
+            return true
+        end
+        if unit:match("^party%d+$") then return inRangeParty(unit) end
+        for i = 1, 4 do
+            local pu = "party" .. i
+            if ask(UnitIsUnit, unit, pu) == true then return inRangeParty(pu) end
+        end
+        return false
+    end
+    if not canAssistPlayer(unit, true) then return false end
+    local key, name, plateKey = unitIdentity(unit)
+    if key and ch.key and key == ch.key then return true end
+    if name and ch.name and name == ch.name then return true end
+    if plateKey and ch.plateKey and plateKey == ch.plateKey then return true end
+    if isGroupToken(unit) and ch.key == ("group:" .. unit) then return true end
+    return false
+end
+
+local function onChannelStart(castGUID, spellID)
+    activeChannel = nil
+    local db = settings()
+    if ns.off or not db or db.showHots == false or isSecret(spellID) or type(spellID) ~= "number" then return end
+    local module = spellData()
+    if not module or type(module.ComputeHealChannel) ~= "function" then return end
+    local ok, chan, _, fixedRecipient = pcall(module.ComputeHealChannel, spellID)
+    if not ok or type(chan) ~= "table" or not plainPositive(chan.total) or not plainPositive(chan.duration) then return end
+    local now = GetTime()
+    local endsAt, dur = readTimingEnd(UnitChannelInfo or ChannelInfo, chan.duration, now)
+    if fixedRecipient == "pet" or fixedRecipient == "party" then
+        activeChannel = {
+            recipient = fixedRecipient,
+            total = chan.total,
+            duration = dur,
+            endsAt = endsAt,
+            spellID = spellID,
+        }
+        if ns.MarkHotDirty then ns.MarkHotDirty() end
+        return
+    end
+    -- Targeted friendly channel (e.g. Penance): match the SENT record (which SUCCEEDED may have
+    -- moved into lastSucceededSent right before CHANNEL_START), else a friendly selected target.
+    local key = token(castGUID, spellID)
+    local entry = key and sent[key]
+    if key then sent[key] = nil end
+    if not entry and lastSucceededSent and (now - lastSucceededSent.at) < 1.5
+        and (lastSucceededSent.key == key or lastSucceededSent.spellID == spellID) then
+        entry = lastSucceededSent.entry
+    end
+    local rKey, rName, rPlate
+    if entry then
+        if not entry.ambiguous and entry.key and (now - entry.at) <= MAX_PENDING_SECONDS then
+            rKey, rName, rPlate = entry.key, entry.name, entry.plateKey
+        end
+    elseif ask(UnitExists, "target") == true and canAssistPlayer("target", false) then
+        rKey, rName, rPlate = unitIdentity("target")
+    end
+    if not rKey and not rName and not rPlate then return end
+    activeChannel = {
+        key = rKey,
+        name = rName,
+        plateKey = rPlate,
+        total = chan.total,
+        duration = dur,
+        endsAt = endsAt,
+        spellID = spellID,
+    }
+    if ns.MarkHotDirty then ns.MarkHotDirty() end
+end
+
+local function onChannelUpdate()
+    if not activeChannel then return end
+    local now = GetTime()
+    local endsAt = readTimingEnd(UnitChannelInfo or ChannelInfo, activeChannel.duration, now)
+    if endsAt > now then activeChannel.endsAt = endsAt end
 end
 
 -- The healing still to come from your own heals over time on this unit's frame, over the next
@@ -707,27 +1026,41 @@ end
 function Hots.AmountFor(unit, horizon)
     local db = settings()
     if ns.off or not db or not anyOn(db) then return nil end
+    local origUnit = unit
     local list
     list, unit = listFor(unit)
-    if not list then return nil end
     horizon = tonumber(horizon) or 4
     local now, sum = GetTime(), 0
-    for family, hot in pairs(list) do
-        local left = hot.expiresAt - now
-        if left <= 0 then
-            list[family] = nil
-        elseif hot.total then
-            local shown = hot.consumable and db.showFood ~= false or (not hot.consumable and db.showHots ~= false)
-            if shown then
-                sum = sum + hot.total * math.min(left, horizon) / hot.duration
-                -- Bloom lands in full at expiry, independently of the remaining ticks.
-                if db.showBloom ~= false and not hot.consumable and left <= horizon then
-                    sum = sum + bloomHealing(family)
+    if list then
+        for family, hot in pairs(list) do
+            local left = hot.expiresAt - now
+            if left <= 0 then
+                list[family] = nil
+            elseif hot.total then
+                local shown = hot.consumable and db.showFood ~= false or (not hot.consumable and db.showHots ~= false)
+                if shown then
+                    sum = sum + hot.total * math.min(left, horizon) / hot.duration
+                    -- Expiry blooms (Retail Lifebloom, Forever Druid Bloom talent) land in full at expiry.
+                    if not hot.consumable and left <= horizon then
+                        if hot.expiryHeal then
+                            sum = sum + hot.expiryHeal
+                        elseif db.showBloom ~= false then
+                            sum = sum + bloomHealing(family)
+                        end
+                    end
                 end
             end
         end
+        if next(list) == nil then dropActiveList(list) end
     end
-    if next(list) == nil then dropActiveList(list) end
+    if activeChannel and db.showHots ~= false then
+        local left = activeChannel.endsAt - now
+        if left <= 0 then
+            activeChannel = nil
+        elseif channelMatchesUnit(activeChannel, unit or origUnit) then
+            sum = sum + activeChannel.total * math.min(left, horizon) / activeChannel.duration
+        end
+    end
     if sum <= 0 then return nil end
     return sum
 end
@@ -756,6 +1089,8 @@ end
 
 function Hots.Reset()
     sent, active = {}, {}
+    lastSucceededSent, activeChannel, holyBindingCast = nil, nil, nil
+    invalidateTalents()
     clearMap(auraCache)
     clearMap(dirtyAuras)
     clearEstimateMemo()
@@ -814,8 +1149,9 @@ function Hots.Debug(unit)
 end
 
 local frame = CreateFrame("Frame")
-for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
-    "UNIT_SPELLCAST_INTERRUPTED" }) do
+for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP",
+    "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
+    "UNIT_STATS" }) do
     if type(frame.RegisterUnitEvent) == "function" then
         pcall(frame.RegisterUnitEvent, frame, event, "player")
     else
@@ -844,10 +1180,12 @@ end
 
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_REGEN_ENABLED", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
-    "SPELL_TEXT_UPDATE", "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
+    "SPELL_TEXT_UPDATE", "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
+    "TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE", "SPELLS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
-for _, event in ipairs({ "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP" }) do
+for _, event in ipairs({ "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_UPDATE",
+    "UNIT_SPELLCAST_CHANNEL_STOP" }) do
     if type(frame.RegisterUnitEvent) == "function" then
         pcall(frame.RegisterUnitEvent, frame, event, "player")
     else
@@ -871,6 +1209,7 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
                 end
             end
             if unit == "player" then
+                refreshSpirit()
                 clearEstimateMemo()
                 local db = settings()
                 local module = spellData()
@@ -879,6 +1218,17 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
                 end
             end
         end
+        return
+    end
+    if event == "UNIT_STATS" then
+        if not isSecret(unit) and unit == "player" then refreshSpirit() end
+        return
+    end
+    if event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE"
+        or event == "SPELLS_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        invalidateTalents()
+        clearEstimateMemo()
+        if ns.MarkHotDirty then ns.MarkHotDirty() end
         return
     end
     if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
@@ -923,7 +1273,7 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
     end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
         or event == "PLAYER_REGEN_ENABLED" then
-        if BIT.PlayerClass and BIT.PlayerClass() == "DRUID" and not BIT.IsRetail() then playerSpirit() end
+        refreshSpirit()
         clearEstimateMemo()
         if event == "PLAYER_REGEN_ENABLED" then
             for u in pairs(auraCache) do dirtyAuras[u] = true end
@@ -938,6 +1288,10 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         return
     elseif event == "UNIT_SPELLCAST_SENT" then
         Hots.OnSent(arg2, arg3, arg4) -- unit, target, castGUID, spellID
+    elseif event == "UNIT_SPELLCAST_START" then
+        onCastStart(arg2, arg3) -- unit, castGUID, spellID
+    elseif event == "UNIT_SPELLCAST_STOP" then
+        clearHolyBinding()
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
         local spellID = arg3
         if not isSecret(spellID) and type(spellID) == "number" then
@@ -952,13 +1306,22 @@ frame:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
                 activeBandageUntil = GetTime() + 8.5
                 activeBandageKey = unitIdentity("target") or unitIdentity("player")
                 if ns.MarkHotDirty then ns.MarkHotDirty() end
+            else
+                onChannelStart(arg2, spellID)
             end
         end
+    elseif event == "UNIT_SPELLCAST_CHANNEL_UPDATE" then
+        onChannelUpdate()
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
         activeBandageUntil, activeBandageKey = 0, nil
+        if activeChannel then
+            activeChannel = nil
+            if ns.MarkHotDirty then ns.MarkHotDirty() end
+        end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         Hots.OnSucceeded(arg2, arg3)  -- unit, castGUID, spellID
     else
+        clearHolyBinding()
         local key = token(arg2, arg3)
         if key then sent[key] = nil end
     end

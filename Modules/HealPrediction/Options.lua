@@ -72,7 +72,7 @@ local function textOn() return value("showText") ~= false end
 local WHEN = {
     showOthers = function() return not value("allHealers") end,
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
-    showBloom = hotsOn, hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
+    showBloom = hotsOn, showHolyBinding = playerOn, hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
     showFood = playerOn, showDrink = playerOn,
     particlesFx = hotParticlesOn,
     textPosition = textOn, textColor = textOn, textSize = textOn,
@@ -149,9 +149,14 @@ local function buildSettings(parent)
         .. "readable buff recipients or its known primary cast target, not guessed party recipients. Channels, pet heals and triggered heals are "
         .. "not treated as target HoTs. Readable own buffs recover existing effects and removals; "
         .. "when aura data is hidden, the last known expiry is used."), y)
-    if BIT.PlayerClass and BIT.PlayerClass() == "DRUID" and not BIT.IsRetail() then
+    local isRetail = BIT.IsRetail ~= nil and BIT.IsRetail() == true
+    local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+    if cls == "DRUID" and not isRetail then
         y = place(checkRow(parent, "Bloom prediction", "showBloom",
             "Include the healing from the Bloom talent when Rejuvenation or Regrowth expires."), y)
+    elseif cls == "PRIEST" and not isRetail then
+        y = place(checkRow(parent, "Holy Binding prediction", "showHolyBinding",
+            "Include the 50% self-heal on your frame when casting Flash Heal on another ally with the Holy Binding talent."), y)
     end
     y = place(checkRow(parent, "Whole remaining effect", "hotWhole",
         "Draw all the healing each of your heals over time still has to do, to its end, instead of only its next "

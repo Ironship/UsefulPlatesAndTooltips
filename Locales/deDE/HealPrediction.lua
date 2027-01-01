@@ -67,6 +67,9 @@ BIT.RegisterLocale("deDE", {
   ["Bloom prediction"] = "Vorhersage für Bloom",
   ["Include the healing from the Bloom talent when Rejuvenation or Regrowth expires."] =
     "Berücksichtigt die Heilung durch das Talent Bloom, wenn Verjüngung oder Nachwachsen ausläuft.",
+  ["Holy Binding prediction"] = "Vorhersage für Holy Binding",
+  ["Include the 50% self-heal on your frame when casting Flash Heal on another ally with the Holy Binding talent."] =
+    "Berücksichtigt die 50% Selbstheilung auf Eurem Fenster, wenn Ihr mit dem Talent Holy Binding Blitzheilung auf einen anderen Verbündeten wirkt.",
   ["Whole remaining effect"] = "Gesamter Resteffekt",
   ["Draw all the healing each of your heals over time still has to do, to its end, instead of only its next few seconds. A fresh Rejuvenation shows its full total, which runs down as the ticks land. The number shows the same total."] =
     "Zeichnet die gesamte Heilung, die jede Eurer Heilungen über Zeit noch wirken wird, bis zu ihrem Ende, statt nur ihrer nächsten Sekunden. Eine frische Verjüngung zeigt ihre volle Summe, die mit jedem Tick abnimmt. Die Zahl zeigt dieselbe Summe.",

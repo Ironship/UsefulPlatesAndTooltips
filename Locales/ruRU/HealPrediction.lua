@@ -67,6 +67,9 @@ BIT.RegisterLocale("ruRU", {
   ["Bloom prediction"] = "Прогноз исцеления от Bloom",
   ["Include the healing from the Bloom talent when Rejuvenation or Regrowth expires."] =
     "Учитывать исцеление от таланта Bloom по окончании действия «Омоложения» или «Восстановления».",
+  ["Holy Binding prediction"] = "Прогноз исцеления от Holy Binding",
+  ["Include the 50% self-heal on your frame when casting Flash Heal on another ally with the Holy Binding talent."] =
+    "Учитывать 50% самоисцеления на вашей рамке при применении «Быстрого исцеления» к другому союзнику с талантом Holy Binding.",
   ["Whole remaining effect"] = "Весь оставшийся эффект",
   ["Draw all the healing each of your heals over time still has to do, to its end, instead of only its next few seconds. A fresh Rejuvenation shows its full total, which runs down as the ticks land. The number shows the same total."] =
     "Показывать всё исцеление, которое ещё принесёт каждый ваш периодический эффект, до самого конца, а не только ближайшие секунды. Свежее Омоложение показывает полную сумму, которая убывает с каждым тиком. Число показывает ту же сумму.",
