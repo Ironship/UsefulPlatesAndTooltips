@@ -35,6 +35,7 @@ local DEFAULTS = {
     otherColor = "cyan",
     otherOpacity = 40,
     showHots = true,    -- your own heals over time, which the client's projection leaves out
+    showBloom = true,
     hotColor = "gold",
     hotOpacity = 40,
     hotWhole = true,    -- draw the whole healing a heal over time still has to do (not only the next hotHorizon seconds)

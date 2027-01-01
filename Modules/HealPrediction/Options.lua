@@ -72,7 +72,7 @@ local function textOn() return value("showText") ~= false end
 local WHEN = {
     showOthers = function() return not value("allHealers") end,
     otherTexture = othersOn, otherColor = othersOn, otherOpacity = othersOn,
-    hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
+    showBloom = hotsOn, hotWhole = overTimeOn, hotTexture = hotsOn, hotColor = hotsOn, hotOpacity = hotsOn,
     showFood = playerOn, showDrink = playerOn,
     particlesFx = hotParticlesOn,
     textPosition = textOn, textColor = textOn, textSize = textOn,
@@ -149,6 +149,10 @@ local function buildSettings(parent)
         .. "readable buff recipients or its known primary cast target, not guessed party recipients. Channels, pet heals and triggered heals are "
         .. "not treated as target HoTs. Readable own buffs recover existing effects and removals; "
         .. "when aura data is hidden, the last known expiry is used."), y)
+    if BIT.PlayerClass and BIT.PlayerClass() == "DRUID" and not BIT.IsRetail() then
+        y = place(checkRow(parent, "Bloom prediction", "showBloom",
+            "Include the healing from the Bloom talent when Rejuvenation or Regrowth expires."), y)
+    end
     y = place(checkRow(parent, "Whole remaining effect", "hotWhole",
         "Draw all the healing each of your heals over time still has to do, to its end, instead of only its next "
         .. "few seconds. A fresh Rejuvenation shows its full total, which runs down as the ticks land. The number shows the same total."), y)
