@@ -1,0 +1,1629 @@
+-- UsefulPlatesAndTooltips: Declarative Settings Registry, Search Engine & Pooled Card Renderer.
+-- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
+--
+-- Decouples presentation (6 user-centric groups, cards, collapsible Advanced sections, live search)
+-- from module ownership and SavedVariables layout. Modules register lightweight metadata tables at
+-- load time (zero frames created until /upt opens, zero SavedVariables touched for switched-off
+-- modules). Plain frames only: combat-safe, taint-free and gamepad-friendly.
+
+local _, BIT = ...
+
+local Reg = {}
+BIT.SettingsRegistry = Reg
+
+---------------------------------------------------------------------------------------------
+-- UTF-8 case folding (ASCII + German umlauts + Russian Cyrillic) & escape stripping
+---------------------------------------------------------------------------------------------
+
+local UTF8_LOWER = {
+  ["\195\132"] = "\195\164", -- Ä -> ä
+  ["\195\150"] = "\195\182", -- Ö -> ö
+  ["\195\156"] = "\195\188", -- Ü -> ü
+  ["\208\129"] = "\209\145", -- Ё -> ё
+}
+-- Cyrillic А..П (0xD0 0x90..0x9F) -> а..п (0xD0 0xB0..0xBF)
+for b = 0x90, 0x9F do
+  UTF8_LOWER["\208" .. string.char(b)] = "\208" .. string.char(b + 0x20)
+end
+-- Cyrillic Р..Я (0xD0 0xA0..0xAF) -> р..я (0xD1 0x80..0x8F)
+for b = 0xA0, 0xAF do
+  UTF8_LOWER["\208" .. string.char(b)] = "\209" .. string.char(b - 0x20)
+end
+
+local function stripEscapes(text)
+  if BIT.UI and type(BIT.UI.StripEscapes) == "function" then
+    return BIT.UI.StripEscapes(text)
+  end
+  if type(text) ~= "string" then return "" end
+  return text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", " ")
+end
+
+local function foldText(text)
+  if type(text) ~= "string" or text == "" then return "" end
+  local clean = stripEscapes(text):lower()
+  -- Replace 2-byte UTF-8 uppercase sequences (German/Cyrillic) in one linear pass.
+  clean = clean:gsub("[\195\208][\128-\191]", UTF8_LOWER)
+  return clean
+end
+Reg.FoldText = foldText
+
+---------------------------------------------------------------------------------------------
+-- Registry storage & canonical 6 groups
+---------------------------------------------------------------------------------------------
+
+local groups = {}
+local groupById = {}
+local pages = {}
+local pageById = {}
+local legacyToPage = {}
+local sectionsByPage = {}
+local sectionByKey = {}
+local optionsList = {}
+local optionById = {}
+local optionsBySection = {}
+local seq = 0
+
+local function nextOrder()
+  seq = seq + 1
+  return seq
+end
+
+local function clientAllowed(filter)
+  if not filter then return true end
+  local retail = type(BIT.IsRetail) == "function" and BIT.IsRetail() or false
+  if filter == "retail" then return retail end
+  if filter == "forever" or filter == "classic" then return not retail end
+  return true
+end
+Reg.ClientAllowed = clientAllowed
+
+local function classAllowed(filter)
+  if not filter then return true end
+  local cls = type(BIT.PlayerClass) == "function" and BIT.PlayerClass() or nil
+  if not cls then return true end
+  if type(filter) == "string" then return cls == filter end
+  if type(filter) == "table" then return filter[cls] == true end
+  return true
+end
+Reg.ClassAllowed = classAllowed
+
+function Reg.IsModuleReady(moduleName)
+  if not moduleName then return true end
+  if type(BIT.IsRunning) == "function" and BIT.IsRunning(moduleName) then return true end
+  if type(BIT.woke) == "table" and BIT.woke[moduleName] then return true end
+  return false
+end
+
+function Reg.RegisterGroup(def)
+  if type(def) ~= "table" or type(def.id) ~= "string" then return end
+  local existing = groupById[def.id]
+  if existing then
+    for k, v in pairs(def) do existing[k] = v end
+    return existing
+  end
+  def.order = def.order or nextOrder()
+  groupById[def.id] = def
+  groups[#groups + 1] = def
+  table.sort(groups, function(a, b) return (a.order or 999) < (b.order or 999) end)
+  return def
+end
+
+-- Six user-centric parent groups matching where features appear on screen.
+Reg.RegisterGroup({ id = "overview",   title = "Overview & Quick Style",         order = 1 })
+Reg.RegisterGroup({ id = "healthbars", title = "Health Bars & Predictions",      order = 2 })
+Reg.RegisterGroup({ id = "actionbars", title = "Action Bars",                    order = 3 })
+Reg.RegisterGroup({ id = "tooltips",   title = "Tooltips & Gear Upgrades",       order = 4 })
+Reg.RegisterGroup({ id = "hud",        title = "Class HUD & Range",              order = 5 })
+Reg.RegisterGroup({ id = "system",     title = "Frames, Integrations & Profiles", order = 6 })
+
+-- Temporary legacy tab -> group/order placement for not-yet-migrated modules (removed in Phase 3 Batch D).
+local LEGACY_PLACEMENT = {
+  DoTInfo           = { groupId = "healthbars", order = 10, pageId = "legacy.DoTInfo" },
+  CastPrediction    = { groupId = "healthbars", order = 20, pageId = "legacy.CastPrediction" },
+  HealPrediction    = { groupId = "healthbars", order = 30, pageId = "legacy.HealPrediction" },
+  ShieldsInfo       = { groupId = "healthbars", order = 40, pageId = "legacy.ShieldsInfo" },
+  SpellDamageInfo   = { groupId = "actionbars", order = 10, pageId = "legacy.SpellDamageInfo" },
+  TriggerGlow       = { groupId = "actionbars", order = 20, pageId = "legacy.TriggerGlow" },
+  StatsInfo         = { groupId = "tooltips",   order = 10, pageId = "legacy.StatsInfo" },
+  ResourceDing      = { groupId = "hud",        order = 10, pageId = "legacy.ResourceDing" },
+  IceHUD            = { groupId = "hud",        order = 20, pageId = "legacy.IceHUD" },
+  Range             = { groupId = "hud",        order = 30, pageId = "legacy.Range" },
+  HunterRangeFinder = { groupId = "hud",        order = 40, pageId = "legacy.HunterRangeFinder" },
+  Frames            = { groupId = "system",     order = 10, pageId = "legacy.Frames" },
+  Profiles          = { groupId = "system",     order = 20, pageId = "legacy.Profiles" },
+  Debug             = { groupId = "system",     order = 30, pageId = "legacy.Debug" },
+}
+
+function Reg.RegisterPage(def)
+  if type(def) ~= "table" or type(def.id) ~= "string" then return end
+  def.order = def.order or nextOrder()
+  def.groupId = def.groupId or "system"
+  local existing = pageById[def.id]
+  if existing then
+    for k, v in pairs(def) do existing[k] = v end
+    def = existing
+  else
+    pageById[def.id] = def
+    pages[#pages + 1] = def
+  end
+  if def.legacyTabName then
+    legacyToPage[def.legacyTabName] = def.id
+    legacyToPage[def.legacyTabName:lower()] = def.id
+  end
+  if type(def.tabWords) == "table" then
+    BIT.tabWords = BIT.tabWords or {}
+    for _, word in ipairs(def.tabWords) do
+      if type(word) == "string" and word ~= "" then
+        BIT.tabWords[word:lower()] = def.id
+      end
+    end
+  end
+  if type(def.legacyAliases) == "table" then
+    for _, alias in ipairs(def.legacyAliases) do
+      legacyToPage[alias] = def.id
+      legacyToPage[alias:lower()] = def.id
+    end
+  end
+  table.sort(pages, function(a, b)
+    if a.groupId ~= b.groupId then
+      local ga = groupById[a.groupId] and groupById[a.groupId].order or 99
+      local gb = groupById[b.groupId] and groupById[b.groupId].order or 99
+      return ga < gb
+    end
+    return (a.order or 999) < (b.order or 999)
+  end)
+  return def
+end
+
+function Reg.RegisterSection(def)
+  if type(def) ~= "table" or type(def.pageId) ~= "string" or type(def.id) ~= "string" then return end
+  local key = def.pageId .. ":" .. def.id
+  def.order = def.order or nextOrder()
+  if def.collapsedByDefault == nil then
+    def.collapsedByDefault = (def.advanced == true)
+  end
+  local list = sectionsByPage[def.pageId]
+  if not list then list = {}; sectionsByPage[def.pageId] = list end
+  local existing = sectionByKey[key]
+  if existing then
+    for k, v in pairs(def) do existing[k] = v end
+    def = existing
+  else
+    sectionByKey[key] = def
+    list[#list + 1] = def
+  end
+  table.sort(list, function(a, b) return (a.order or 999) < (b.order or 999) end)
+  return def
+end
+
+function Reg.RegisterOption(opt)
+  if type(opt) ~= "table" or type(opt.id) ~= "string" or type(opt.pageId) ~= "string" then return end
+  opt.sectionId = opt.sectionId or "general"
+  opt.order = opt.order or nextOrder()
+  local page = pageById[opt.pageId]
+  if opt.moduleName == nil and page and page.moduleName then
+    opt.moduleName = page.moduleName
+  end
+  local secKey = opt.pageId .. ":" .. opt.sectionId
+  local sec = sectionByKey[secKey]
+  if opt.advanced == nil and sec and sec.advanced then
+    opt.advanced = true
+  end
+  local bucket = optionsBySection[secKey]
+  if not bucket then bucket = {}; optionsBySection[secKey] = bucket end
+  local existing = optionById[opt.id]
+  if existing then
+    for k, v in pairs(opt) do existing[k] = v end
+    opt = existing
+  else
+    optionById[opt.id] = opt
+    optionsList[#optionsList + 1] = opt
+    bucket[#bucket + 1] = opt
+  end
+  table.sort(bucket, function(a, b) return (a.order or 999) < (b.order or 999) end)
+  return opt
+end
+
+function Reg.RegisterOptions(list)
+  if type(list) ~= "table" then return end
+  for i = 1, #list do Reg.RegisterOption(list[i]) end
+end
+
+-- Ensures any unmigrated BIT.tabs entry appears cleanly in the sidebar via the legacy adapter.
+function Reg.SyncLegacyPages()
+  if type(BIT.tabs) ~= "table" then return end
+  for name, tab in pairs(BIT.tabs) do
+    if not legacyToPage[name] then
+      local place = LEGACY_PLACEMENT[name] or { groupId = "system", order = 90, pageId = "legacy." .. name }
+      if not pageById[place.pageId] then
+        local title = type(BIT.ModuleDisplayName) == "function" and BIT.ModuleDisplayName(name) or (tab.title or name)
+        Reg.RegisterPage({
+          id = place.pageId,
+          groupId = place.groupId,
+          title = title,
+          literalTitle = true,
+          subtitle = tab.summary,
+          order = place.order,
+          moduleName = tab.plain and nil or name,
+          plain = tab.plain == true,
+          classBadge = name == "HunterRangeFinder" and "HUNTER" or nil,
+          legacyTabName = name,
+          isLegacy = true,
+        })
+      end
+    end
+  end
+end
+
+function Reg.GetGroups()
+  Reg.SyncLegacyPages()
+  local out = {}
+  for _, g in ipairs(groups) do
+    local p = Reg.GetPagesForGroup(g.id)
+    if #p > 0 then out[#out + 1] = g end
+  end
+  return out
+end
+
+function Reg.GetPagesForGroup(groupId)
+  Reg.SyncLegacyPages()
+  local out = {}
+  for _, p in ipairs(pages) do
+    if p.groupId == groupId and clientAllowed(p.clientFilter) then
+      -- Hide superseded legacy page if a declarative page now owns the same legacyTabName.
+      local superseded = p.isLegacy and p.legacyTabName and legacyToPage[p.legacyTabName] ~= p.id
+      if not superseded then
+        out[#out + 1] = p
+      end
+    end
+  end
+  table.sort(out, function(a, b) return (a.order or 999) < (b.order or 999) end)
+  return out
+end
+
+function Reg.GetAllPages()
+  Reg.SyncLegacyPages()
+  local out = {}
+  for _, g in ipairs(groups) do
+    for _, p in ipairs(Reg.GetPagesForGroup(g.id)) do
+      out[#out + 1] = p
+    end
+  end
+  return out
+end
+
+function Reg.GetPage(pageId)
+  Reg.SyncLegacyPages()
+  return pageById[pageId]
+end
+
+function Reg.GetGroup(groupId)
+  return groupById[groupId]
+end
+
+function Reg.GetSections(pageId)
+  return sectionsByPage[pageId] or {}
+end
+
+function Reg.GetSectionOptions(pageId, sectionId)
+  local key = pageId .. ":" .. sectionId
+  local static = optionsBySection[key] or {}
+  local sec = sectionByKey[key]
+  if not (sec and type(sec.dynamicOptions) == "function") then
+    return static
+  end
+  local out = {}
+  for i = 1, #static do out[#out + 1] = static[i] end
+  local ok, dyn = pcall(sec.dynamicOptions)
+  if ok and type(dyn) == "table" then
+    local page = pageById[pageId]
+    for i = 1, #dyn do
+      local o = dyn[i]
+      if type(o) == "table" then
+        o.pageId = o.pageId or pageId
+        o.sectionId = o.sectionId or sectionId
+        if o.moduleName == nil and page and page.moduleName then o.moduleName = page.moduleName end
+        if o.advanced == nil and sec.advanced then o.advanced = true end
+        out[#out + 1] = o
+      end
+    end
+  end
+  return out
+end
+
+function Reg.GetOption(optId)
+  return optionById[optId]
+end
+
+function Reg.GetAllOptions()
+  return optionsList
+end
+
+function Reg.ResolvePageId(token)
+  Reg.SyncLegacyPages()
+  if type(token) ~= "string" or token == "" then return nil end
+  if pageById[token] and clientAllowed(pageById[token].clientFilter) then return token end
+  if legacyToPage[token] then
+    local pid = legacyToPage[token]
+    if pageById[pid] and clientAllowed(pageById[pid].clientFilter) then return pid end
+  end
+  local low = token:lower()
+  if legacyToPage[low] then
+    local pid = legacyToPage[low]
+    if pageById[pid] and clientAllowed(pageById[pid].clientFilter) then return pid end
+  end
+  local wordTarget = BIT.tabWords and BIT.tabWords[low] or nil
+  if wordTarget then
+    if pageById[wordTarget] and clientAllowed(pageById[wordTarget].clientFilter) then return wordTarget end
+    if legacyToPage[wordTarget] then
+      local pid = legacyToPage[wordTarget]
+      if pageById[pid] and clientAllowed(pageById[pid].clientFilter) then return pid end
+    end
+  end
+  for _, p in ipairs(Reg.GetAllPages()) do
+    if p.id:lower() == low then return p.id end
+  end
+  return nil
+end
+
+---------------------------------------------------------------------------------------------
+-- Helper text evaluators (safe even before module runtime or with dynamic labels)
+---------------------------------------------------------------------------------------------
+
+local function resolveLabel(opt)
+  if type(opt.getLabel) == "function" then
+    local ok, txt = pcall(opt.getLabel)
+    if ok and type(txt) == "string" then return txt end
+  end
+  if type(opt.label) ~= "string" then return "" end
+  if opt.literal then return opt.label end
+  return BIT.L(opt.label)
+end
+
+local function resolveTooltip(opt)
+  if type(opt.getTooltip) == "function" then
+    local ok, title, body = pcall(opt.getTooltip)
+    if ok and (title or body) then
+      return title or resolveLabel(opt), body
+    end
+  end
+  local tip = opt.tooltip
+  if not tip and BIT.Looks and BIT.Looks.COMMON_TIPS and type(opt.label) == "string" and not opt.literal then
+    tip = BIT.Looks.COMMON_TIPS[opt.label]
+  end
+  if type(tip) == "string" and tip ~= "" then
+    return resolveLabel(opt), opt.literalTooltip and tip or BIT.L(tip)
+  end
+  return nil, nil
+end
+
+local function resolveOptionsList(opt)
+  if type(opt.options) == "function" then
+    local ok, res = pcall(opt.options)
+    if ok and type(res) == "table" then return res end
+    return {}
+  end
+  if type(opt.options) == "table" then return opt.options end
+  if opt.type == "color" and BIT.Looks and type(BIT.Looks.ColorList) == "function" then
+    return BIT.Looks.ColorList(opt.extraColors)
+  end
+  return {}
+end
+
+local function isOptionHidden(opt)
+  if not clientAllowed(opt.clientFilter) then return true end
+  if type(opt.hidden) == "function" then
+    local ok, hide = pcall(opt.hidden)
+    if ok and hide then return true end
+  end
+  return false
+end
+
+local function isOptionDisabled(opt)
+  if opt.moduleName and not Reg.IsModuleReady(opt.moduleName) then return true end
+  if type(opt.disabled) == "function" then
+    local ok, dis = pcall(opt.disabled)
+    if ok and dis then return true end
+  end
+  return false
+end
+
+---------------------------------------------------------------------------------------------
+-- Search Indexer & Live Query Engine
+---------------------------------------------------------------------------------------------
+
+local MAX_SEARCH_RESULTS = 60
+
+local function matchScore(tokens, labelFold, rawLabelFold, extraFold, tipFold)
+  local score = 0
+  for i = 1, #tokens do
+    local tok = tokens[i]
+    local hit = false
+    if labelFold:find(tok, 1, true) then
+      hit = true
+      score = score + (labelFold:sub(1, #tok) == tok and 40 or 25)
+    elseif rawLabelFold ~= "" and rawLabelFold:find(tok, 1, true) then
+      hit = true
+      score = score + (rawLabelFold:sub(1, #tok) == tok and 35 or 20)
+    elseif extraFold:find(tok, 1, true) then
+      hit = true
+      score = score + 14
+    elseif tipFold:find(tok, 1, true) then
+      hit = true
+      score = score + 8
+    end
+    if not hit then return 0 end
+  end
+  return score
+end
+
+function Reg.Search(rawQuery)
+  Reg.SyncLegacyPages()
+  local folded = foldText(rawQuery)
+  if folded == "" then return {}, 0 end
+  local tokens = {}
+  for tok in folded:gmatch("%S+") do tokens[#tokens + 1] = tok end
+  if #tokens == 0 then return {}, 0 end
+
+  local matches = {}
+  local allPages = Reg.GetAllPages()
+  for pi, page in ipairs(allPages) do
+    local group = groupById[page.groupId]
+    local gTitle = group and BIT.L(group.title) or ""
+    local pTitle = page.literalTitle and (page.title or "") or BIT.L(page.title or "")
+    local pRawTitle = page.title or ""
+
+    if page.isLegacy then
+      local pSub = page.subtitle and BIT.L(page.subtitle) or ""
+      local s = matchScore(tokens, foldText(pTitle), foldText(pRawTitle),
+        foldText((page.legacyTabName or "") .. " " .. gTitle), foldText(pSub .. " " .. (page.subtitle or "")))
+      if s > 0 then
+        matches[#matches + 1] = {
+          score = s,
+          page = page,
+          group = group,
+          section = nil,
+          option = {
+            id = "legacy." .. page.id,
+            pageId = page.id,
+            type = "custom",
+            label = pTitle,
+            literal = true,
+            tooltip = page.subtitle,
+            moduleName = page.moduleName,
+          },
+          orderKey = pi * 10000,
+        }
+      end
+    else
+      local secs = Reg.GetSections(page.id)
+      for si, sec in ipairs(secs) do
+        local secHidden = false
+        if type(sec.hidden) == "function" then
+          local okH, h = pcall(sec.hidden)
+          if okH and h then secHidden = true end
+        end
+        if not secHidden then
+          local sTitle = sec.literalTitle and (sec.title or "") or BIT.L(sec.title or "")
+          local secKw = type(sec.keywords) == "table" and table.concat(sec.keywords, " ") or ""
+          local opts = Reg.GetSectionOptions(page.id, sec.id)
+          for oi, opt in ipairs(opts) do
+            if opt.type ~= "note" and not isOptionHidden(opt) then
+              local lbl = resolveLabel(opt)
+              local rawLbl = type(opt.label) == "string" and opt.label or ""
+              local _, tipBody = resolveTooltip(opt)
+              local rawTip = type(opt.tooltip) == "string" and opt.tooltip or ""
+              local kwParts = { opt.id or "", secKw, sTitle, sec.title or "", pTitle, pRawTitle, gTitle }
+              if type(opt.keywords) == "table" then
+                for k = 1, #opt.keywords do kwParts[#kwParts + 1] = opt.keywords[k] end
+              end
+              -- Index dropdown option labels too so users can search e.g. "Per cost", "Rainbow", "Blizzard proc".
+              if opt.type == "dropdown" then
+                local list = resolveOptionsList(opt)
+                if type(list) == "table" and list.kind ~= "texture" and list.kind ~= "color" then
+                  for k = 1, #list do
+                    local e = list[k]
+                    if type(e) == "table" and type(e.label) == "string" and not e.header then
+                      kwParts[#kwParts + 1] = e.label
+                      if not e.literal then kwParts[#kwParts + 1] = BIT.L(e.label) end
+                    end
+                  end
+                end
+              end
+              local score = matchScore(
+                tokens,
+                foldText(lbl),
+                foldText(rawLbl),
+                foldText(table.concat(kwParts, " ")),
+                foldText((tipBody or "") .. " " .. rawTip)
+              )
+              if score > 0 then
+                matches[#matches + 1] = {
+                  score = score,
+                  page = page,
+                  group = group,
+                  section = sec,
+                  option = opt,
+                  orderKey = pi * 100000 + si * 1000 + oi,
+                }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  table.sort(matches, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.orderKey < b.orderKey
+  end)
+
+  local total = #matches
+  if total > MAX_SEARCH_RESULTS then
+    local trimmed = {}
+    for i = 1, MAX_SEARCH_RESULTS do trimmed[i] = matches[i] end
+    return trimmed, total
+  end
+  return matches, total
+end
+
+---------------------------------------------------------------------------------------------
+-- Pooled Declarative Page & Search Renderer
+---------------------------------------------------------------------------------------------
+
+local DISABLED_ALPHA = 0.35
+local ROW_HEIGHT = 26
+local CARD_PAD = 10
+local CARD_GAP = 10
+
+local function attachTooltip(frame, opt)
+  frame:SetScript("OnEnter", function(self)
+    local title, body = resolveTooltip(opt)
+    if not body or body == "" then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(title or resolveLabel(opt), 1, 0.82, 0)
+    GameTooltip:AddLine(body, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  frame:SetScript("OnLeave", function()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+end
+
+function Reg.CreateRenderer(scrollCol, hostApi)
+  local UI = BIT.UI
+  local content = scrollCol.content
+  local renderer = {}
+  local accordionState = {} -- "pageId:sectionId" -> bool (open/closed)
+  local customCache = {}    -- opt.id -> { frame, refresh, height }
+  local customPark = CreateFrame("Frame", nil, content)
+  customPark:Hide()
+
+  local pools = {
+    card = {}, checkbox = {}, gridCheck = {}, slider = {},
+    dropdown = {}, button = {}, editbox = {}, note = {},
+    searchHeader = {}, customJump = {},
+  }
+  local active = {}         -- all frames currently checked out from pools
+  local activeRows = {}     -- rows with :Refresh()
+  local rowByOptId = {}     -- opt.id -> { row, widget, yTop, height }
+  local activeCustoms = {}  -- custom frames currently shown
+  local currentMode = nil   -- "page" | "search"
+  local currentPageId = nil
+  local currentQuery = ""
+  local lastRenderWidth = 0
+
+  local function acquire(kind, factory)
+    local pool = pools[kind]
+    local item = table.remove(pool)
+    if not item then item = factory() end
+    item._poolKind = kind
+    item:SetParent(content)
+    item:ClearAllPoints()
+    item:Show()
+    active[#active + 1] = item
+    return item
+  end
+
+  local function releaseAll()
+    for i = #active, 1, -1 do
+      local item = active[i]
+      item:Hide()
+      item:ClearAllPoints()
+      item:SetParent(customPark)
+      local kind = item._poolKind
+      if kind and pools[kind] then pools[kind][#pools[kind] + 1] = item end
+      active[i] = nil
+    end
+    for i = #activeCustoms, 1, -1 do
+      local c = activeCustoms[i]
+      c.frame:Hide()
+      c.frame:ClearAllPoints()
+      c.frame:SetParent(customPark)
+      activeCustoms[i] = nil
+    end
+    BIT.ClearArray(activeRows)
+    BIT.ClearMap(rowByOptId)
+  end
+
+  local function isAccordionOpen(pageId, sec)
+    if not sec then return true end
+    if not sec.advanced and not sec.collapsible then return true end
+    local key = pageId .. ":" .. sec.id
+    if accordionState[key] == nil then
+      return not (sec.collapsedByDefault ~= false)
+    end
+    return accordionState[key] == true
+  end
+
+  function renderer:SetAccordionOpen(pageId, sectionId, open)
+    accordionState[pageId .. ":" .. sectionId] = open and true or false
+  end
+
+  local function afterUserChange(opt)
+    if type(opt.onAfterChange) == "function" then pcall(opt.onAfterChange) end
+    renderer:RefreshValues()
+    if hostApi and type(hostApi.onOptionChanged) == "function" then
+      hostApi.onOptionChanged(opt)
+    end
+  end
+
+  -- Widget factories -----------------------------------------------------------------------
+  local function newCard()
+    local card = UI.Card(content, 0.94)
+    local headBtn = CreateFrame("Button", nil, card)
+    headBtn:SetHeight(22)
+    headBtn:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -8)
+    headBtn:SetPoint("RIGHT", card, "RIGHT", -CARD_PAD, 0)
+    UI.RoundHighlight(headBtn, { 1, 0.82, 0, 0.08 })
+    local chevron = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    chevron:SetPoint("LEFT", 2, 0)
+    chevron:SetTextColor(1, 0.82, 0)
+    local title = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    title:SetJustifyH("LEFT")
+    title:SetTextColor(UI.COLOR.heading[1], UI.COLOR.heading[2], UI.COLOR.heading[3])
+    local rule = card:CreateTexture(nil, "ARTWORK")
+    local d = UI.COLOR.divider
+    rule:SetColorTexture(d[1], d[2], d[3], d[4])
+    rule:SetHeight(1)
+    local actBtn = UI.Button(card, "", 96, nil)
+    actBtn:SetHeight(20)
+    actBtn:SetNormalFontObject("GameFontNormalSmall")
+    actBtn:SetHighlightFontObject("GameFontHighlightSmall")
+    actBtn:Hide()
+    local note = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    note:SetJustifyH("LEFT")
+    note:SetWordWrap(true)
+    note:Hide()
+    card.headBtn, card.chevron, card.title, card.rule, card.actBtn, card.note =
+      headBtn, chevron, title, rule, actBtn, note
+    return card
+  end
+
+  local function newCheckbox()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(ROW_HEIGHT)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetJustifyH("LEFT")
+    local box = CreateFrame("CheckButton", nil, row)
+    box:SetSize(24, 24)
+    UI.SkinCheck(box)
+    row.widget = box
+    box.settingsRow = row
+    return row
+  end
+
+  local function newGridCheck()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(24)
+    local box = CreateFrame("CheckButton", nil, row)
+    box:SetSize(22, 22)
+    box:SetPoint("LEFT", row, "LEFT", 0, 0)
+    UI.SkinCheck(box)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.label:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    row.label:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.label:SetJustifyH("LEFT")
+    row.label:SetWordWrap(false)
+    row.widget = box
+    box.settingsRow = row
+    return row
+  end
+
+  local function newSlider()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(ROW_HEIGHT)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetJustifyH("LEFT")
+    local sl = CreateFrame("Slider", nil, row)
+    sl:SetOrientation("HORIZONTAL")
+    sl:SetHeight(18)
+    sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    local thumb = sl:GetThumbTexture()
+    if thumb and thumb.SetSize then thumb:SetSize(16, 22) end
+    UI.SkinSlider(sl, 6)
+    local val = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    val:SetPoint("LEFT", sl, "RIGHT", 8, 0)
+    val:SetJustifyH("LEFT")
+    row.widget = sl
+    row.valueText = val
+    sl.settingsRow = row
+    return row
+  end
+
+  local function newDropdown()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(ROW_HEIGHT)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetJustifyH("LEFT")
+    local btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    btn:SetHeight(22)
+    UI.SkinButton(btn)
+    local swatch = btn:CreateTexture(nil, "ARTWORK")
+    swatch:SetPoint("LEFT", 8, 0)
+    local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetJustifyH("LEFT")
+    text:SetWordWrap(false)
+    local arrow = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    arrow:SetPoint("RIGHT", -8, 0)
+    arrow:SetText("v")
+    btn.label, btn.arrow, btn.swatch = text, arrow, swatch
+    row.widget = btn
+    btn.settingsRow = row
+    return row
+  end
+
+  local function newButtonRow()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(ROW_HEIGHT)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetJustifyH("LEFT")
+    local btn = UI.Button(row, "", 160, nil)
+    btn:SetHeight(22)
+    row.widget = btn
+    btn.settingsRow = row
+    return row
+  end
+
+  local function newEditBoxRow()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(ROW_HEIGHT)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetJustifyH("LEFT")
+    local box = UI.EditBox(row, 160, 22)
+    local subBtn = UI.Button(row, "", 56, nil)
+    subBtn:SetHeight(22)
+    subBtn:Hide()
+    row.widget = box
+    row.inlineBtn = subBtn
+    box.settingsRow = row
+    subBtn.settingsRow = row
+    return row
+  end
+
+  local function newNoteRow()
+    local row = CreateFrame("Frame", nil, content)
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.text:SetPoint("TOPLEFT", 4, 0)
+    row.text:SetJustifyH("LEFT")
+    row.text:SetWordWrap(true)
+    return row
+  end
+
+  local function newSearchHeader()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(24)
+    row.crumb = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.crumb:SetPoint("LEFT", 2, 0)
+    row.crumb:SetJustifyH("LEFT")
+    row.crumb:SetTextColor(1, 0.82, 0)
+    row.jumpBtn = UI.Button(row, "", 110, nil)
+    row.jumpBtn:SetHeight(20)
+    row.jumpBtn:SetNormalFontObject("GameFontNormalSmall")
+    row.jumpBtn:SetHighlightFontObject("GameFontHighlightSmall")
+    row.jumpBtn:SetPoint("RIGHT", 0, 0)
+    row.crumb:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
+    return row
+  end
+
+  local function newCustomJump()
+    local row = CreateFrame("Frame", nil, content)
+    row:SetHeight(34)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.label:SetPoint("TOPLEFT", 4, -2)
+    row.label:SetJustifyH("LEFT")
+    row.desc = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.desc:SetPoint("TOPLEFT", 4, -18)
+    row.desc:SetJustifyH("LEFT")
+    row.desc:SetWordWrap(false)
+    row.jumpBtn = UI.Button(row, "", 116, nil)
+    row.jumpBtn:SetHeight(22)
+    row.jumpBtn:SetNormalFontObject("GameFontNormalSmall")
+    row.jumpBtn:SetHighlightFontObject("GameFontHighlightSmall")
+    row.jumpBtn:SetPoint("RIGHT", -2, 0)
+    row.label:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
+    row.desc:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
+    row.widget = row.jumpBtn
+    return row
+  end
+
+  -- Bind one option into a pooled row inside `card` ----------------------------------------
+  local function applyRowDim(row, widget, extraWidget, dimmed)
+    row:SetAlpha(dimmed and DISABLED_ALPHA or 1)
+    row.dimmed = dimmed and true or false
+    if widget then
+      widget.settingsRow = row
+      widget:EnableMouse(not dimmed)
+      if type(widget.SetEnabled) == "function" then pcall(widget.SetEnabled, widget, not dimmed) end
+      if widget.EnableMouseWheel then widget:EnableMouseWheel(not dimmed) end
+    end
+    if extraWidget and extraWidget:IsShown() then
+      extraWidget.settingsRow = row
+      extraWidget:EnableMouse(not dimmed)
+      if type(extraWidget.SetEnabled) == "function" then pcall(extraWidget.SetEnabled, extraWidget, not dimmed) end
+    end
+  end
+
+  local function bindOptionRow(card, opt, innerW, yCard, yAbsBase, isSearch)
+    local indent = (not isSearch and (opt.indent or 0) or 0) * 14
+    local labelW = math.min(245, math.max(170, math.floor(innerW * 0.46)))
+    local controlW = math.min(240, math.max(150, innerW - labelW - 14))
+    local modOff = opt.moduleName and not Reg.IsModuleReady(opt.moduleName)
+
+    -- In Search Results, custom widgets and switched-off modules render a clean Jump card.
+    if isSearch and (opt.type == "custom" or modOff) then
+      local row = acquire("customJump", newCustomJump)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:SetText(resolveLabel(opt))
+      local _, body = resolveTooltip(opt)
+      row.desc:SetText(modOff
+        and BIT.L("Module switched off — open section to enable and edit.")
+        or (body and stripEscapes(body) or BIT.L("Interactive panel — click Go to section.")))
+      row.jumpBtn:SetText(BIT.L("Go to section"))
+      local fs = row.jumpBtn:GetFontString()
+      local tw = fs and fs:GetStringWidth() or 90
+      row.jumpBtn:SetWidth(math.max(96, math.ceil(tw) + 18))
+      row.jumpBtn:SetScript("OnClick", function()
+        if hostApi and hostApi.jumpToOption then hostApi.jumpToOption(opt) end
+      end)
+      attachTooltip(row, opt)
+      return row, 38
+    end
+
+    if opt.type == "note" then
+      local row = acquire("note", newNoteRow)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + indent, -yCard)
+      row:SetWidth(innerW - indent)
+      row.text:SetWidth(math.max(80, innerW - indent - 8))
+      function row:Refresh()
+        self.text:SetText(resolveLabel(opt))
+      end
+      row:Refresh()
+      local h = math.max(16, math.ceil((row.text:GetStringHeight() or 14) + 6))
+      row:SetHeight(h)
+      activeRows[#activeRows + 1] = row
+      return row, h + 2
+    end
+
+    if opt.type == "custom" then
+      local entry = customCache[opt.id]
+      if not entry then
+        local holder = CreateFrame("Frame", nil, card)
+        holder:SetWidth(innerW)
+        local h, refreshFn = 40, nil
+        if type(opt.buildCustom) == "function" then
+          local ok, retH, retRefresh = pcall(opt.buildCustom, holder, innerW, {
+            relayout = function() renderer:Relayout() end,
+            refreshValues = function() renderer:RefreshValues() end,
+            openPage = hostApi and hostApi.openPage or nil,
+          })
+          if ok then
+            if type(retH) == "number" and retH > 0 then h = retH end
+            if type(retRefresh) == "function" then refreshFn = retRefresh end
+          elseif BIT.Say then
+            BIT.Say("Custom settings section " .. tostring(opt.id) .. " failed: " .. tostring(retH))
+          end
+        end
+        holder:SetHeight(h)
+        entry = { frame = holder, refresh = refreshFn, height = h }
+        customCache[opt.id] = entry
+      end
+      entry.frame:SetParent(card)
+      entry.frame:ClearAllPoints()
+      entry.frame:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      entry.frame:SetWidth(innerW)
+      entry.frame:Show()
+      if type(entry.refresh) == "function" then
+        local ok, newH = pcall(entry.refresh, innerW)
+        if ok and type(newH) == "number" and newH > 0 then
+          entry.height = newH
+          entry.frame:SetHeight(newH)
+        end
+      end
+      local h = math.max(20, math.ceil(entry.frame:GetHeight() or entry.height or 40))
+      activeCustoms[#activeCustoms + 1] = entry
+      rowByOptId[opt.id] = { row = entry.frame, widget = entry.frame, yTop = yAbsBase + yCard, height = h }
+      return entry.frame, h + 4
+    end
+
+    if opt.type == "checkbox" then
+      local row = acquire("checkbox", newCheckbox)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:ClearAllPoints()
+      row.label:SetPoint("LEFT", 4 + indent, 0)
+      row.label:SetWidth(math.max(60, labelW - 10 - indent))
+      row.label:SetText(resolveLabel(opt))
+      row.widget:ClearAllPoints()
+      row.widget:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      UI.FitRow(row, ROW_HEIGHT)
+      attachTooltip(row, opt)
+      row.widget:SetScript("OnClick", function(self)
+        local v = self:GetChecked() and true or false
+        if type(opt.set) == "function" then opt.set(v) end
+        afterUserChange(opt)
+      end)
+      function row:Refresh()
+        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        local v = type(opt.get) == "function" and (opt.get() and true or false) or false
+        self.widget:SetChecked(v)
+        applyRowDim(self, self.widget, nil, isOptionDisabled(opt))
+      end
+      row:Refresh()
+      activeRows[#activeRows + 1] = row
+      local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
+      rowByOptId[opt.id] = { row = row, widget = row.widget, yTop = yAbsBase + yCard, height = h }
+      return row, h + 2
+    end
+
+    if opt.type == "slider" then
+      local row = acquire("slider", newSlider)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:ClearAllPoints()
+      row.label:SetPoint("LEFT", 4 + indent, 0)
+      row.label:SetWidth(math.max(60, labelW - 10 - indent))
+      row.label:SetText(resolveLabel(opt))
+      local sl = row.widget
+      local valText = row.valueText
+      sl:ClearAllPoints()
+      sl:SetPoint("LEFT", row, "LEFT", labelW + 2, 0)
+      sl:SetWidth(math.max(96, controlW - 48))
+      local minV, maxV, step = opt.min or 0, opt.max or 100, opt.step or 1
+      sl:SetMinMaxValues(minV, maxV)
+      sl:SetValueStep(step)
+      if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
+      UI.FitRow(row, ROW_HEIGHT)
+      attachTooltip(row, opt)
+
+      local suffix = opt.suffix or ""
+      local fmt = opt.format or opt.display
+      local function showVal(v)
+        if type(fmt) == "function" then valText:SetText(fmt(v))
+        elseif step < 1 then valText:SetText(string.format("%.2f", v) .. suffix)
+        else valText:SetText(string.format("%d", math.floor(v + 0.5)) .. suffix) end
+      end
+      local updating = false
+      sl:SetScript("OnValueChanged", function(_, v)
+        v = math.floor(v / step + 0.5) * step
+        showVal(v)
+        if updating then return end
+        if type(opt.set) == "function" then opt.set(v) end
+        afterUserChange(opt)
+      end)
+      sl:SetScript("OnMouseWheel", function(self, delta)
+        self:SetValue(self:GetValue() + (delta or 0) * step)
+      end)
+      function row:Refresh()
+        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        updating = true
+        local v = type(opt.get) == "function" and tonumber(opt.get()) or minV
+        v = BIT.Clamp(v or minV, minV, maxV)
+        sl:SetValue(v)
+        showVal(math.floor(v / step + 0.5) * step)
+        updating = false
+        applyRowDim(self, sl, nil, isOptionDisabled(opt))
+      end
+      row:Refresh()
+      activeRows[#activeRows + 1] = row
+      local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
+      rowByOptId[opt.id] = { row = row, widget = sl, yTop = yAbsBase + yCard, height = h }
+      return row, h + 2
+    end
+
+    if opt.type == "dropdown" or opt.type == "color" then
+      local row = acquire("dropdown", newDropdown)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:ClearAllPoints()
+      row.label:SetPoint("LEFT", 4 + indent, 0)
+      row.label:SetWidth(math.max(60, labelW - 10 - indent))
+      row.label:SetText(resolveLabel(opt))
+      local btn = row.widget
+      btn:ClearAllPoints()
+      btn:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      btn:SetWidth(controlW)
+      UI.FitRow(row, ROW_HEIGHT)
+      attachTooltip(row, opt)
+
+      local labelOf = opt.labelOf or function(entry)
+        return entry.literal and entry.label or BIT.L(entry.label)
+      end
+
+      local function getList()
+        local list = resolveOptionsList(opt)
+        if opt.type == "color" and list.kind == nil then list.kind = "color" end
+        return list
+      end
+
+      local function entryFor(list, value)
+        local Looks = BIT.Looks
+        local kind = list.kind
+        if kind == "texture" and Looks and Looks.Merge then Looks.Merge(list) end
+        for _, e in ipairs(list) do
+          if e.id == value then return e end
+        end
+        if kind == "color" and Looks and Looks.ColorEntry then
+          local e = Looks.ColorEntry(list, value)
+          if e then return e end
+        end
+        if kind == "texture" and Looks and Looks.Texture then
+          return Looks.Texture(value)
+        end
+        return nil
+      end
+
+      local function pick(id)
+        if type(opt.set) == "function" then opt.set(id) end
+        afterUserChange(opt)
+      end
+
+      btn:SetScript("OnClick", function(self)
+        local Looks = BIT.Looks
+        if not (Looks and Looks.PickList) then return end
+        local list = getList()
+        local cur = type(opt.get) == "function" and opt.get() or nil
+        if list.kind == "color" then
+          Looks.Choose(self, list, cur, pick)
+        else
+          if list.kind == "texture" and Looks.Merge then Looks.Merge(list) end
+          local menuList = list
+          if opt.labelOf then
+            menuList = { kind = list.kind }
+            for i, e in ipairs(list) do
+              local copy = {}
+              for k, v in pairs(e) do copy[k] = v end
+              copy.label, copy.literal = labelOf(e), true
+              menuList[i] = copy
+            end
+          end
+          Looks.PickList(self, menuList, cur, pick)
+        end
+      end)
+
+      function row:Refresh()
+        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        local list = getList()
+        local kind = list.kind
+        local cur = type(opt.get) == "function" and opt.get() or nil
+        local entry = entryFor(list, cur)
+        btn.label:SetText(entry and labelOf(entry) or tostring(cur or ""))
+        local sw = btn.swatch
+        sw:SetHorizTile(false)
+        sw:SetVertTile(false)
+        local offset = 8
+        if entry and entry.rgb then
+          sw:SetSize(14, 12)
+          sw:SetVertexColor(1, 1, 1, 1)
+          sw:SetColorTexture(entry.rgb[1], entry.rgb[2], entry.rgb[3], 1)
+          sw:Show()
+          offset = 28
+        elseif entry and entry.path and kind == "icon" then
+          sw:SetSize(16, 16)
+          sw:SetVertexColor(1, 1, 1, 1)
+          sw:SetTexture(entry.path)
+          sw:Show()
+          offset = 30
+        elseif entry and entry.path then
+          sw:SetSize(34, 12)
+          sw:SetTexture(entry.path, entry.tiled and "REPEAT" or nil, entry.tiled and "REPEAT" or nil)
+          sw:SetHorizTile(entry.tiled or false)
+          sw:SetVertTile(entry.tiled or false)
+          if entry.raw then sw:SetVertexColor(1, 1, 1, 1) else sw:SetVertexColor(1, 0.62, 0.2, 1) end
+          sw:Show()
+          offset = 48
+        else
+          sw:Hide()
+        end
+        btn.label:ClearAllPoints()
+        btn.label:SetPoint("LEFT", offset, 0)
+        btn.label:SetPoint("RIGHT", -20, 0)
+        applyRowDim(self, btn, nil, isOptionDisabled(opt))
+      end
+      row:Refresh()
+      activeRows[#activeRows + 1] = row
+      local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
+      rowByOptId[opt.id] = { row = row, widget = btn, yTop = yAbsBase + yCard, height = h }
+      return row, h + 2
+    end
+
+    if opt.type == "button" then
+      local row = acquire("button", newButtonRow)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:ClearAllPoints()
+      row.label:SetPoint("LEFT", 4 + indent, 0)
+      row.label:SetWidth(math.max(60, labelW - 10 - indent))
+      row.label:SetText(resolveLabel(opt))
+      local btn = row.widget
+      btn:ClearAllPoints()
+      btn:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      btn:SetWidth(controlW)
+      UI.FitRow(row, ROW_HEIGHT)
+      attachTooltip(row, opt)
+      btn:SetScript("OnClick", function()
+        if type(opt.onClick) == "function" then opt.onClick() end
+        afterUserChange(opt)
+      end)
+      function row:Refresh()
+        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        local btxt = type(opt.buttonText) == "function" and opt.buttonText()
+          or (opt.literalButton and opt.buttonText or BIT.L(opt.buttonText or "Run"))
+        btn:SetText(btxt or "")
+        applyRowDim(self, btn, nil, isOptionDisabled(opt))
+      end
+      row:Refresh()
+      activeRows[#activeRows + 1] = row
+      local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
+      rowByOptId[opt.id] = { row = row, widget = btn, yTop = yAbsBase + yCard, height = h }
+      return row, h + 2
+    end
+
+    if opt.type == "editbox" then
+      local row = acquire("editbox", newEditBoxRow)
+      row:SetParent(card)
+      row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
+      row:SetWidth(innerW)
+      row.label:ClearAllPoints()
+      row.label:SetPoint("LEFT", 4 + indent, 0)
+      row.label:SetWidth(math.max(60, labelW - 10 - indent))
+      row.label:SetText(resolveLabel(opt))
+      local box = row.widget
+      local sub = row.inlineBtn
+      box:ClearAllPoints()
+      box:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      box:SetMaxLetters(opt.maxLetters or 120)
+      local boxW = controlW
+      if type(opt.inlineButton) == "table" then
+        sub:SetText(opt.inlineButton.literal and opt.inlineButton.text or BIT.L(opt.inlineButton.text or "Pick"))
+        local fs = sub:GetFontString()
+        local sw = math.max(54, math.ceil((fs and fs:GetStringWidth() or 40)) + 20)
+        sub:SetWidth(sw)
+        sub:ClearAllPoints()
+        sub:SetPoint("LEFT", box, "RIGHT", 6, 0)
+        sub:SetScript("OnClick", function()
+          if type(opt.inlineButton.onClick) == "function" then
+            opt.inlineButton.onClick(box, function() afterUserChange(opt) end)
+          end
+        end)
+        sub:Show()
+        boxW = math.max(80, controlW - sw - 6)
+      else
+        sub:Hide()
+      end
+      box:SetWidth(boxW)
+      UI.FitRow(row, ROW_HEIGHT)
+      attachTooltip(row, opt)
+
+      local function commit()
+        local txt = BIT.Trim(box:GetText() or "")
+        local prev = type(opt.get) == "function" and tostring(opt.get() or "") or ""
+        if txt ~= prev then
+          if type(opt.set) == "function" then opt.set(txt) end
+          afterUserChange(opt)
+        end
+      end
+      box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+      box:SetScript("OnEditFocusLost", commit)
+      box:SetScript("OnEscapePressed", function(self)
+        local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
+        self:SetText(cur)
+        self:ClearFocus()
+      end)
+      function row:Refresh()
+        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if not (type(box.HasFocus) == "function" and box:HasFocus()) then
+          local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
+          box:SetText(cur)
+        end
+        applyRowDim(self, box, sub, isOptionDisabled(opt))
+      end
+      row:Refresh()
+      activeRows[#activeRows + 1] = row
+      local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
+      rowByOptId[opt.id] = { row = row, widget = box, yTop = yAbsBase + yCard, height = h }
+      return row, h + 2
+    end
+
+    return nil, 0
+  end
+
+  local function bindGridCheck(card, opt, colX, colW, yCard, yAbsBase)
+    local row = acquire("gridCheck", newGridCheck)
+    row:SetParent(card)
+    row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + colX, -yCard)
+    row:SetWidth(colW)
+    row.label:SetText(resolveLabel(opt))
+    attachTooltip(row, opt)
+    row.widget:SetScript("OnClick", function(self)
+      local v = self:GetChecked() and true or false
+      if type(opt.set) == "function" then opt.set(v) end
+      afterUserChange(opt)
+    end)
+    function row:Refresh()
+      if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+      local v = type(opt.get) == "function" and (opt.get() and true or false) or false
+      self.widget:SetChecked(v)
+      applyRowDim(self, self.widget, nil, isOptionDisabled(opt))
+    end
+    row:Refresh()
+    activeRows[#activeRows + 1] = row
+    rowByOptId[opt.id] = { row = row, widget = row.widget, yTop = yAbsBase + yCard, height = 24 }
+    return row
+  end
+
+  local function setupCardHeader(card, titleText, innerW, opts)
+    local collapsible = opts and opts.collapsible
+    local open = not collapsible or (opts and opts.open)
+    card.headBtn:SetWidth(innerW)
+    if collapsible then
+      card.chevron:SetText(open and "[-]" or "[+]")
+      card.chevron:Show()
+      card.title:ClearAllPoints()
+      card.title:SetPoint("LEFT", card.chevron, "RIGHT", 6, 0)
+      card.headBtn:EnableMouse(true)
+      card.headBtn.gamepadSkip = nil
+      card.headBtn:SetScript("OnClick", opts.onToggle)
+    else
+      card.chevron:Hide()
+      card.title:ClearAllPoints()
+      card.title:SetPoint("LEFT", 2, 0)
+      card.headBtn:EnableMouse(false)
+      card.headBtn.gamepadSkip = true
+      card.headBtn:SetScript("OnClick", nil)
+    end
+    card.title:SetText(titleText)
+
+    local rightEdge = -CARD_PAD
+    if opts and type(opts.headerAction) == "table" and open then
+      local ha = opts.headerAction
+      local label = ha.literal and ha.label or BIT.L(ha.label or "")
+      card.actBtn:SetText(label)
+      local fs = card.actBtn:GetFontString()
+      local w = math.max(82, math.ceil((fs and fs:GetStringWidth() or 60)) + 18)
+      card.actBtn:SetWidth(w)
+      card.actBtn:ClearAllPoints()
+      card.actBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -CARD_PAD, -8)
+      card.actBtn:SetScript("OnClick", function()
+        if type(ha.onClick) == "function" then ha.onClick() end
+        renderer:RefreshValues()
+        if hostApi and type(hostApi.onOptionChanged) == "function" then hostApi.onOptionChanged(nil) end
+      end)
+      if ha.tooltip then
+        card.actBtn:SetScript("OnEnter", function(self)
+          GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+          GameTooltip:SetText(label, 1, 0.82, 0)
+          GameTooltip:AddLine(BIT.L(ha.tooltip), 1, 1, 1, true)
+          GameTooltip:Show()
+        end)
+        card.actBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+      else
+        card.actBtn:SetScript("OnEnter", nil)
+        card.actBtn:SetScript("OnLeave", nil)
+      end
+      card.actBtn:Show()
+      rightEdge = -(CARD_PAD + w + 8)
+    else
+      card.actBtn:Hide()
+    end
+    card.title:SetPoint("RIGHT", card, "RIGHT", rightEdge, 0)
+
+    local y = 34
+    if open then
+      card.rule:ClearAllPoints()
+      card.rule:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -32)
+      card.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -CARD_PAD, -32)
+      card.rule:Show()
+      y = 38
+      local noteText = opts and opts.note or nil
+      if type(noteText) == "function" then
+        local ok, res = pcall(noteText)
+        noteText = ok and res or nil
+      end
+      if type(noteText) == "string" and noteText ~= "" then
+        card.note:ClearAllPoints()
+        card.note:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + 2, -y)
+        card.note:SetWidth(math.max(80, innerW - 4))
+        card.note:SetText(opts.literalNote and noteText or BIT.L(noteText))
+        card.note:Show()
+        y = y + math.max(16, math.ceil((card.note:GetStringHeight() or 14) + 8))
+      else
+        card.note:Hide()
+      end
+    else
+      card.rule:Hide()
+      card.note:Hide()
+    end
+    return y
+  end
+
+  local function measureWidth()
+    local w = type(scrollCol.scroll.GetWidth) == "function" and scrollCol.scroll:GetWidth() or 0
+    if type(w) ~= "number" or w < 120 then w = 480 end
+    return math.floor(w)
+  end
+
+  -- Render one declarative page ------------------------------------------------------------
+  function renderer:RenderPage(pageId)
+    currentMode = "page"
+    currentPageId = pageId
+    releaseAll()
+    local page = Reg.GetPage(pageId)
+    if not page then scrollCol:Fit(1); return end
+
+    local fullW = measureWidth()
+    lastRenderWidth = fullW
+    local cardW = math.max(240, fullW - 8)
+    local innerW = cardW - 2 * CARD_PAD
+    local y = 6
+
+    -- Switched-off module gate: show lightweight notice (and OFF appearance editor if supported) without waking DB.
+    if page.moduleName and not Reg.IsModuleReady(page.moduleName) then
+      local card = acquire("card", newCard)
+      card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
+      card:SetWidth(cardW)
+      local cy = setupCardHeader(card, BIT.L("Module switched off"), innerW, {
+        note = page.subtitle and (BIT.L(page.subtitle) .. "\n\n"
+          .. BIT.L("This module is switched off. Tick Enable above to open its settings and live preview before the next reload."))
+          or BIT.L("This module is switched off. Tick Enable above to open its settings and live preview before the next reload."),
+        literalNote = true,
+      })
+      local tab = BIT.tabs and BIT.tabs[page.moduleName]
+      if tab and tab.usesStyle and type(BIT.UI.Appearance) == "function" then
+        local offKey = "__off_appearance_" .. page.moduleName
+        local entry = customCache[offKey]
+        if not entry then
+          local holder = CreateFrame("Frame", nil, card)
+          local caps = BIT.DeepCopy(tab.capabilities or {})
+          caps.width = math.max(320, innerW)
+          local ok, panel = pcall(BIT.UI.Appearance, holder, page.moduleName, caps, function()
+            if renderer.Relayout then renderer:Relayout() end
+          end, tab.legacy)
+          if ok and panel then
+            panel:SetPoint("TOPLEFT", 0, 0)
+            panel.onLayout = function()
+              holder:SetHeight(math.max(40, panel:GetHeight() or 120))
+              renderer:Relayout()
+            end
+            holder:SetSize(innerW, math.max(40, panel:GetHeight() or 120))
+            entry = { frame = holder, panel = panel, height = holder:GetHeight() }
+            customCache[offKey] = entry
+          end
+        end
+        if entry then
+          entry.frame:SetParent(card)
+          entry.frame:ClearAllPoints()
+          entry.frame:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -cy)
+          entry.frame:Show()
+          if entry.panel and entry.panel.Refresh then entry.panel:Refresh() end
+          cy = cy + math.max(40, entry.frame:GetHeight() or 120) + 8
+          activeCustoms[#activeCustoms + 1] = entry
+        end
+      end
+      card:SetHeight(cy + 8)
+      y = y + card:GetHeight() + CARD_GAP
+      scrollCol:Fit(y + 10)
+      return
+    end
+
+    local secs = Reg.GetSections(pageId)
+    for _, sec in ipairs(secs) do
+      local secHidden = false
+      if type(sec.hidden) == "function" then
+        local okH, h = pcall(sec.hidden)
+        if okH and h then secHidden = true end
+      end
+      if not secHidden then
+        local opts = Reg.GetSectionOptions(pageId, sec.id)
+        local visibleOpts = {}
+        for _, opt in ipairs(opts) do
+          if not isOptionHidden(opt) then visibleOpts[#visibleOpts + 1] = opt end
+        end
+        if #visibleOpts > 0 or (sec.note and sec.showWhenEmpty) then
+          local collapsible = (sec.advanced == true) or (sec.collapsible == true)
+          local open = isAccordionOpen(pageId, sec)
+          local card = acquire("card", newCard)
+          card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
+          card:SetWidth(cardW)
+          local title = sec.literalTitle and (sec.title or "") or BIT.L(sec.title or "")
+          local cy = setupCardHeader(card, title, innerW, {
+            collapsible = collapsible,
+            open = open,
+            note = sec.note,
+            literalNote = sec.literalNote,
+            headerAction = sec.headerAction,
+            onToggle = function()
+              renderer:SetAccordionOpen(pageId, sec.id, not open)
+              renderer:RenderPage(pageId)
+              if hostApi and hostApi.onLayoutChanged then hostApi.onLayoutChanged() end
+            end,
+          })
+
+          if open then
+            if sec.layout == "grid2" then
+              local colGap = 12
+              local colW = math.floor((innerW - colGap) / 2)
+              local gridIdx = 0
+              for _, opt in ipairs(visibleOpts) do
+                if opt.type == "checkbox" then
+                  local col = gridIdx % 2
+                  if col == 0 and gridIdx > 0 then cy = cy + 26 end
+                  bindGridCheck(card, opt, col * (colW + colGap), colW, cy, y)
+                  gridIdx = gridIdx + 1
+                else
+                  if gridIdx > 0 then cy = cy + 28; gridIdx = 0 end
+                  local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
+                  cy = cy + h
+                end
+              end
+              if gridIdx > 0 then cy = cy + 26 end
+            else
+              for _, opt in ipairs(visibleOpts) do
+                local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
+                cy = cy + h
+              end
+            end
+          end
+
+          card:SetHeight(open and (cy + 8) or 36)
+          y = y + card:GetHeight() + CARD_GAP
+        end
+      end
+    end
+
+    scrollCol:Fit(y + 12)
+  end
+
+  -- Render live Search Results grouped by Group > Page > Section ---------------------------
+  function renderer:RenderSearch(query)
+    currentMode = "search"
+    currentQuery = query or ""
+    releaseAll()
+    local matches, total = Reg.Search(currentQuery)
+    local fullW = measureWidth()
+    lastRenderWidth = fullW
+    local cardW = math.max(240, fullW - 8)
+    local innerW = cardW - 2 * CARD_PAD
+    local y = 6
+
+    if #matches == 0 then
+      local card = acquire("card", newCard)
+      card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
+      card:SetWidth(cardW)
+      local cy = setupCardHeader(card, BIT.L("No matching settings"), innerW, {
+        note = string.format(BIT.L("No options matched \"%s\". Try another word (for example: kill, mana, nameplate, arrow, glow, sound)."),
+          stripEscapes(currentQuery)),
+        literalNote = true,
+      })
+      card:SetHeight(cy + 10)
+      scrollCol:Fit(y + card:GetHeight() + 16)
+      return 0, 0
+    end
+
+    -- Group consecutive/related matches by page + section while preserving top relevance order.
+    local bucketList, bucketMap = {}, {}
+    for _, m in ipairs(matches) do
+      local secId = m.section and m.section.id or "__page__"
+      local key = m.page.id .. ":" .. secId
+      local b = bucketMap[key]
+      if not b then
+        b = { page = m.page, group = m.group, section = m.section, items = {} }
+        bucketMap[key] = b
+        bucketList[#bucketList + 1] = b
+      end
+      b.items[#b.items + 1] = m.option
+    end
+
+    for _, b in ipairs(bucketList) do
+      local card = acquire("card", newCard)
+      card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
+      card:SetWidth(cardW)
+      local gName = b.group and BIT.L(b.group.title) or ""
+      local pName = b.page.literalTitle and (b.page.title or "") or BIT.L(b.page.title or "")
+      local sName = b.section and (b.section.literalTitle and b.section.title or BIT.L(b.section.title or "")) or nil
+      local crumb = sName and (gName .. "  >  " .. pName .. "  >  " .. sName) or (gName .. "  >  " .. pName)
+      local firstOpt = b.items[1]
+      local cy = setupCardHeader(card, crumb, innerW, {
+        headerAction = {
+          label = BIT.L("Go to section"),
+          literal = true,
+          onClick = function()
+            if hostApi and hostApi.jumpToOption then hostApi.jumpToOption(firstOpt) end
+          end,
+        },
+      })
+      for _, opt in ipairs(b.items) do
+        local _, h = bindOptionRow(card, opt, innerW, cy, y, true)
+        cy = cy + h
+      end
+      card:SetHeight(cy + 8)
+      y = y + card:GetHeight() + CARD_GAP
+    end
+
+    if total > #matches then
+      local note = acquire("note", newNoteRow)
+      note:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
+      note:SetWidth(cardW - 12)
+      note.text:SetWidth(cardW - 20)
+      note.text:SetText(string.format(BIT.L("Showing top %d of %d matches. Type more letters to narrow down."), #matches, total))
+      local nh = math.max(18, math.ceil((note.text:GetStringHeight() or 14) + 6))
+      note:SetHeight(nh)
+      y = y + nh + 8
+    end
+
+    scrollCol:Fit(y + 12)
+    return #matches, total
+  end
+
+  function renderer:RefreshValues()
+    for i = 1, #activeRows do
+      local r = activeRows[i]
+      if r and type(r.Refresh) == "function" then pcall(r.Refresh, r) end
+    end
+  end
+
+  function renderer:Relayout()
+    if currentMode == "search" then
+      self:RenderSearch(currentQuery)
+    elseif currentMode == "page" and currentPageId then
+      self:RenderPage(currentPageId)
+    end
+  end
+
+  function renderer:CheckWidthChange()
+    local w = measureWidth()
+    if math.abs(w - lastRenderWidth) >= 8 then
+      self:Relayout()
+    end
+  end
+
+  function renderer:ScrollToOption(optId)
+    local info = rowByOptId[optId]
+    if not info then return nil end
+    local viewH = scrollCol.scroll:GetHeight() or 300
+    local maxS = math.max(0, (content:GetHeight() or 0) - viewH)
+    local targetY = math.max(0, math.min(maxS, info.yTop - math.floor(viewH * 0.3)))
+    if type(scrollCol.scroll.SetVerticalScroll) == "function" then
+      scrollCol.scroll:SetVerticalScroll(targetY)
+      if type(scrollCol.scroll.syncScroll) == "function" then scrollCol.scroll.syncScroll() end
+    end
+    if UI.FlashHighlight and info.row then UI.FlashHighlight(info.row, 1.5) end
+    return info.widget
+  end
+
+  function renderer:Clear()
+    currentMode = nil
+    releaseAll()
+    scrollCol:Fit(1)
+  end
+
+  return renderer
+end

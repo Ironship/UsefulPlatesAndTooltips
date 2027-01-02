@@ -45,6 +45,7 @@ Core\Orbs.lua
 Core\Appearance.lua
 Core\Gamepad.lua
 Core\UI.lua
+Core\SettingsRegistry.lua
 Core\Settings.lua
 Core\API.lua
 Core\Looks.lua

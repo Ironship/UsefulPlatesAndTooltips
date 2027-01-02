@@ -280,7 +280,7 @@ end
 -- Escape closes an addon frame without inserting into Blizzard's UISpecialFrames (which taints
 -- CloseSpecialWindows() for Blizzard panels closed in the same pass). Out of combat only:
 -- SetPropagateKeyboardInput is protected in combat, so keyboard capture turns off while fighting.
-function UI.CloseOnEscape(frame, onEscape)
+function UI.CloseOnEscape(frame, onEscape, onKey)
   if type(frame) ~= "table" or type(frame.EnableKeyboard) ~= "function" then return end
   local inCombat = BIT.InCombat
   local function syncKeys()
@@ -299,6 +299,10 @@ function UI.CloseOnEscape(frame, onEscape)
   end)
   frame:HookScript("OnKeyDown", function(self, key)
     if inCombat() then return end
+    if type(onKey) == "function" and onKey(self, key) then
+      if type(self.SetPropagateKeyboardInput) == "function" then self:SetPropagateKeyboardInput(false) end
+      return
+    end
     if key == "ESCAPE" then
       if type(GetCurrentKeyBoardFocus) == "function" and GetCurrentKeyBoardFocus() then
         if type(self.SetPropagateKeyboardInput) == "function" then self:SetPropagateKeyboardInput(true) end
@@ -749,4 +753,199 @@ function UI.SubTabs(area, opts)
   end
 
   return host
+end
+
+---------------------------------------------------------------------------------------------
+-- Declarative settings UI helpers: cards, escape stripping, search input, highlight flash
+---------------------------------------------------------------------------------------------
+
+-- Strip WoW color, texture, atlas and link escape codes for plain-text search indexing.
+function UI.StripEscapes(text)
+  if type(text) ~= "string" then return "" end
+  local s = text
+  s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+  s = s:gsub("|r", "")
+  s = s:gsub("|T.-|t", " ")
+  s = s:gsub("|A.-|a", " ")
+  s = s:gsub("|H.-|h", "")
+  s = s:gsub("|h", "")
+  s = s:gsub("|n", " ")
+  s = s:gsub("%s+", " ")
+  return BIT.Trim and BIT.Trim(s) or (s:match("^%s*(.-)%s*$") or "")
+end
+
+-- Rounded dark inset card used to group related declarative settings.
+function UI.Card(parent, alpha)
+  local card = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  UI.Backdrop(card, 0.08, alpha or 0.94)
+  return card
+end
+
+-- Brief gold highlight border on a target row/card after jumping from Search Results.
+local flashFrame, flashTarget, flashRemaining, flashDuration
+function UI.FlashHighlight(target, duration)
+  if type(target) ~= "table" then return end
+  if not flashFrame then
+    flashFrame = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    flashFrame:EnableMouse(false)
+    local hasNineSlice = type(Enum) == "table" and Enum.UITextureSliceMode ~= nil
+    if hasNineSlice and UI.RoundBorder then
+      UI.RoundBorder(flashFrame, { 1, 0.84, 0.15, 1 }, "OVERLAY", true)
+    elseif type(flashFrame.SetBackdrop) == "function" then
+      flashFrame:SetBackdrop({ edgeFile = BIT.WHITE or "Interface\\Buttons\\WHITE8X8", edgeSize = 2 })
+      flashFrame:SetBackdropBorderColor(1, 0.84, 0.15, 1)
+    end
+    local fill = flashFrame:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(1, 0.82, 0.1, 0.16)
+    flashFrame:Hide()
+    flashFrame:SetScript("OnUpdate", function(self, elapsed)
+      if not flashTarget or (flashTarget.IsVisible and not flashTarget:IsVisible()) then
+        self:Hide()
+        flashTarget = nil
+        return
+      end
+      flashRemaining = (flashRemaining or 0) - (elapsed or 0)
+      if flashRemaining <= 0 then
+        self:Hide()
+        flashTarget = nil
+        return
+      end
+      local ratio = math.min(1, flashRemaining / math.max(0.1, flashDuration or 1.5))
+      local pulse = 0.65 + 0.35 * math.sin(flashRemaining * 10)
+      self:SetAlpha(ratio * pulse)
+    end)
+  end
+  flashTarget = target
+  flashDuration = tonumber(duration) or 1.5
+  flashRemaining = flashDuration
+  flashFrame:SetParent(target)
+  flashFrame:ClearAllPoints()
+  flashFrame:SetPoint("TOPLEFT", target, "TOPLEFT", -2, 2)
+  flashFrame:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 2, -2)
+  if type(target.GetFrameLevel) == "function" and type(flashFrame.SetFrameLevel) == "function" then
+    flashFrame:SetFrameLevel((target:GetFrameLevel() or 1) + 8)
+  end
+  flashFrame:SetAlpha(1)
+  flashFrame:Show()
+end
+
+-- Global search input with placeholder text, clear "X" button and lightweight debounce.
+function UI.SearchBox(parent, width, opts)
+  opts = opts or {}
+  local debounce = tonumber(opts.debounce) or 0.12
+  local box = UI.EditBox(parent, width or 280, opts.height or 24)
+  box:SetTextInsets(22, 22, 0, 0)
+  box:SetMaxLetters(80)
+
+  local glyph = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  glyph:SetPoint("LEFT", box, "LEFT", 7, 0)
+  glyph:SetText("?")
+  glyph:SetTextColor(1, 0.82, 0, 0.8)
+
+  local placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  placeholder:SetPoint("LEFT", box, "LEFT", 22, 0)
+  placeholder:SetPoint("RIGHT", box, "RIGHT", -22, 0)
+  placeholder:SetJustifyH("LEFT")
+  placeholder:SetWordWrap(false)
+  placeholder:SetText(BIT.L(opts.placeholder or "Search settings..."))
+
+  local clearBtn = CreateFrame("Button", nil, box)
+  clearBtn:SetSize(18, 18)
+  clearBtn:SetPoint("RIGHT", box, "RIGHT", -3, 0)
+  clearBtn.label = clearBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  clearBtn.label:SetPoint("CENTER", 0, 0)
+  clearBtn.label:SetText("x")
+  UI.RoundHighlight(clearBtn, { 1, 1, 1, 0.16 })
+  clearBtn:Hide()
+
+  local pending = nil
+  local lastEmitted = ""
+  local syncing = false
+
+  local function updateChrome()
+    local text = box:GetText() or ""
+    local empty = text == ""
+    placeholder:SetShown(empty and not (type(box.HasFocus) == "function" and box:HasFocus()))
+    clearBtn:SetShown(not empty)
+  end
+
+  local function emitNow()
+    pending = nil
+    box:SetScript("OnUpdate", nil)
+    local q = box:GetText() or ""
+    if q ~= lastEmitted then
+      lastEmitted = q
+      if type(opts.onSearch) == "function" then opts.onSearch(q) end
+    end
+  end
+
+  local function scheduleEmit()
+    if debounce <= 0 then emitNow(); return end
+    pending = debounce
+    box:SetScript("OnUpdate", function(_, elapsed)
+      if not pending then box:SetScript("OnUpdate", nil); return end
+      pending = pending - (elapsed or 0)
+      if pending <= 0 then emitNow() end
+    end)
+  end
+
+  clearBtn:SetScript("OnClick", function()
+    box:ClearQuery()
+    if type(opts.onClear) == "function" then opts.onClear() end
+  end)
+
+  box:SetScript("OnTextChanged", function(_, userInput)
+    updateChrome()
+    if syncing then return end
+    if userInput == false then return end
+    scheduleEmit()
+  end)
+  box:SetScript("OnEditFocusGained", updateChrome)
+  box:SetScript("OnEditFocusLost", updateChrome)
+  box:SetScript("OnEnterPressed", function(self)
+    emitNow()
+    self:ClearFocus()
+    if type(opts.onSubmit) == "function" then opts.onSubmit(self:GetText() or "") end
+  end)
+  box:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+    updateChrome()
+  end)
+
+  function box:GetQuery()
+    return self:GetText() or ""
+  end
+
+  function box:SetQuery(text, immediate)
+    syncing = true
+    self:SetText(text or "")
+    syncing = false
+    updateChrome()
+    if immediate then
+      pending = nil
+      self:SetScript("OnUpdate", nil)
+      lastEmitted = text or ""
+      if type(opts.onSearch) == "function" then opts.onSearch(lastEmitted) end
+    else
+      scheduleEmit()
+    end
+  end
+
+  function box:ClearQuery()
+    self:SetQuery("", true)
+    if type(self.HasFocus) == "function" and self:HasFocus() then self:ClearFocus() end
+    updateChrome()
+  end
+
+  function box:FocusSearch()
+    self:SetFocus()
+    if type(self.HighlightText) == "function" then self:HighlightText() end
+    updateChrome()
+  end
+
+  box.clearButton = clearBtn
+  box.placeholder = placeholder
+  updateChrome()
+  return box
 end
