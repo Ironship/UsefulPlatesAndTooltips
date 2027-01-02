@@ -309,7 +309,12 @@ local function readBarInsetBody(bar)
   local declared = bar.uptBarInset
   if type(declared) == "table" then return declared[1], declared[2] end
   local container = bar:GetParent()
-  if type(container) ~= "table" or container.HealthBarMask == nil then return 0, 0 end
+  if type(container) ~= "table" or container.HealthBarMask == nil then
+    if BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
+      return BIT.UI.BarMask.UnmaskedInset(bar)
+    end
+    return 0, 0
+  end
   local barTop, barBottom, barLeft, barRight = bar:GetTop(), bar:GetBottom(), bar:GetLeft(), bar:GetRight()
   local boxTop, boxBottom, boxLeft, boxRight = container:GetTop(), container:GetBottom(), container:GetLeft(), container:GetRight()
   local sec = type(issecretvalue) == "function" and issecretvalue or nil

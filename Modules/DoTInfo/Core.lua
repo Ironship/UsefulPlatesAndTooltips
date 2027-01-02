@@ -3187,6 +3187,21 @@ function ns._markerReversed()
     return BIT.Plate and BIT.Plate.FillsReversed and BIT.Plate.FillsReversed(healthBar) or false
 end
 
+-- Applies the target health bar's native HealthBarMask to DoT overlay textures (kept on ns for Lua 5.1 local headroom).
+-- Keeps fills, stripes, flash and shine strictly inside Blizzard's rounded frame bevel on Camelot/Forever & Retail.
+function ns._applyMarkerMask(bar)
+    local barMask = BIT.UI and BIT.UI.BarMask
+    if not (barMask and type(barMask.Apply) == "function") then return end
+    local on = bar ~= nil
+    barMask.Apply(fillTex, bar, on)
+    barMask.Apply(fx.scrollingStripes, bar, on)
+    barMask.Apply(fx.flashTex, bar, on)
+    barMask.Apply(fx.shine, bar, on)
+    for i = 1, #segments do
+        barMask.Apply(segments[i].texture, bar, on)
+    end
+end
+
 -- Turns the marker, its segments and the marks on its leading edge around.
 function ns._applyMarkerDirection(reverse)
     local lead, trail = reverse and "LEFT" or "RIGHT", reverse and "RIGHT" or "LEFT"
@@ -3250,10 +3265,13 @@ local function applyAppearance()
     local fill = findById(FILL_STYLES, db.fillTexture)
     local perDot = db.dotColors ~= "single"
     local segmentPath = (fill.path and not fill.gradient) and fill.path or WHITE
+    local barMask = BIT.UI and BIT.UI.BarMask
+    local refreshTex = barMask and type(barMask.RefreshTexture) == "function" and barMask.RefreshTexture or nil
     for _, segment in ipairs(segments) do
         segment.texture:SetTexture(segmentPath, fill.tiled and "REPEAT" or nil, fill.tiled and "REPEAT" or nil)
         segment.texture:SetHorizTile(fill.tiled or false)
         segment.texture:SetVertTile(fill.tiled or false)
+        if refreshTex then refreshTex(segment.texture) end
         if not perDot then
             segment.texture:Hide()
             segment.divider:Hide()
@@ -3278,6 +3296,7 @@ local function applyAppearance()
         fillTex:SetTexture(fill.path, fill.tiled and "REPEAT" or nil, fill.tiled and "REPEAT" or nil)
         fillTex:SetHorizTile(fill.tiled or false)
         fillTex:SetVertTile(fill.tiled or false)
+        if refreshTex then refreshTex(fillTex) end
         if fill.gradient and CreateColor then
             fillTex:SetVertexColor(1, 1, 1, 1)
             -- Solid at the leading edge, whichever way the marker runs.
@@ -3785,7 +3804,9 @@ function ns.anchorMarker()
         and type(ownScale) == "number" and ownScale > 0 and ownScale < math.huge)
         and (barScale / ownScale) or 1
     if ns._anchoredBar == healthBar and ns._anchoredTop == top and ns._anchoredBottom == bottom and ns._anchoredRatio == ratio then return end
+    local barChanged = ns._anchoredBar ~= healthBar
     ns._anchoredBar, ns._anchoredTop, ns._anchoredBottom, ns._anchoredRatio = healthBar, top, bottom, ratio
+    if barChanged and ns._applyMarkerMask then ns._applyMarkerMask(healthBar) end
     remainingBar:ClearAllPoints()
     if top == 0 and bottom == 0 then
         remainingBar:SetAllPoints(healthBar)
