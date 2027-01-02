@@ -1,21 +1,17 @@
--- UsefulPlatesAndTooltips module ResourceDing: adapted from ResourceDing/Settings.lua at 540b462.
--- Maintained directly in this module.
+-- UsefulPlatesAndTooltips module ResourceDing: declarative settings page and docked live preview.
+-- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
+
 local _, BIT = ...
 local Addon = BIT.Module("ResourceDing")
 
 local PANE_WIDTH = 290
-local ROW_HEIGHT = 26
-local SETTINGS_LAYOUT = BIT.Looks.LAYOUT -- one geometry for every module's rows (Core/LookRows.lua)
-local PREVIEW_LAYOUT = { label = 116, control = 130 }
-local DISABLED_ALPHA = 0.35
+local PREVIEW_LAYOUT = { label = 112, control = 136 }
 local MAX_POINTS = 5
 
-local controls = {}
-local tabs, activeTab = {}, nil
-local settingsArea
-local previewState = { points = 5 }
+local previewState = { points = 5, mode = nil }
 local previewScene
-local applySetting, updateLivePreview, refreshControls
+local previewRows = {}
+local updateLivePreview
 
 local function clampNumber(value, low, high, fallback)
   value = tonumber(value)
@@ -24,99 +20,49 @@ local function clampNumber(value, low, high, fallback)
   return value
 end
 
+local function isWarlock()
+  local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+  return cls == "WARLOCK"
+end
+
 local function previewIsShards()
-  return activeTab and activeTab.name == "Shards"
+  if previewState.mode ~= nil then return previewState.mode == "shards" end
+  return isWarlock() or (Addon.db and Addon.db.shardDiamonds == true)
 end
 
 local function previewOffsetKey()
   return previewIsShards() and "shardOffset" or "dotOffset"
 end
 
-local function soundEntries()
-  local entries = {}
-  for _, key in ipairs(Addon.SOUND_ORDER) do
-    entries[#entries + 1] = { key = key, name = Addon.SOUNDS[key].name }
-  end
-  return entries
-end
-
-local function rowOpts(opts)
-  opts = opts or {}
-  return { tooltip = opts.tooltip, enabledIf = opts.enabledIf, layout = opts.layout, suffix = opts.suffix,
-    display = opts.display, format = opts.format, settings = function() return Addon.db end,
-    register = function(row) table.insert(controls, row) end }
-end
-
--- The check box, slider, button and the bare row are the shared ones (Core/LookRows.lua): every module's options look the same.
-local function makeRow(parent, labelText, opts)
-  return BIT.Looks.Rows.Row(parent, labelText, rowOpts(opts))
-end
-
-local function checkboxRow(parent, labelText, get, set, opts)
-  local row = BIT.Looks.Rows.Check(parent, labelText, get, set, rowOpts(opts))
-  row.widget.Refresh = function() row:Refresh() end
-  return row, row.widget
-end
-
-local function sliderRow(parent, labelText, min, max, step, get, set, opts)
-  local row = BIT.Looks.Rows.Slider(parent, labelText, min, max, step, get, set, rowOpts(opts))
-  row.widget.Refresh = function() row:Refresh() end
-  return row, row.widget
-end
-
-local function checkbox(parent, key, labelText, opts)
-  return checkboxRow(parent, labelText,
-    function() return Addon.db[key] end,
-    function(value) applySetting(key, value) end, opts)
-end
-
--- opts.up: the saved value counts down (negative = above the bar), the slider shows it the other way round
--- (positive = up, like every other offset in the addon). Nothing saved changes.
-local function slider(parent, key, labelText, min, max, step, opts)
-  if opts and opts.up then
-    return sliderRow(parent, labelText, 0 - max, 0 - min, step,
-      function() return 0 - (Addon.db[key] or 0) end,
-      function(value) applySetting(key, 0 - value) end, opts)
-  end
-  return sliderRow(parent, labelText, min, max, step,
-    function() return Addon.db[key] end,
-    function(value) applySetting(key, value) end, opts)
-end
-
-local function actionRow(parent, labelText, buttonText, onClick, opts)
-  local row = BIT.Looks.Rows.Button(parent, labelText, buttonText, onClick, rowOpts(opts))
-  return row, row.widget
-end
-
--- A choice of sound for a setting (a key of Addon.SOUNDS); picking one plays it. The same drop-down as every other choice.
-local function soundRow(parent, labelText, setting, frameName, opts)
+local function soundList()
   local list = {}
-  for _, key in ipairs(Addon.SOUND_ORDER) do list[#list + 1] = { id = key, label = Addon.SOUNDS[key].name } end
-  local row = BIT.Looks.Rows.Choice(parent, labelText, list, function() return Addon.db[setting] end, function(key)
-    Addon.db[setting] = key
-    Addon.PlaySoundKey(key)
-  end, rowOpts(opts))
-  return row, row.widget
+  for _, key in ipairs(Addon.SOUND_ORDER or {}) do
+    local s = Addon.SOUNDS and Addon.SOUNDS[key]
+    if s then list[#list + 1] = { id = key, label = s.name } end
+  end
+  return list
 end
 
-local function noteRow(parent, text, height)
-  local row = CreateFrame("Frame", nil, parent)
-  row:SetSize(SETTINGS_LAYOUT.label + SETTINGS_LAYOUT.control + 50, height or 40)
-  row.text = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  row.text:SetPoint("TOPLEFT", 6, 0)
-  row.text:SetPoint("TOPRIGHT", -6, 0)
-  row.text:SetJustifyH("LEFT")
-  row.text:SetWordWrap(true)
-  row.text:SetText(text)
-  function row:Refresh() end
-  table.insert(controls, row)
-  return row
+local function refreshPreviewRows()
+  for _, row in ipairs(previewRows) do
+    if row.Refresh then row:Refresh() end
+  end
 end
 
--- One change path for every control and for "Reset this tab": the same side effects the
--- flat panel had (dots and diamonds follow at once), then the preview and the twin
--- controls (a setting appears both in its tab and in the preview's TRY IT block).
-function applySetting(key, value, quiet)
+local function refreshAll()
+  refreshPreviewRows()
+  if updateLivePreview then updateLivePreview() end
+  if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+end
+
+local function defaultFor(key)
+  if key == "manaPercent" then
+    return Addon.DefaultManaPercent and Addon.DefaultManaPercent() or 100
+  end
+  return Addon.defaults and Addon.defaults[key]
+end
+
+local function applySetting(key, value, quiet)
   local db = Addon.db
   if not db then return end
   if key == "enabled" then
@@ -134,11 +80,14 @@ function applySetting(key, value, quiet)
     if not quiet then Addon.PlaySoundKey(value) end
   elseif key == "dots" then
     db.dots = value
+    previewState.mode = "combo"
     if Addon.RefreshDots then Addon.RefreshDots() end
   elseif key == "shards" then
     db.shards = value
+    previewState.mode = "shards"
   elseif key == "shardDiamonds" then
     db.shardDiamonds = value
+    previewState.mode = "shards"
     Addon.RefreshMarks()
   elseif key == "animateMarks" then
     db.animateMarks = value
@@ -150,38 +99,43 @@ function applySetting(key, value, quiet)
   elseif key == "dotSize" then
     db.dotSize = clampNumber(value, 8, 24, 14)
     if Addon.RefreshDots then Addon.RefreshDots() end
-    if Addon.RefreshShards then Addon.RefreshShards() end -- the diamonds size from dotSize too
+    if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "dotOffset" then
     db.dotOffset = clampNumber(value, -140, 80, -52)
+    previewState.mode = "combo"
     if Addon.RefreshDots then Addon.RefreshDots() end
   elseif key == "shardOffset" then
     db.shardOffset = clampNumber(value, -140, 80, -52)
+    previewState.mode = "shards"
     if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "manaPercent" then
     db.manaPercent = value
     if type(db.manaLevels) ~= "table" then db.manaLevels = {} end
-    if Addon.manaClass ~= nil then db.manaLevels[Addon.manaClass] = value end -- this class's level only
+    if Addon.manaClass ~= nil then db.manaLevels[Addon.manaClass] = value end
     if Addon.ResetMana then Addon.ResetMana() end
   end
-  if not quiet then
-    refreshControls()
-    updateLivePreview()
-  end
+  if not quiet then refreshAll() end
 end
 
-local function defaultFor(key)
-  if key == "manaPercent" then
-    return Addon.DefaultManaPercent and Addon.DefaultManaPercent() or 100
+local RESET_KEYS = {
+  "enabled", "fullSound", "combatOnly", "sound",
+  "dots", "dotSize", "dotOffset", "animateMarks",
+  "shards", "shardDiamonds", "shardOffset",
+  "mana", "manaPercent", "manaSound",
+}
+
+local function resetPage()
+  if not Addon.db then return end
+  for _, key in ipairs(RESET_KEYS) do
+    applySetting(key, defaultFor(key), true)
   end
-  return Addon.defaults and Addon.defaults[key]
+  if BIT.Style and BIT.Style.Reset then BIT.Style.Reset("ResourceDing") end
+  refreshAll()
 end
 
 ---------------------------------------------------------------------------
--- Live preview: a mock enemy health bar with the dots and diamonds the live
--- HUD draws (Dots.lua / Shards.lua layout, sizes and clamps), over fixed data.
+-- Live preview: mock enemy nameplate with live combo dots / shard diamonds
 ---------------------------------------------------------------------------
-
-local plateClashRow
 
 function updateLivePreview()
   local scene = previewScene
@@ -191,9 +145,6 @@ function updateLivePreview()
   local size = clampNumber(db.dotSize, 8, 24, 14)
   local dotOffset = clampNumber(db.dotOffset, -140, 80, -52)
   local shardOffset = clampNumber(db.shardOffset, -140, 80, -52)
-  if plateClashRow and plateClashRow.text and BIT.Plate and type(BIT.Plate.ClashText) == "function" then
-    plateClashRow.text:SetText(BIT.Plate.ClashText())
-  end
   local points = math.floor(tonumber(previewState.points) or MAX_POINTS)
   if points < 0 then points = 0 elseif points > MAX_POINTS then points = MAX_POINTS end
 
@@ -206,9 +157,6 @@ function updateLivePreview()
   local shards = previewIsShards()
   local showDots = db.enabled and db.dots and points > 0 and not shards
   local showDiamonds = db.enabled and db.shardDiamonds and points > 0 and shards
-  -- Center the ensemble (the plate with the dots and diamonds hanging off its bar, whose
-  -- offsets are the user's own sliders) in the scene. The rows seat their top 30 below the
-  -- plate top (the bar bottom) plus the offset; 36 is the plate's height.
   if scene.plate then
     local above, below = 0, 0
     if showDots then
@@ -220,12 +168,13 @@ function updateLivePreview()
       below = math.max(below, math.max(0, shardOffset + size - 6))
     end
     local sceneH = select(2, pcall(scene.GetHeight, scene))
-    sceneH = type(sceneH) == "number" and sceneH or 132
+    sceneH = type(sceneH) == "number" and sceneH or 126
+    scene.plate.frame:ClearAllPoints()
     scene.plate.frame:SetPoint("TOP", scene, "TOP", 0, -(sceneH / 2 - 18 + (above - below) / 2))
   end
+
   local sceneVisible = type(scene.IsVisible) ~= "function" or scene:IsVisible() ~= false
   local animOn = sceneVisible and db.animateMarks == true and BIT.BarFX ~= nil
-  -- Disable preview FX BEFORE repainting static dots/diamonds when toggling off or hidden.
   if scene.dotFx and not (showDots and animOn) then scene.dotFx:SetEnabled(false) end
   if scene.shardFx and not (showDiamonds and animOn) then scene.shardFx:SetEnabled(false) end
 
@@ -329,64 +278,93 @@ function updateLivePreview()
   if scene.diamondsControl then scene.diamondsControl:SetShown(shards) end
 end
 
-local function buildLivePreview(pane)
+local MODE_CHOICES = {
+  { id = "combo",  label = "Combo points" },
+  { id = "shards", label = "Soul shards" },
+}
+
+local function buildDockedPreview(pane, host)
+  previewRows = {}
+  local Rows = BIT.Looks.Rows
+  local function pOpts(tip)
+    return {
+      layout = PREVIEW_LAYOUT,
+      tooltip = tip,
+      settings = function() return Addon.db end,
+      register = function(row) previewRows[#previewRows + 1] = row end,
+    }
+  end
+
   BIT.UI.PreviewHeader(pane, "Live preview", 12)
 
-  -- The scene and the mock enemy nameplate come from the shared preview kit (built from the
-  -- client's own atlases), so the dots sit under a plate that reads like the game's own HUD.
-  local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 132)
-  scene:SetPoint("TOP", pane, "TOP", 0, -44)
-  scene:HookScript("OnHide", function()
-    if scene.dotFx then scene.dotFx:SetEnabled(false) end
-    if scene.shardFx then scene.shardFx:SetEnabled(false) end
-  end)
-  scene:HookScript("OnShow", function()
-    updateLivePreview()
-  end)
+  local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 126)
+  scene:SetPoint("TOP", pane, "TOP", 0, -40)
   local plate = BIT.UI.Preview.Nameplate(scene, { width = 190, health = 62 })
-  plate.frame:SetPoint("TOP", scene, "TOP", 0, -48)
+  plate.frame:SetPoint("TOP", scene, "TOP", 0, -44)
   scene.plate = plate
   scene.healthBar = plate.bar
   scene.dotsRow = CreateFrame("Frame", nil, scene)
   scene.shardsRow = CreateFrame("Frame", nil, scene)
   scene.dots, scene.diamonds = {}, {}
   scene.caption = scene:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  scene.caption:SetPoint("BOTTOM", scene, "BOTTOM", 0, 6)
-  scene.caption:SetWidth(PANE_WIDTH - 40)
+  scene.caption:SetPoint("BOTTOM", scene, "BOTTOM", 0, 5)
+  scene.caption:SetWidth(PANE_WIDTH - 36)
   scene.caption:SetJustifyH("CENTER")
   previewScene = scene
 
-  local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -10)
+  local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -8)
   local simulate
 
-  local points = sliderRow(pane, "Combo points", 0, MAX_POINTS, 1,
+  local modeRow = Rows.Choice(pane, "Sample", MODE_CHOICES,
+    function() return previewIsShards() and "shards" or "combo" end,
+    function(v)
+      if simulate and simulate.Stop then simulate:Stop() end
+      previewState.mode = v
+      refreshPreviewRows()
+      updateLivePreview()
+    end,
+    pOpts("Switch the preview between combo point dots and warlock soul shard diamonds."))
+  modeRow:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
+
+  local points = Rows.Slider(pane, "Combo points", 0, MAX_POINTS, 1,
     function() return previewState.points end,
     function(value)
       if simulate and simulate.Stop then simulate:Stop() end
       previewState.points = value
       updateLivePreview()
     end,
-    { layout = PREVIEW_LAYOUT, tooltip = "How many combo points or soul shards the sample shows." })
+    pOpts("How many combo points or soul shards the sample shows."))
   scene.pointsControl = points
-  points:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
-  local size = sliderRow(pane, "Dot size (saved)", 8, 24, 1,
-    function() return Addon.db.dotSize end,
-    function(value) applySetting("dotSize", value) end,
-    { layout = PREVIEW_LAYOUT, tooltip = "Size of the combo points and soul shards. This changes the saved setting, the same one as on the Combo tab." })
+  points:SetPoint("TOPLEFT", modeRow, "BOTTOMLEFT", 0, 0)
+
+  local size = Rows.Slider(pane, "Dot size (saved)", 8, 24, 1,
+    function() return Addon.db and Addon.db.dotSize or 14 end,
+    function(value)
+      applySetting("dotSize", value)
+      if host and host.refreshOptions then host.refreshOptions() end
+    end,
+    pOpts("Size of the combo points and soul shards. Changes the saved setting."))
   size:SetPoint("TOPLEFT", points, "BOTTOMLEFT", 0, 0)
-  local offset = sliderRow(pane, "Height (saved)", -80, 140, 1,
-    function() return 0 - (Addon.db[previewOffsetKey()] or 0) end,
-    function(value) applySetting(previewOffsetKey(), 0 - value) end,
-    { layout = PREVIEW_LAYOUT, tooltip = "Height of the resource in the selected tab. Positive is up, negative is under the bar. This changes the saved setting, the same one as on the Combo / Shards tab." })
+
+  local offset = Rows.Slider(pane, "Height (saved)", -80, 140, 1,
+    function() return 0 - ((Addon.db and Addon.db[previewOffsetKey()]) or 0) end,
+    function(value)
+      applySetting(previewOffsetKey(), 0 - value)
+      if host and host.refreshOptions then host.refreshOptions() end
+    end,
+    pOpts("Height of the resource shown in the sample. Positive is up, negative is under the bar."))
   offset:SetPoint("TOPLEFT", size, "BOTTOMLEFT", 0, 0)
-  local diamonds = checkboxRow(pane, "Shard diamonds",
-    function() return Addon.db.shardDiamonds end,
-    function(value) applySetting("shardDiamonds", value) end,
-    { layout = PREVIEW_LAYOUT, tooltip = "Purple diamonds under the target, the same setting as the Shards tab." })
+
+  local diamonds = Rows.Check(pane, "Shard diamonds",
+    function() return Addon.db and Addon.db.shardDiamonds end,
+    function(value)
+      applySetting("shardDiamonds", value)
+      if host and host.refreshOptions then host.refreshOptions() end
+    end,
+    pOpts("Purple diamonds under the target."))
   diamonds:SetPoint("TOPLEFT", offset, "BOTTOMLEFT", 0, 0)
   scene.diamondsControl = diamonds
 
-  -- SIMULATE: the points come in one by one, then the finisher spends them.
   local savedPoints
   simulate = BIT.Looks.Simulate(pane, diamonds, {
     x = 6, y = -6, length = 8,
@@ -400,7 +378,7 @@ local function buildLivePreview(pane)
     end,
     finish = function()
       previewState.points = savedPoints
-      refreshControls()
+      refreshPreviewRows()
       updateLivePreview()
     end,
   })
@@ -408,247 +386,43 @@ local function buildLivePreview(pane)
   BIT.UI.PreviewHint(pane, "Hear a single cue when your class finisher resource reaches maximum. "
     .. "The preview is a silent sample drawn with the live dots and diamonds, not your target.", 12)
   updateLivePreview()
+
+  return {
+    refresh = function()
+      refreshPreviewRows()
+      updateLivePreview()
+    end,
+    onShow = function()
+      refreshPreviewRows()
+      updateLivePreview()
+    end,
+    onHide = function()
+      if simulate and simulate.Stop then simulate:Stop() end
+      if scene.dotFx then scene.dotFx:SetEnabled(false) end
+      if scene.shardFx then scene.shardFx:SetEnabled(false) end
+    end,
+    stop = function()
+      if simulate and simulate.Stop then simulate:Stop() end
+    end,
+  }
 end
 
 ---------------------------------------------------------------------------
--- Tabs
+-- Compatibility entry points & pure OFF-page sample
 ---------------------------------------------------------------------------
 
-local subTabs
-local function selectTab(tab)
-  if subTabs then subTabs:Select(tab) end
+Addon.settingsPanel = {
+  refresh = function() refreshAll() end,
+}
+
+function Addon.CreateSettingsPanel()
+  BIT.OpenSettings("ResourceDing")
 end
 
--- A tab whose methods add rows top to bottom and remember the setting keys, for "Reset this tab".
-local function addTab(name)
-  if not subTabs then
-    subTabs = BIT.UI.SubTabs(settingsArea, {
-      list = tabs,
-      getResetButton = function() return Addon.settingsPanel and Addon.settingsPanel.resetButton end,
-      onSelect = function(tab)
-        activeTab = tab
-        refreshControls()
-        updateLivePreview()
-      end,
-    })
-  end
-  local tab = subTabs:Add(name)
-  tab.widgets = {}
-
-  local function place(row, key)
-    row:SetPoint("TOPLEFT", tab.inner, "TOPLEFT", 0, -tab.y)
-    tab.y = tab.y + (type(row.GetHeight) == "function" and row:GetHeight() or ROW_HEIGHT)
-    if type(key) == "string" then
-      table.insert(tab.keys, key)
-      if row.widget then tab.widgets[key] = row.widget end
-    end
-    return row
-  end
-
-  function tab:checkbox(key, labelText, opts)
-    return place(checkbox(self.inner, key, labelText, opts), key)
-  end
-  function tab:slider(key, labelText, min, max, step, opts)
-    return place(slider(self.inner, key, labelText, min, max, step, opts), key)
-  end
-  function tab:sound(key, labelText, frameName, opts)
-    return place(soundRow(self.inner, labelText, key, frameName, opts), key)
-  end
-  function tab:action(labelText, buttonText, onClick, opts)
-    return place((actionRow(self.inner, labelText, buttonText, onClick, opts)))
-  end
-  function tab:note(text)
-    return place(noteRow(self.inner, text))
-  end
-  function tab:gap() self:Gap(8) end
-  return tab
+function Addon.OpenSettings()
+  BIT.OpenSettings("ResourceDing")
 end
 
-local function resetTab(tab)
-  if not tab then return end
-  if tab.reset then tab.reset() end
-  for _, key in ipairs(tab.keys) do
-    applySetting(key, defaultFor(key), true)
-  end
-  refreshControls()
-  updateLivePreview()
-end
-
----------------------------------------------------------------------------
--- The tab's content
----------------------------------------------------------------------------
-
-local function buildTabs()
-  local widgets = {}
-
-  local dots = addTab("Combo")
-  dots:checkbox("dots", "Show the points as dots under the target's nameplate",
-    { enabledIf = function(db) return db.enabled ~= false end,
-      tooltip = "Your class resource as circles below the target's health bar. On Retail, warlocks use these when shard diamonds are off; on Forever, warlock Soul Shards are bag items and use the Shards tab." })
-  dots:slider("dotSize", "Dot / diamond size", 8, 24, 1,
-    { enabledIf = function(db) return db.enabled ~= false and (db.dots or db.shardDiamonds) end, tooltip = "How big the circles and the shard diamonds are." })
-  dots:slider("dotOffset", "Dot height above the bar", -140, 80, 1,
-    { up = true, enabledIf = function(db) return db.enabled ~= false and db.dots end, tooltip = "How high the dots sit above the health bar. Positive is up, negative is under the bar. The same seat as the hunter rail." })
-  dots:checkbox("animateMarks", "Animate combo dots & shards",
-    { enabledIf = function(db) return db.enabled ~= false and (db.dots or db.shardDiamonds) end,
-      tooltip = "Pops and sparks on each new combo point, celebratory surge at full points, and levitating shimmering crystals on warlock Soul Shards." })
-  plateClashRow = dots:note(BIT.L("Nameplate lanes"))
-  if plateClashRow and plateClashRow.text and BIT.Plate and type(BIT.Plate.ClashText) == "function" then
-    plateClashRow.text:SetText(BIT.Plate.ClashText())
-  end
-  dots:gap()
-
-  local shards = addTab("Shards")
-  shards:checkbox("shards", "Sound when a shard comes in",
-    { enabledIf = function(db) return db.enabled ~= false end,
-      tooltip = "One cue for a new whole Soul Shard: player power on Retail, bag items on Classic. This also announces the last shard when the bar fills." })
-  shards:checkbox("shardDiamonds", "Purple diamonds under the target",
-    { enabledIf = function(db) return db.enabled ~= false end,
-      tooltip = "Each Soul Shard as a purple diamond below the target's health bar." })
-  shards:slider("shardOffset", "Shard height above the bar", -140, 80, 1,
-    { up = true, enabledIf = function(db) return db.enabled ~= false and db.shardDiamonds end, tooltip = "How high the diamonds sit above the target's health bar. Positive is up, negative is under the bar; they move independently of the dots." })
-  shards:checkbox("animateMarks", "Animate soul shards & combo dots",
-    { enabledIf = function(db) return db.enabled ~= false and (db.shardDiamonds or db.dots) end,
-      tooltip = "Levitating crystal shimmer, facet glints and violet bursts when a Soul Shard lands (also animates combo dots)." })
-  shards:gap()
-
-  local mana = addTab("Mana")
-  mana:checkbox("mana", "Sound when mana reaches the level",
-    { enabledIf = function(db) return db.enabled ~= false end,
-      tooltip = "One cue when your mana climbs back to the level." })
-  mana:slider("manaPercent", "Mana level, %", 50, 100, 5, { suffix = "%", enabledIf = function(db) return db.enabled ~= false and db.mana end })
-  mana:sound("manaSound", "Sound at the level", "UsefulPlatesAndTooltips_ResourceDingManaSoundDropdown",
-    { enabledIf = function(db) return db.enabled ~= false and db.mana end })
-  mana:gap()
-
-  local sound = addTab("Sound")
-  sound:checkbox("enabled", "Sounds, dots and diamonds",
-    { tooltip = "The whole module: the finisher sound and the marks under the target." })
-  sound:checkbox("fullSound", "Sound when the bar fills",
-    { tooltip = "The cue at full combo points. Unchecked keeps the dots and diamonds and only mutes this sound.",
-      enabledIf = function(db) return db.enabled end })
-  sound:checkbox("combatOnly", "Only play while in combat",
-    { tooltip = "A full bar out of combat stays quiet; it dings the moment combat starts.",
-      enabledIf = function(db) return db.enabled end })
-  sound:sound("sound", "Sound", "UsefulPlatesAndTooltips_ResourceDingSoundDropdown",
-    { enabledIf = function(db) return db.enabled and (db.fullSound or db.shards) end })
-  sound:action("Hear it", "Test sound", Addon.PlaySelectedSound)
-
-  local names, seen = {}, {}
-  for _, resource in pairs(Addon.RESOURCES) do
-    if not seen[resource.name] then
-      seen[resource.name] = true
-      names[#names + 1] = BIT.L(resource.name)
-    end
-  end
-  table.sort(names)
-  sound:note(string.format(BIT.L("Supported: %s. Classes without one of these get no finisher sound."),
-    table.concat(names, ", ")))
-  sound:gap()
-
-  local appearance = addTab("Appearance")
-  appearance.hasOwnReset = true -- BIT.UI.Appearance owns its own scope-aware reset button
-  local editor = BIT.UI.Appearance(appearance.inner, "ResourceDing", {
-    roles = Addon.DotStyleRoles, font = true, opacity = true, width = 470, hideSample = true,
-  }, updateLivePreview)
-  editor:SetPoint("TOPLEFT", 0, 0)
-  editor.onLayout = function() appearance.column:Fit(editor:GetHeight() + 12) end
-  appearance.y = editor:GetHeight() + 12
-  appearance.reset = function() BIT.Style.Reset("ResourceDing") end
-
-  for _, tab in ipairs(tabs) do
-    tab.column:Fit(math.max(1, tab.y + 12))
-    for key, widget in pairs(tab.widgets) do widgets[key] = widget end
-  end
-  return widgets
-end
-
-function refreshControls()
-  for _, row in ipairs(controls) do row:Refresh() end
-end
-
--- Built into its tab of the UsefulPlatesAndTooltips window: the live preview on the left,
--- the settings as tabs on the right, each with "Reset this tab".
-function Addon.CreateSettingsPanel(parent)
-  if Addon.settingsPanel then
-    if parent then Addon.settingsPanel:SetParent(parent) end
-    Addon.settingsPanel:SetAllPoints()
-    Addon.settingsPanel:Show()
-    return Addon.settingsPanel
-  end
-  local panel = CreateFrame("Frame", nil, parent)
-  panel:SetAllPoints()
-  panel.name = "ResourceDing"
-  Addon.settingsPanel = panel
-
-  local resourceText = BIT.UI.TabSummary(panel, "")
-  panel.resourceText = resourceText
-
-  local pane, area = BIT.UI.SplitPane(panel, PANE_WIDTH)
-  panel.settingsArea = area
-
-  buildLivePreview(pane)
-  settingsArea = area
-  local widgets = buildTabs()
-  panel.enabled = widgets.enabled
-  panel.combatOnly = widgets.combatOnly
-  panel.dropdown = widgets.sound
-  panel.dots = widgets.dots
-  panel.dotSize = widgets.dotSize
-  panel.dotOffset = widgets.dotOffset
-  panel.shards = widgets.shards
-  panel.shardDiamonds = widgets.shardDiamonds
-  panel.shardOffset = widgets.shardOffset
-  panel.mana = widgets.mana
-  panel.manaPercent = widgets.manaPercent
-  panel.manaDropdown = widgets.manaSound
-  panel.tabs = tabs
-
-  panel.resetButton = BIT.Looks.ResetButton(area, function() resetTab(activeTab) end)
-  panel.resetButton:SetPoint("BOTTOMRIGHT", -10, 10)
-
-  panel.refresh = function()
-    if not Addon.db then return end
-    local resource, current, maximum = Addon.GetResourceState()
-    if resource and maximum > 0 and current == nil then
-      -- The game is keeping the count to itself just now: Forever, in combat.
-      resourceText:SetText(string.format(BIT.L("Detected: %s (count hidden by the game)"), BIT.L(resource.name)))
-    elseif resource and maximum > 0 then
-      resourceText:SetText(string.format(BIT.L("Detected: %s (%d / %d)"), BIT.L(resource.name), current, maximum))
-    elseif resource then
-      resourceText:SetText(string.format(BIT.L("Detected: %s (inactive for this spec/form)"), BIT.L(resource.name)))
-    else
-      resourceText:SetText(BIT.L("No finisher resource for this class"))
-    end
-    refreshControls()
-    updateLivePreview()
-  end
-
-  -- The settings framework drives a canvas panel through these; without OnRefresh
-  -- the panel keeps whatever it showed when it was built, so the detected resource
-  -- and the checkboxes go stale as soon as the player changes spec.
-  panel.OnRefresh = panel.refresh
-  panel.OnCommit = function() end
-  panel.OnDefault = function()
-    if Addon.RestoreDefaults then Addon.RestoreDefaults() end
-    panel.refresh()
-  end
-  panel:SetScript("OnShow", panel.refresh)
-  if BIT.Style and BIT.Style.Subscribe then
-    BIT.Style.Subscribe("ResourceDing", updateLivePreview)
-  end
-
-  selectTab(tabs[1])
-  panel.refresh()
-  return panel
-end
-
-function Addon.OpenSettings() BIT.OpenSettings("ResourceDing") end
-
--- BIT-only settings sample: fixed dots, silent, independent of target, gear and
--- sound. This file is port-generated, but the port is fail-closed on the secret-
--- GUID latch (rd_replay_secret_guid_fix refuses upstream without it), so the seam
--- is edited directly here; a future port unblock must carry it into the recipe.
 local PREVIEW_DOT_SIZE = 14
 local PREVIEW_GAP = 4
 local PREVIEW_X = 118
@@ -658,15 +432,11 @@ local PREVIEW_TITLE_TOP = -4
 local PREVIEW_LABEL_X = 12
 local PREVIEW_ROW_GAP = 10
 local PREVIEW_BOTTOM = 8
--- Fixed data only: a partial row and a full row. Plain numbers by construction, so the
--- shared DotColor path paints them with no game reads and no audio.
 local PREVIEW_ROWS = {
   { label = "3 of 5", count = 3, total = 5 },
   { label = "5 of 5 (full)", count = 5, total = 5 },
 }
 
--- Measured caption height: the native wrapped height when the client offers it,
--- else one honest line at the applied font size. Pure: no game reads.
 local function previewTextHeight(fs, style)
   if fs ~= nil and type(fs.GetStringHeight) == "function" then
     local ok, h = pcall(fs.GetStringHeight, fs)
@@ -683,10 +453,6 @@ local function previewFixWidth(fs, width)
   if type(fs.SetJustifyH) == "function" then fs:SetJustifyH("LEFT") end
 end
 
--- Honest bounds: the title reserves its actual wrapped height, each row's label
--- reserves its own, the circles paint below their caption (never under it), and the
--- scene/scroll height grows while the settings window stays put. Dots keep their
--- fixed 14px size and 1px chrome edges inside the scene at every font size.
 local function layoutResourceDingPreview(scene, style)
   if scene == nil or scene.title == nil or scene.rows == nil then return end
   local y = PREVIEW_TITLE_TOP
@@ -695,7 +461,7 @@ local function layoutResourceDingPreview(scene, style)
   scene.title:ClearAllPoints()
   scene.title:SetPoint("TOPLEFT", PREVIEW_TITLE_X, y)
   y = y - previewTextHeight(scene.title, style) - 8
-  for r, row in ipairs(scene.rows) do
+  for _, row in ipairs(scene.rows) do
     row.label:ClearAllPoints()
     row.label:SetPoint("TOPLEFT", PREVIEW_LABEL_X, y)
     local dotsTop = y - previewTextHeight(row.label, style) - 4
@@ -703,8 +469,7 @@ local function layoutResourceDingPreview(scene, style)
       dot:SetSize(size, size)
       Addon.LayoutCircleChrome(dot)
       dot:ClearAllPoints()
-      dot:SetPoint("TOPLEFT", scene, "TOPLEFT",
-        PREVIEW_X + (i - 1) * (size + gap), dotsTop)
+      dot:SetPoint("TOPLEFT", scene, "TOPLEFT", PREVIEW_X + (i - 1) * (size + gap), dotsTop)
     end
     y = dotsTop - size - 2 - PREVIEW_ROW_GAP
   end
@@ -730,7 +495,6 @@ local function buildResourceDingPreview(parent)
     label:SetText(BIT.L(spec.label))
     local row = { label = label, dots = {} }
     for i = 1, spec.total do
-      -- The same native circles as the live HUD (Dots.lua), fixed values, never the target.
       local dot = Addon.MakeCircleDot(scene, PREVIEW_DOT_SIZE)
       dot:SetPoint("TOPLEFT", scene, "TOPLEFT", PREVIEW_X + (i - 1) * (PREVIEW_DOT_SIZE + PREVIEW_GAP), -32 - (r - 1) * 30)
       dot:SetMinMaxValues(i - 1, i)
@@ -747,8 +511,6 @@ local function buildResourceDingPreview(parent)
 end
 
 local function renderResourceDingPreview(scene, style)
-  -- Shared palette only; silent, no game reads, no saved writes. Geometry reflows
-  -- honestly with the font (captions measured, scene grown); colours never move it.
   BIT.Style.ApplyText(scene.title, style, "text")
   for r, row in ipairs(scene.rows) do
     local spec = PREVIEW_ROWS[r]
@@ -769,6 +531,7 @@ local function renderResourceDingPreview(scene, style)
 end
 
 BIT.RegisterTab("ResourceDing", {
+  defaults = Addon.defaults,
   buildPreview = buildResourceDingPreview,
   previewRender = renderResourceDingPreview,
   usesStyle = true,
@@ -777,16 +540,241 @@ BIT.RegisterTab("ResourceDing", {
   title = "ResourceDing",
   summary = "A sound when your combo points are full, and the points as dots under the target; for "
     .. "casters a sound when mana climbs to a level, and for warlocks one on each Soul Shard.",
-  width = 840, height = 560,
-  build = function(parent) Addon.CreateSettingsPanel(parent) end,
 })
-if BIT.Art and type(BIT.Art.Subscribe) == "function" then
-  BIT.Art.Subscribe(function() updateLivePreview() end)
+BIT.tabWords.ding = "ResourceDing"
+
+---------------------------------------------------------------------------
+-- Declarative Settings Registration
+---------------------------------------------------------------------------
+
+local Reg = BIT.SettingsRegistry
+if Reg then
+  local PID = "hud.resources"
+
+  local function modOff() return not (Addon.db and Addon.db.enabled ~= false) end
+  local function getK(key) return function() return Addon.db and Addon.db[key] end end
+  local function setK(key) return function(v) applySetting(key, v) end end
+
+  local function detectedResourceText()
+    if type(Addon.GetResourceState) ~= "function" then return "" end
+    local resource, current, maximum = Addon.GetResourceState()
+    if resource and maximum > 0 and current == nil then
+      return string.format(BIT.L("Detected: %s (count hidden by the game)"), BIT.L(resource.name))
+    elseif resource and maximum > 0 then
+      return string.format(BIT.L("Detected: %s (%d / %d)"), BIT.L(resource.name), current, maximum)
+    elseif resource then
+      return string.format(BIT.L("Detected: %s (inactive for this spec/form)"), BIT.L(resource.name))
+    end
+    return BIT.L("No finisher resource for this class")
+  end
+
+  local function supportedResourcesText()
+    local names, seen = {}, {}
+    for _, resource in pairs(Addon.RESOURCES or {}) do
+      if not seen[resource.name] then
+        seen[resource.name] = true
+        names[#names + 1] = BIT.L(resource.name)
+      end
+    end
+    table.sort(names)
+    return string.format(BIT.L("Supported: %s. Classes without one of these get no finisher sound."),
+      table.concat(names, ", "))
+  end
+
+  Reg.RegisterPage({
+    id = PID,
+    groupId = "hud",
+    order = 1,
+    title = "Resources & Audio Cues",
+    subtitle = "A sound when combo points fill, dots and shard diamonds under the target, and mana cues.",
+    moduleName = "ResourceDing",
+    legacyTabName = "ResourceDing",
+    tabWords = { "ding", "resources", "resourceding" },
+    previewBuilder = buildDockedPreview,
+    testAction = {
+      label = "Test sound",
+      tooltip = "Plays the selected finisher sound once.",
+      run = function()
+        if Addon.PlaySelectedSound then Addon.PlaySelectedSound() end
+      end,
+    },
+    onReset = resetPage,
+    resetConfirm = "Reset all Resources & Audio Cues settings (including its appearance override) to defaults?",
+  })
+
+  -- Card 1: Finisher & Audio Cues
+  Reg.RegisterSection({
+    id = "sound", pageId = PID, title = "Finisher & Audio Cues", order = 1,
+    keywords = { "sound", "ding", "audio", "finisher", "combo", "combat" },
+  })
+  Reg.RegisterOptions({
+    { id = "resourceding.detected", pageId = PID, sectionId = "sound", type = "note",
+      getLabel = detectedResourceText },
+    { id = "resourceding.enabled", pageId = PID, sectionId = "sound", type = "checkbox",
+      label = "Sounds, dots and diamonds",
+      tooltip = "The whole module: the finisher sound and the marks under the target.",
+      keywords = { "enable", "sound", "dots", "diamonds" },
+      get = getK("enabled"), set = setK("enabled") },
+    { id = "resourceding.fullSound", pageId = PID, sectionId = "sound", type = "checkbox", indent = 1,
+      label = "Sound when the bar fills", disabled = modOff,
+      tooltip = "The cue at full combo points. Unchecked keeps the dots and diamonds and only mutes this sound.",
+      keywords = { "full", "sound", "ding", "combo" },
+      get = getK("fullSound"), set = setK("fullSound") },
+    { id = "resourceding.combatOnly", pageId = PID, sectionId = "sound", type = "checkbox", indent = 1,
+      label = "Only play while in combat", disabled = modOff,
+      tooltip = "A full bar out of combat stays quiet; it dings the moment combat starts.",
+      keywords = { "combat", "quiet", "sound" },
+      get = getK("combatOnly"), set = setK("combatOnly") },
+    { id = "resourceding.sound", pageId = PID, sectionId = "sound", type = "dropdown", indent = 1,
+      label = "Sound", options = soundList,
+      disabled = function() return modOff() or not (Addon.db.fullSound or Addon.db.shards) end,
+      tooltip = "Audio cue played when your finisher resource fills or a Soul Shard arrives.",
+      keywords = { "sound", "chime", "ding", "audio" },
+      get = getK("sound"), set = setK("sound") },
+    { id = "resourceding.testSound", pageId = PID, sectionId = "sound", type = "button",
+      label = "Hear it", buttonText = "Test sound",
+      tooltip = "Plays the selected sound immediately.",
+      keywords = { "test", "preview", "sound" },
+      onClick = function() if Addon.PlaySelectedSound then Addon.PlaySelectedSound() end end },
+    { id = "resourceding.supported", pageId = PID, sectionId = "sound", type = "note",
+      getLabel = supportedResourcesText },
+  })
+
+  -- Card 2: Combo Points & Nameplate Dots
+  Reg.RegisterSection({
+    id = "combo", pageId = PID, title = "Combo Points & Nameplate Dots", order = 2,
+    keywords = { "combo", "points", "dots", "nameplate", "orb", "animate", "size", "height" },
+  })
+  Reg.RegisterOptions({
+    { id = "resourceding.dots", pageId = PID, sectionId = "combo", type = "checkbox",
+      label = "Show the points as dots under the target's nameplate", disabled = modOff,
+      tooltip = "Your class resource as circles below the target's health bar. On Retail, warlocks use these when shard diamonds are off; on Forever, warlock Soul Shards are bag items and use the Soul Shards section.",
+      keywords = { "combo", "dots", "circles", "nameplate" },
+      get = getK("dots"), set = setK("dots") },
+    { id = "resourceding.dotSize", pageId = PID, sectionId = "combo", type = "slider",
+      label = "Dot / diamond size", min = 8, max = 24, step = 1,
+      disabled = function() return modOff() or not (Addon.db.dots or Addon.db.shardDiamonds) end,
+      tooltip = "How big the circles and the shard diamonds are.",
+      keywords = { "size", "dot", "diamond", "scale" },
+      get = getK("dotSize"), set = setK("dotSize") },
+    { id = "resourceding.dotOffset", pageId = PID, sectionId = "combo", type = "slider",
+      label = "Dot height above the bar", min = -80, max = 140, step = 1,
+      disabled = function() return modOff() or not Addon.db.dots end,
+      tooltip = "How high the dots sit above the health bar. Positive is up, negative is under the bar. The same seat as the hunter rail.",
+      keywords = { "height", "offset", "position", "dot" },
+      get = function() return 0 - ((Addon.db and Addon.db.dotOffset) or 0) end,
+      set = function(v) applySetting("dotOffset", 0 - v) end },
+    { id = "resourceding.animateMarks", pageId = PID, sectionId = "combo", type = "checkbox",
+      label = "Animate combo dots & shards",
+      disabled = function() return modOff() or not (Addon.db.dots or Addon.db.shardDiamonds) end,
+      tooltip = "Pops and sparks on each new combo point, celebratory surge at full points, and levitating shimmering crystals on warlock Soul Shards.",
+      keywords = { "animate", "fx", "spark", "shimmer", "combo", "shards" },
+      get = getK("animateMarks"), set = setK("animateMarks") },
+    { id = "resourceding.plateClash", pageId = PID, sectionId = "combo", type = "note",
+      getLabel = function()
+        if BIT.Plate and type(BIT.Plate.ClashText) == "function" then return BIT.Plate.ClashText() end
+        return BIT.L("Nameplate lanes")
+      end },
+  })
+
+  -- Card 3: Warlock Soul Shards
+  Reg.RegisterSection({
+    id = "shards", pageId = PID, title = "Warlock Soul Shards", order = 3,
+    keywords = { "warlock", "soul", "shard", "shards", "diamonds", "purple" },
+  })
+  Reg.RegisterOptions({
+    { id = "resourceding.shards", pageId = PID, sectionId = "shards", type = "checkbox",
+      label = "Sound when a shard comes in", disabled = modOff,
+      tooltip = "One cue for a new whole Soul Shard: player power on Retail, bag items on Classic. This also announces the last shard when the bar fills.",
+      keywords = { "shard", "sound", "warlock" },
+      get = getK("shards"), set = setK("shards") },
+    { id = "resourceding.shardDiamonds", pageId = PID, sectionId = "shards", type = "checkbox",
+      label = "Purple diamonds under the target", disabled = modOff,
+      tooltip = "Each Soul Shard as a purple diamond below the target's health bar.",
+      keywords = { "shard", "diamond", "purple", "nameplate" },
+      get = getK("shardDiamonds"), set = setK("shardDiamonds") },
+    { id = "resourceding.shardOffset", pageId = PID, sectionId = "shards", type = "slider",
+      label = "Shard height above the bar", min = -80, max = 140, step = 1,
+      disabled = function() return modOff() or not Addon.db.shardDiamonds end,
+      tooltip = "How high the diamonds sit above the target's health bar. Positive is up, negative is under the bar; they move independently of the dots.",
+      keywords = { "shard", "height", "offset", "position" },
+      get = function() return 0 - ((Addon.db and Addon.db.shardOffset) or 0) end,
+      set = function(v) applySetting("shardOffset", 0 - v) end },
+  })
+
+  -- Card 4: Mana Threshold Alert
+  Reg.RegisterSection({
+    id = "mana", pageId = PID, title = "Mana Threshold Alert", order = 4,
+    keywords = { "mana", "drink", "caster", "percent", "sound" },
+  })
+  Reg.RegisterOptions({
+    { id = "resourceding.mana", pageId = PID, sectionId = "mana", type = "checkbox",
+      label = "Sound when mana reaches the level", disabled = modOff,
+      tooltip = "One cue when your mana climbs back to the level.",
+      keywords = { "mana", "sound", "caster", "drinking" },
+      get = getK("mana"), set = setK("mana") },
+    { id = "resourceding.manaPercent", pageId = PID, sectionId = "mana", type = "slider", indent = 1,
+      label = "Mana level, %", min = 50, max = 100, step = 5, suffix = "%",
+      disabled = function() return modOff() or not Addon.db.mana end,
+      tooltip = "Saved per class so Warlocks, Healers and Mages can each keep their own drinking cue.",
+      keywords = { "mana", "percent", "threshold" },
+      get = getK("manaPercent"), set = setK("manaPercent") },
+    { id = "resourceding.manaSound", pageId = PID, sectionId = "mana", type = "dropdown", indent = 1,
+      label = "Sound at the level", options = soundList,
+      disabled = function() return modOff() or not Addon.db.mana end,
+      tooltip = "Audio cue played when mana reaches the threshold.",
+      keywords = { "mana", "sound", "audio" },
+      get = getK("manaSound"), set = setK("manaSound") },
+  })
+
+  -- Card 5: Advanced Appearance
+  Reg.RegisterSection({
+    id = "appearance", pageId = PID, title = "Advanced: Appearance", order = 5,
+    advanced = true,
+    keywords = { "appearance", "colors", "palette", "font", "opacity", "override" },
+  })
+  Reg.RegisterOption({
+    id = "resourceding.appearance",
+    pageId = PID,
+    sectionId = "appearance",
+    type = "custom",
+    label = "ResourceDing Appearance Override",
+    tooltip = "Override dot and shard colors, font and opacity for ResourceDing without changing global settings.",
+    keywords = { "appearance", "color", "font", "opacity", "style" },
+    buildCustom = function(holder, innerW, api)
+      local editor = BIT.UI.Appearance(holder, "ResourceDing", {
+        roles = Addon.DotStyleRoles,
+        font = true,
+        opacity = true,
+        width = math.max(360, innerW - 4),
+        hideSample = true,
+      }, updateLivePreview)
+      editor:SetPoint("TOPLEFT", 0, 0)
+      editor.onLayout = function()
+        local h = (editor:GetHeight() or 200) + 8
+        holder:SetHeight(h)
+        if api and api.relayout then api.relayout() end
+      end
+      return (editor:GetHeight() or 200) + 8, function()
+        return (editor:GetHeight() or 200) + 8
+      end
+    end,
+  })
 end
-if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
-  BIT.Presets.Subscribe(function()
-    if refreshControls then refreshControls() end
+
+if BIT.Style and type(BIT.Style.Subscribe) == "function" then
+  BIT.Style.Subscribe("ResourceDing", function()
     if updateLivePreview then updateLivePreview() end
   end)
 end
-BIT.tabWords.ding = "ResourceDing"
+if BIT.Art and type(BIT.Art.Subscribe) == "function" then
+  BIT.Art.Subscribe(function()
+    if updateLivePreview then updateLivePreview() end
+  end)
+end
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+  BIT.Presets.Subscribe(function()
+    refreshPreviewRows()
+    if updateLivePreview then updateLivePreview() end
+  end)
+end

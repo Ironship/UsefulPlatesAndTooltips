@@ -116,24 +116,6 @@ Reg.RegisterGroup({ id = "tooltips",   title = "Tooltips & Gear Upgrades",      
 Reg.RegisterGroup({ id = "hud",        title = "Class HUD & Range",              order = 5 })
 Reg.RegisterGroup({ id = "system",     title = "Frames, Integrations & Profiles", order = 6 })
 
--- Temporary legacy tab -> group/order placement for not-yet-migrated modules (removed in Phase 3 Batch D).
-local LEGACY_PLACEMENT = {
-  DoTInfo           = { groupId = "healthbars", order = 10, pageId = "legacy.DoTInfo" },
-  CastPrediction    = { groupId = "healthbars", order = 20, pageId = "legacy.CastPrediction" },
-  HealPrediction    = { groupId = "healthbars", order = 30, pageId = "legacy.HealPrediction" },
-  ShieldsInfo       = { groupId = "healthbars", order = 40, pageId = "legacy.ShieldsInfo" },
-  SpellDamageInfo   = { groupId = "actionbars", order = 10, pageId = "legacy.SpellDamageInfo" },
-  TriggerGlow       = { groupId = "actionbars", order = 20, pageId = "legacy.TriggerGlow" },
-  StatsInfo         = { groupId = "tooltips",   order = 10, pageId = "legacy.StatsInfo" },
-  ResourceDing      = { groupId = "hud",        order = 10, pageId = "legacy.ResourceDing" },
-  IceHUD            = { groupId = "hud",        order = 20, pageId = "legacy.IceHUD" },
-  Range             = { groupId = "hud",        order = 30, pageId = "legacy.Range" },
-  HunterRangeFinder = { groupId = "hud",        order = 40, pageId = "legacy.HunterRangeFinder" },
-  Frames            = { groupId = "system",     order = 10, pageId = "legacy.Frames" },
-  Profiles          = { groupId = "system",     order = 20, pageId = "legacy.Profiles" },
-  Debug             = { groupId = "system",     order = 30, pageId = "legacy.Debug" },
-}
-
 function Reg.RegisterPage(def)
   if type(def) ~= "table" or type(def.id) ~= "string" then return end
   def.order = def.order or nextOrder()
@@ -229,34 +211,7 @@ function Reg.RegisterOptions(list)
   for i = 1, #list do Reg.RegisterOption(list[i]) end
 end
 
--- Ensures any unmigrated BIT.tabs entry appears cleanly in the sidebar via the legacy adapter.
-function Reg.SyncLegacyPages()
-  if type(BIT.tabs) ~= "table" then return end
-  for name, tab in pairs(BIT.tabs) do
-    if not legacyToPage[name] then
-      local place = LEGACY_PLACEMENT[name] or { groupId = "system", order = 90, pageId = "legacy." .. name }
-      if not pageById[place.pageId] then
-        local title = type(BIT.ModuleDisplayName) == "function" and BIT.ModuleDisplayName(name) or (tab.title or name)
-        Reg.RegisterPage({
-          id = place.pageId,
-          groupId = place.groupId,
-          title = title,
-          literalTitle = true,
-          subtitle = tab.summary,
-          order = place.order,
-          moduleName = tab.plain and nil or name,
-          plain = tab.plain == true,
-          classBadge = name == "HunterRangeFinder" and "HUNTER" or nil,
-          legacyTabName = name,
-          isLegacy = true,
-        })
-      end
-    end
-  end
-end
-
 function Reg.GetGroups()
-  Reg.SyncLegacyPages()
   local out = {}
   for _, g in ipairs(groups) do
     local p = Reg.GetPagesForGroup(g.id)
@@ -266,15 +221,10 @@ function Reg.GetGroups()
 end
 
 function Reg.GetPagesForGroup(groupId)
-  Reg.SyncLegacyPages()
   local out = {}
   for _, p in ipairs(pages) do
     if p.groupId == groupId and clientAllowed(p.clientFilter) then
-      -- Hide superseded legacy page if a declarative page now owns the same legacyTabName.
-      local superseded = p.isLegacy and p.legacyTabName and legacyToPage[p.legacyTabName] ~= p.id
-      if not superseded then
-        out[#out + 1] = p
-      end
+      out[#out + 1] = p
     end
   end
   table.sort(out, function(a, b) return (a.order or 999) < (b.order or 999) end)
@@ -282,7 +232,6 @@ function Reg.GetPagesForGroup(groupId)
 end
 
 function Reg.GetAllPages()
-  Reg.SyncLegacyPages()
   local out = {}
   for _, g in ipairs(groups) do
     for _, p in ipairs(Reg.GetPagesForGroup(g.id)) do
@@ -293,7 +242,6 @@ function Reg.GetAllPages()
 end
 
 function Reg.GetPage(pageId)
-  Reg.SyncLegacyPages()
   return pageById[pageId]
 end
 
@@ -340,7 +288,6 @@ function Reg.GetAllOptions()
 end
 
 function Reg.ResolvePageId(token)
-  Reg.SyncLegacyPages()
   if type(token) ~= "string" or token == "" then return nil end
   if pageById[token] and clientAllowed(pageById[token].clientFilter) then return token end
   if legacyToPage[token] then
@@ -458,7 +405,6 @@ local function matchScore(tokens, labelFold, rawLabelFold, extraFold, tipFold)
 end
 
 function Reg.Search(rawQuery)
-  Reg.SyncLegacyPages()
   local folded = foldText(rawQuery)
   if folded == "" then return {}, 0 end
   local tokens = {}
@@ -473,80 +419,56 @@ function Reg.Search(rawQuery)
     local pTitle = page.literalTitle and (page.title or "") or BIT.L(page.title or "")
     local pRawTitle = page.title or ""
 
-    if page.isLegacy then
-      local pSub = page.subtitle and BIT.L(page.subtitle) or ""
-      local s = matchScore(tokens, foldText(pTitle), foldText(pRawTitle),
-        foldText((page.legacyTabName or "") .. " " .. gTitle), foldText(pSub .. " " .. (page.subtitle or "")))
-      if s > 0 then
-        matches[#matches + 1] = {
-          score = s,
-          page = page,
-          group = group,
-          section = nil,
-          option = {
-            id = "legacy." .. page.id,
-            pageId = page.id,
-            type = "custom",
-            label = pTitle,
-            literal = true,
-            tooltip = page.subtitle,
-            moduleName = page.moduleName,
-          },
-          orderKey = pi * 10000,
-        }
+    local secs = Reg.GetSections(page.id)
+    for si, sec in ipairs(secs) do
+      local secHidden = false
+      if type(sec.hidden) == "function" then
+        local okH, h = pcall(sec.hidden)
+        if okH and h then secHidden = true end
       end
-    else
-      local secs = Reg.GetSections(page.id)
-      for si, sec in ipairs(secs) do
-        local secHidden = false
-        if type(sec.hidden) == "function" then
-          local okH, h = pcall(sec.hidden)
-          if okH and h then secHidden = true end
-        end
-        if not secHidden then
-          local sTitle = sec.literalTitle and (sec.title or "") or BIT.L(sec.title or "")
-          local secKw = type(sec.keywords) == "table" and table.concat(sec.keywords, " ") or ""
-          local opts = Reg.GetSectionOptions(page.id, sec.id)
-          for oi, opt in ipairs(opts) do
-            if opt.type ~= "note" and not isOptionHidden(opt) then
-              local lbl = resolveLabel(opt)
-              local rawLbl = type(opt.label) == "string" and opt.label or ""
-              local _, tipBody = resolveTooltip(opt)
-              local rawTip = type(opt.tooltip) == "string" and opt.tooltip or ""
-              local kwParts = { opt.id or "", secKw, sTitle, sec.title or "", pTitle, pRawTitle, gTitle }
-              if type(opt.keywords) == "table" then
-                for k = 1, #opt.keywords do kwParts[#kwParts + 1] = opt.keywords[k] end
-              end
-              -- Index dropdown option labels too so users can search e.g. "Per cost", "Rainbow", "Blizzard proc".
-              if opt.type == "dropdown" then
-                local list = resolveOptionsList(opt)
-                if type(list) == "table" and list.kind ~= "texture" and list.kind ~= "color" then
-                  for k = 1, #list do
-                    local e = list[k]
-                    if type(e) == "table" and type(e.label) == "string" and not e.header then
-                      kwParts[#kwParts + 1] = e.label
-                      if not e.literal then kwParts[#kwParts + 1] = BIT.L(e.label) end
-                    end
+      if not secHidden then
+        local sTitle = sec.literalTitle and (sec.title or "") or BIT.L(sec.title or "")
+        local secKw = type(sec.keywords) == "table" and table.concat(sec.keywords, " ") or ""
+        local opts = Reg.GetSectionOptions(page.id, sec.id)
+        for oi, opt in ipairs(opts) do
+          if opt.type ~= "note" and not isOptionHidden(opt) then
+            local lbl = resolveLabel(opt)
+            local rawLbl = type(opt.label) == "string" and opt.label or ""
+            local _, tipBody = resolveTooltip(opt)
+            local rawTip = type(opt.tooltip) == "string" and opt.tooltip or ""
+            local kwParts = { opt.id or "", secKw, sTitle, sec.title or "", pTitle, pRawTitle, gTitle }
+            if type(opt.keywords) == "table" then
+              for k = 1, #opt.keywords do kwParts[#kwParts + 1] = opt.keywords[k] end
+            end
+            -- Index dropdown option labels too so users can search e.g. "Per cost", "Rainbow", "Blizzard proc".
+            if opt.type == "dropdown" then
+              local list = resolveOptionsList(opt)
+              if type(list) == "table" and list.kind ~= "texture" and list.kind ~= "color" then
+                for k = 1, #list do
+                  local e = list[k]
+                  if type(e) == "table" and type(e.label) == "string" and not e.header then
+                    kwParts[#kwParts + 1] = e.label
+                    if not e.literal then kwParts[#kwParts + 1] = BIT.L(e.label) end
                   end
                 end
               end
-              local score = matchScore(
-                tokens,
-                foldText(lbl),
-                foldText(rawLbl),
-                foldText(table.concat(kwParts, " ")),
-                foldText((tipBody or "") .. " " .. rawTip)
-              )
-              if score > 0 then
-                matches[#matches + 1] = {
-                  score = score,
-                  page = page,
-                  group = group,
-                  section = sec,
-                  option = opt,
-                  orderKey = pi * 100000 + si * 1000 + oi,
-                }
-              end
+            end
+            local score = matchScore(
+              tokens,
+              foldText(lbl),
+              foldText(rawLbl),
+              foldText(table.concat(kwParts, " ")),
+              foldText((tipBody or "") .. " " .. rawTip)
+            )
+            if score > 0 then
+              matches[#matches + 1] = {
+                score = score,
+                page = page,
+                group = group,
+                section = sec,
+                option = opt,
+                orderKey = pi * 100000 + si * 1000 + oi,
+              }
             end
           end
         end

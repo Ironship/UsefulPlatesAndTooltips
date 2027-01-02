@@ -73,8 +73,6 @@ local activeSearch = ""
 local groupCollapsed = {}
 local sidebarItems = {}
 local previewCache = {}
-local legacyHosts = {}
-local activeLegacyHost
 local activePreview
 local selectPage
 
@@ -246,73 +244,10 @@ function BIT.SyncModuleSwitch(name, on)
     if window.refreshSidebar then window.refreshSidebar() end
     local page = currentPageId and Reg.GetPage(currentPageId) or nil
     if page and page.moduleName == name then
-      -- Rebuild legacy host if live/off changed, or re-render declarative page.
-      if page.isLegacy then
-        local host = legacyHosts[name]
-        if host then host:Hide(); legacyHosts[name] = nil end
-      end
       if activeSearch == "" then selectPage(currentPageId, true) end
     end
     if window.refreshHeader then window.refreshHeader() end
   end
-end
-
----------------------------------------------------------------------------------------------
--- Legacy Compatibility Adapter (temporary during Phase 2-3 incremental migration)
----------------------------------------------------------------------------------------------
-
-local function mountLegacyPage(page, parent)
-  local name = page.legacyTabName
-  local tab = BIT.tabs[name] or {}
-  local wantLive = (tab.plain or Reg.IsModuleReady(name)) and type(tab.build) == "function"
-  local host = legacyHosts[name]
-  if host and host.builtLive == wantLive then
-    host:SetParent(parent)
-    host:ClearAllPoints()
-    host:SetAllPoints(parent)
-    host:Show()
-    return host
-  end
-  if host then host:Hide() end
-  host = CreateFrame("Frame", nil, parent)
-  host:SetAllPoints(parent)
-  host.builtLive = wantLive
-
-  local col = UI.ScrollColumn(host)
-  col:SetAllPoints(host)
-  local content = col.content
-  if wantLive then
-    content:SetHeight(tab.height or 560)
-    local ok, err = pcall(tab.build, content)
-    if not ok and BIT.Say then
-      BIT.Say("the " .. name .. " settings could not be built: " .. tostring(err))
-    end
-    col:Fit(math.max(tab.height or 560, content:GetHeight() or 560))
-  else
-    local note = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    note:SetPoint("TOPLEFT", 12, -12)
-    note:SetPoint("RIGHT", -12, 0)
-    note:SetJustifyH("LEFT")
-    if tab.usesStyle then
-      note:SetText((tab.summary and (BIT.L(tab.summary) .. "\n\n") or "")
-        .. BIT.L("Its settings are here while it runs; its appearance and a sample preview are below"
-        .. " -- they need no module runtime. Tick Enable to open the settings before the next reload."))
-      local app = BIT.UI.Appearance(content, name, tab.capabilities, nil, tab.legacy)
-      local function fitOff()
-        local top = math.max(74, (note:GetStringHeight() or 54) + 20)
-        app:SetPoint("TOPLEFT", 12, -top)
-        col:Fit(top + (app:GetHeight() or 240) + 16)
-      end
-      app.onLayout = fitOff
-      fitOff()
-    else
-      note:SetText((tab.summary and (BIT.L(tab.summary) .. "\n\n") or "")
-        .. BIT.L("This module is switched off. Tick Enable above to open its settings and live preview before the next reload."))
-      col:Fit(math.max(120, (note:GetStringHeight() or 54) + 32))
-    end
-  end
-  legacyHosts[name] = host
-  return host
 end
 
 ---------------------------------------------------------------------------------------------
@@ -917,11 +852,6 @@ local function createWindow()
   contentScroll:SetAllPoints(contentHolder)
   window.contentScroll = contentScroll
 
-  local legacyLayer = CreateFrame("Frame", nil, workspace)
-  legacyLayer:SetAllPoints(workspace)
-  legacyLayer:Hide()
-  window.legacyLayer = legacyLayer
-
   local renderer
   local function jumpToOption(opt)
     if not opt or not opt.pageId then return end
@@ -1143,8 +1073,6 @@ local function createWindow()
 
     if searching then
       hideActivePreview()
-      if activeLegacyHost then activeLegacyHost:Hide(); activeLegacyHost = nil end
-      legacyLayer:Hide()
       contentHolder:Show()
       contentHolder:ClearAllPoints()
       contentHolder:SetAllPoints(workspace)
@@ -1154,21 +1082,6 @@ local function createWindow()
     end
 
     if not page then return end
-
-    -- Temporary legacy adapter path for not-yet-migrated modules
-    if page.isLegacy then
-      hideActivePreview()
-      renderer:Clear()
-      contentHolder:Hide()
-      legacyLayer:Show()
-      if activeLegacyHost then activeLegacyHost:Hide() end
-      activeLegacyHost = mountLegacyPage(page, legacyLayer)
-      refreshHeader()
-      return
-    end
-
-    if activeLegacyHost then activeLegacyHost:Hide(); activeLegacyHost = nil end
-    legacyLayer:Hide()
     contentHolder:Show()
 
     local canPreview = isPreviewEnabled() and type(page.previewBuilder) == "function"
@@ -1290,7 +1203,7 @@ local function createWindow()
       { id = "top",     frames = topFrames },
       { id = "sidebar", frame = sidebar },
       { id = "preview", frame = previewDock },
-      { id = "content", frames = { pageHeader, contentHolder, legacyLayer } },
+      { id = "content", frames = { pageHeader, contentHolder } },
     })
 
     local hint = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
