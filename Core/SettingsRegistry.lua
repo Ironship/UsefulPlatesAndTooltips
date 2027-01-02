@@ -448,7 +448,12 @@ function Reg.Search(rawQuery)
                   local e = list[k]
                   if type(e) == "table" and type(e.label) == "string" and not e.header then
                     kwParts[#kwParts + 1] = e.label
-                    if not e.literal then kwParts[#kwParts + 1] = BIT.L(e.label) end
+                    if type(opt.labelOf) == "function" then
+                      local okL, txt = pcall(opt.labelOf, e)
+                      if okL and type(txt) == "string" then kwParts[#kwParts + 1] = txt end
+                    elseif not e.literal then
+                      kwParts[#kwParts + 1] = BIT.L(e.label)
+                    end
                   end
                 end
               end
