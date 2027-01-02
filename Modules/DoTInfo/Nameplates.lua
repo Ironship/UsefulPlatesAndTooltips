@@ -487,6 +487,16 @@ local function currentTargetPlate()
     return (ok and not isSecret(plate) and type(plate) == "table") and plate or nil
 end
 
+-- A DoT landed: moving fills speed up and particles, where they are switched on, burst.
+local function stirPlateFX(w)
+    if w.scrollFx and w.scrollFx.enabled then
+        w.scrollFx:AddEnergy(0.7)
+    end
+    if w.particlesFx and w.particlesFx.enabled then
+        w.particlesFx:Burst(5, 0.95)
+    end
+end
+
 function ns.flashPlate(w, r, g, b)
     if not BIT.BarFX or not w or not w.clip or not w.span then return end
     local layer = w.cueLayer or w.clip
@@ -519,12 +529,7 @@ function ns.flashPlate(w, r, g, b)
             pendingMarkerReveals[w] = true
         end
     end
-    if w.scrollFx and w.scrollFx.enabled then
-        w.scrollFx:AddEnergy(0.7)
-    end
-    if w.particlesFx and w.particlesFx.enabled then
-        w.particlesFx:Burst(5, 0.95)
-    end
+    stirPlateFX(w)
 end
 
 -- Lightweight BarFX on enemy nameplates (target plate always wins a slot).
@@ -833,8 +838,11 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
         local curScale = w.animScale
         w._lastTotal = showMarker and (total or 0) or 0
         w._lastScale = showMarker and curScale or nil
-        if showMarker and isTarget and BIT.BarFX and db.flashOnApply ~= false and total and total > 0
-            and (prevTotal <= 0 or (prevScale == curScale and total > prevTotal + 1.5)) then
+        local landed = showMarker and isTarget and BIT.BarFX and total and total > 0
+            and (prevTotal <= 0 or (prevScale == curScale and total > prevTotal + 1.5))
+        if landed and db.plateFlash ~= true then
+            stirPlateFX(w)
+        elseif landed then
             local fr, fg, fb = 1, 1, 1
             if db.plateDotColors == "single" then
                 fr, fg, fb = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
@@ -951,6 +959,10 @@ local function widgetsFor(plate, healthBar, hangOn)
     return createWidgets(plate, healthBar)
 end
 
+-- The options window's mock nameplate: { plate, healthBar } plus its preview state ({ health, dots } in % of
+-- max health), or nil. Drawn by the same code as real plates, with plain numbers.
+local previewPlate, previewState
+
 local function updatePlate(unit, plate, db)
     local w0 = widgetsByPlate[plate]
     -- A plate with no DoT is the common case: it hides at once, before the death check below.
@@ -1013,10 +1025,6 @@ function ns.nameplateDamageBase(plate, bar)
     local w = widgetsByPlate[plate]
     return w and w.healthBar == bar and w.displayDamage or 0
 end
-
--- The options window's mock nameplate: { plate, healthBar } plus its preview state ({ health, dots } in % of
--- max health), or nil. Drawn by the same code as real plates, with plain numbers.
-local previewPlate, previewState
 
 function ns.setPlatePreview(host, state)
     local old = previewPlate

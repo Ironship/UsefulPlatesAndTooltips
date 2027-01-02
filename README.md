@@ -149,7 +149,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art** (with crisp wh
 
 *   `/upt` (or `/usefulplates`) — Toggle the settings window
 *   `/upt art 2d | pixel | classic` — Switch icon & HUD art style live
-*   `/upt preset` — Switch global style preset (`minimal`, `classic`, `juicy`)
+*   `/upt preset` — Switch global style preset (`minimal`, `classic`, `juicy`); `/upt preset undo` brings your previous settings back
 *   `/upt profile` — Open Profiles or switch profiles (`list`, `char`, `default`, `use <name>`)
 *   `/upt frame` / `/upt pick` — Inspect or interactively pick custom unit/plate frames
 *   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` · `/upt icehud` — Jump directly to module tabs

@@ -1825,16 +1825,10 @@ local function migrateSettings(s)
         if s.heightPercent == 45 then s.heightPercent = 100 end
         s.heightDefaultVersion = 1
     end
-    -- The incoming-heal number is on by default; saved values from when it was off follow once.
-    if s.textDefaultVersion ~= 1 then
-        s.showText = true
-        s.textDefaultVersion = 1
-    end
-    -- "Show overheal outside the bar" is off by default; saved values from when it was on follow once.
-    if s.overhealDefaultVersion ~= 2 then
-        if s.overheal == true then s.overheal = false end
-        s.overhealDefaultVersion = 2
-    end
+    -- Later changes of defaults (incoming-heal number on, overheal outside the bar off) are for new profiles only:
+    -- an existing profile keeps what it has. The stamps tell that it has been dealt with.
+    s.textDefaultVersion = 1
+    s.overhealDefaultVersion = 2
     if BIT.Clamp then
         local bounds = {
             hotHorizon = { 1, 15 }, fillOpacity = { 0, 100 }, heightPercent = { 15, 100 },

@@ -8,9 +8,12 @@
 --     Weakened Soul).
 --   * Non-destructive: applying a preset updates visual/animation keys only — never disables modules,
 --     never wipes learned tick/damage history, never moves custom picked frames.
---   * Appears once on fresh installs AND once for existing users (presetPickerVersion = 1, stored
---     account-wide in BIT.GlobalDB()), deferred out of combat if needed. Always reopenable via
---     /upt preset or the /upt header / Profiles page.
+--   * Reversible: the settings a preset overwrites are backed up in the profile first, and the
+--     picker's "Restore my previous settings" button or /upt preset undo puts them back.
+--   * Appears by itself once on fresh installs only (presetPickerPending / presetPickerVersion,
+--     stored account-wide in BIT.GlobalDB()), deferred out of combat if needed. Existing users
+--     get one chat line instead: their look is theirs. Always reopenable via /upt preset or the
+--     /upt header / Profiles page.
 
 local ADDON, BIT = ...
 if not BIT then return end
@@ -55,6 +58,7 @@ Presets.DEFS = {
                 particlesFx = false, wavyFront = false,
                 showSkull = true, skullIcon = "skull", skullSize = 48, skullPulse = false,
                 plateIcon = "skull", nameplateMode = "markerIcon", showLabel = false, refreshCue = true,
+                plateFlash = false,
             },
             CastPrediction = {
                 fillColor = "school", fillOpacity = 45, castTexture = "flat", channelTexture = "flat",
@@ -126,6 +130,7 @@ Presets.DEFS = {
                 scrollStripes = true, particlesFx = false, wavyFront = false,
                 showSkull = true, skullIcon = "skull2d", skullSize = 72, skullPulse = true,
                 plateIcon = "skull2d", nameplateMode = "markerIcon", showLabel = false, refreshCue = true,
+                plateFlash = false,
             },
             CastPrediction = {
                 fillColor = "school", fillOpacity = 70, castTexture = "bevel", channelTexture = "dash_v",
@@ -204,6 +209,7 @@ Presets.DEFS = {
                 scrollStripes = false, particlesFx = true, wavyFront = false,
                 showSkull = true, skullIcon = "skull2d", skullSize = 72, skullPulse = true,
                 plateIcon = "skull2d", nameplateMode = "markerIcon", showLabel = false, refreshCue = true,
+                plateFlash = true,
             },
             CastPrediction = {
                 fillColor = "school", fillOpacity = 75, castTexture = "fx_flames", channelTexture = "fx_caustics",
@@ -259,7 +265,12 @@ function Presets.Get()
     return "classic"
 end
 
+-- The name of a preset, or of the look in use: "Custom" when the profile never took a preset.
 function Presets.Label(id)
+    if id == nil then
+        local db = type(BIT.DB) == "function" and BIT.DB() or nil
+        if type(db) == "table" and not Presets.DEFS[db.globalPreset or ""] then return BIT.L("Custom") end
+    end
     local def = Presets.DEFS[id or Presets.Get()]
     return BIT.L(def and def.label or "Classic")
 end
@@ -385,6 +396,110 @@ local function stampMigrationRevs(modName, store)
     end
 end
 
+---------------------------------------------------------------------------------------------
+-- Backup of the settings a preset overwrites (db.presetBackup, per profile)
+---------------------------------------------------------------------------------------------
+
+local presetKeys -- [module] = { [key] = true }: every setting any of the presets writes
+local function keysOfPresets()
+    if presetKeys then return presetKeys end
+    presetKeys = { CastPrediction = { killIcon = true } } -- not in any preset, but swapped along with the art style
+    for _, def in pairs(Presets.DEFS) do
+        for modName, values in pairs(def.modules) do
+            presetKeys[modName] = presetKeys[modName] or {}
+            for k in pairs(values) do presetKeys[modName][k] = true end
+        end
+    end
+    return presetKeys
+end
+
+local function captureLook(db)
+    local snap = { modules = {}, artStyle = db.artStyle, globalPreset = db.globalPreset }
+    for modName, keys in pairs(keysOfPresets()) do
+        if moduleAvailable(modName) then
+            local store, values = storeForModule(modName), {}
+            for k in pairs(keys) do values[k] = BIT.DeepCopy(store[k]) end
+            snap.modules[modName] = values
+        end
+    end
+    local a = type(db.appearance) == "table" and db.appearance or {}
+    if type(a.global) == "table" then snap.reducedMotion = a.global.reducedMotion end
+    if type(a.modules) == "table" then snap.hunterStyle = BIT.DeepCopy(a.modules.HunterRangeFinder) end
+    return snap
+end
+
+local function sameValue(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not sameValue(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+-- Trying one preset after the other keeps the backup of the look the user had before the first of them; only a look
+-- changed by hand since the last preset is backed up anew.
+local function backupLook(db)
+    local now = captureLook(db)
+    if type(db.presetBackup) == "table" and sameValue(now, db.presetApplied) then return end
+    db.presetBackup = now
+end
+
+local function restoreModules(snap)
+    for modName, values in pairs(snap.modules) do
+        local keys = keysOfPresets()[modName]
+        if keys and type(values) == "table" and moduleAvailable(modName) then
+            local store = storeForModule(modName)
+            for k in pairs(keys) do
+                -- A setting that had no value yet: only a module that is not running can do without one.
+                if values[k] ~= nil or not isRunning(modName) then store[k] = BIT.DeepCopy(values[k]) end
+            end
+        end
+    end
+end
+
+local function notifyChanged(id)
+    refreshRunningModules()
+    for i = 1, #listeners do pcall(listeners[i], id) end
+    if BIT.RefreshSettingsChrome then pcall(BIT.RefreshSettingsChrome) end
+end
+
+function Presets.CanRestore()
+    local db = type(BIT.DB) == "function" and BIT.DB() or nil
+    local snap = type(db) == "table" and db.presetBackup or nil
+    return type(snap) == "table" and type(snap.modules) == "table"
+end
+
+-- Puts back what the last preset overwrote. Settings no preset touches are left as they are now.
+function Presets.Restore()
+    if not Presets.CanRestore() then
+        if BIT.Say then BIT.Say(BIT.L("There are no settings from before a preset to restore.")) end
+        return false
+    end
+    local db = BIT.DB()
+    local snap = db.presetBackup
+    db.presetBackup, db.presetApplied = nil, nil
+    db.globalPreset = snap.globalPreset
+    restoreModules(snap)
+    if BIT.Art and type(BIT.Art.Set) == "function" then
+        db.artStyle = snap.artStyle
+        pcall(BIT.Art.Set, BIT.Art.Get())
+        db.artStyle = snap.artStyle
+        restoreModules(snap) -- the art style's listeners swap the modules' kill icons
+    end
+    if BIT.Style and type(BIT.Style.Set) == "function" then
+        local a = type(db.appearance) == "table" and db.appearance or nil
+        if a and type(a.modules) == "table" then a.modules.HunterRangeFinder = BIT.DeepCopy(snap.hunterStyle) end
+        local motion = snap.reducedMotion
+        if motion == nil then motion = BIT.Style.Defaults.reducedMotion end
+        pcall(BIT.Style.Set, "*", "reducedMotion", motion) -- tells every module to read its style again
+        if snap.reducedMotion == nil and type(db.appearance) == "table" and type(db.appearance.global) == "table" then
+            db.appearance.global.reducedMotion = nil
+        end
+    end
+    notifyChanged(snap.globalPreset or "classic")
+    if BIT.Say then BIT.Say(BIT.L("Your settings from before the preset are back.")) end
+    return true
+end
+
 -- Applies a global preset live across all modules, updating module visual keys FIRST,
 -- then art style, appearance motion, running overlays, and open settings UI.
 function Presets.Apply(id, opts)
@@ -393,11 +508,11 @@ function Presets.Apply(id, opts)
     opts = opts or {}
 
     local db = type(BIT.DB) == "function" and BIT.DB() or nil
+    Presets.MarkSeen()
     if type(db) == "table" then
+        backupLook(db)
         db.globalPreset = id
     end
-    local gdb = type(BIT.GlobalDB) == "function" and BIT.GlobalDB() or nil
-    if type(gdb) == "table" then gdb.presetPickerVersion = PICKER_VERSION end
 
     -- Write per-module settings BEFORE Art.Set / Style.Set so their subscribers read the new preset values.
     for modName, values in pairs(def.modules) do
@@ -432,18 +547,25 @@ function Presets.Apply(id, opts)
         end
     end
 
-    refreshRunningModules()
-    for i = 1, #listeners do pcall(listeners[i], id) end
-    if BIT.RefreshSettingsChrome then pcall(BIT.RefreshSettingsChrome) end
+    notifyChanged(id)
+    if type(db) == "table" then db.presetApplied = captureLook(db) end
     if not opts.silent and BIT.Say then
-        BIT.Say(string.format(BIT.L("Applied global preset: %s."), BIT.L(def.label)))
+        BIT.Say(string.format(BIT.L("Applied global preset: %s."), BIT.L(def.label)) .. " "
+            .. BIT.L("/upt preset undo brings your previous settings back."))
     end
     return true
 end
 
 function Presets.MarkSeen()
     local gdb = type(BIT.GlobalDB) == "function" and BIT.GlobalDB() or nil
-    if type(gdb) == "table" then gdb.presetPickerVersion = PICKER_VERSION end
+    if type(gdb) ~= "table" then return end
+    if gdb.presetPickerPending then
+        gdb.presetPickerPending = nil
+        -- A new profile starts with the Classic look: name it so when the picker is closed without a choice.
+        local db = type(BIT.DB) == "function" and BIT.DB() or nil
+        if type(db) == "table" and db.globalPreset == nil then db.globalPreset = "classic" end
+    end
+    gdb.presetPickerVersion = PICKER_VERSION
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1093,6 +1215,13 @@ local function createPicker()
     footerHint:SetPoint("BOTTOMLEFT", 18, 24)
     footerHint:SetText(BIT.L("Tip: You can still customize individual modules in /upt afterwards."))
 
+    local restoreBtn = UI.Button(f, BIT.L("Restore my previous settings"), 220, function()
+        Presets.Restore()
+        f:Hide()
+    end)
+    restoreBtn:SetHeight(28)
+    restoreBtn:SetPoint("BOTTOMLEFT", 18, 16)
+
     -- Single picker preview tick (stops automatically when hidden)
     local previewTick = 0
     f:SetScript("OnUpdate", function(_, elapsed)
@@ -1109,6 +1238,9 @@ local function createPicker()
                 self:SetScale(math.min(1, (uw - 32) / W, (uh - 32) / H))
             end
         end
+        local canRestore = Presets.CanRestore()
+        restoreBtn:SetShown(canRestore)
+        footerHint:SetShown(not canRestore)
         for _, card in pairs(cards) do card:SetAnimationsRunning(true) end
         selectPreset(selectedId)
     end)
@@ -1153,7 +1285,7 @@ function Presets.OpenPicker(firstRun)
 end
 
 ---------------------------------------------------------------------------------------------
--- Slash command (/upt preset [minimal|classic|juicy]) & one-time auto-popup on login
+-- Slash command (/upt preset [minimal|classic|juicy|undo]) & one-time auto-popup of a new installation
 ---------------------------------------------------------------------------------------------
 
 if BIT.RegisterCommand then
@@ -1162,6 +1294,10 @@ if BIT.RegisterCommand then
         word = word and word:lower() or nil
         if word and Presets.DEFS[word] then
             Presets.Apply(word)
+            return
+        end
+        if word == "undo" or word == "restore" then
+            Presets.Restore()
             return
         end
         Presets.OpenPicker(false)
@@ -1182,6 +1318,12 @@ local function maybeShowFirstRunPicker()
     if type(gdb) ~= "table" then return end
     if gdb.presetPickerVersion == PICKER_VERSION then
         pendingAutoPopup = false
+        return
+    end
+    if not gdb.presetPickerPending then
+        -- An existing user has a look already: say that presets exist, never put a dialog in front of it.
+        Presets.MarkSeen()
+        if BIT.Say then BIT.Say(BIT.L("New: ready-made visual presets. Your settings are unchanged; /upt preset shows them.")) end
         return
     end
     if BIT.InCombat and BIT.InCombat() then

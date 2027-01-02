@@ -258,6 +258,7 @@ local DEFAULTS = {
     plateOutlineThickness = 1,
     plateOutlineColor = "gold",
     plateOutlineOpacity = 90,
+    plateFlash = false, -- brighten the nameplate marker when a DoT lands (Juicy; the target frame has flashOnApply)
     -- Party DoTs (Party.lua, DoesItDie PR #37 + #51)
     partyDots = true,
     partyDotColor = "green",
@@ -4273,6 +4274,8 @@ local function applyDefaults()
     db.showLine, db.showRemaining = nil, nil
     db.showFullLine, db.lineThickness, db.lineColor = nil, nil, nil
     db.preview, db.previewPercent, db.previewOffInCombat = nil, nil, nil
+    -- The nameplate flash became a setting of its own: a profile with the Juicy preset keeps it.
+    if db.plateFlash == nil and BIT.Presets and BIT.Presets.Get() == "juicy" then db.plateFlash = true end
     for key, value in pairs(DEFAULTS) do
         if db[key] == nil then db[key] = value end
     end
@@ -4318,18 +4321,9 @@ local function applyDefaults()
         db.nativeStacks = true
         db.defaultsRev = 3
     end
-    -- Hide overkill damage is on by default; saved values from when it was off follow once.
-    if (db.defaultsRev or 0) < 4 then
-        if db.hideOverkill == false then db.hideOverkill = true end
-        db.defaultsRev = 4
-    end
-    -- Weapon-hit and execute/finisher kill icons default to off (less clutter); party DoT sharing defaults to on.
-    if (db.defaultsRev or 0) < 5 then
-        if db.swingKill == true then db.swingKill = false end
-        if db.execShow == true then db.execShow = false end
-        if db.partyDots == false then db.partyDots = true end
-        db.defaultsRev = 5
-    end
+    -- Later changes of defaults (4: overkill hidden; 5: weapon-hit and execute icons off, party DoTs on) are for new
+    -- profiles only: an existing profile keeps what it has.
+    if (db.defaultsRev or 0) < 5 then db.defaultsRev = 5 end
 end
 
 -- Saved defaults only. Enable on a switched-off module calls this so the settings page

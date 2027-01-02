@@ -1856,18 +1856,9 @@ local function prepareShieldSettings()
     if settings.numberPosition == "right" then settings.numberPosition = "left" end
     settings.defaultsRev = 1
   end
-  -- Party and raid frames default to on (Blizzard's own compact absorb overlays are muted while enabled);
-  -- existing profiles that inherited the earlier off default follow once.
-  if (settings.defaultsRev or 0) < 4 then
-    if settings.party == false then settings.party = true end
-    if settings.raid == false then settings.raid = true end
-    settings.defaultsRev = 4
-  end
-  -- Center the absorb number by default so it does not overlap TargetFrame's left-aligned health %.
-  if (settings.defaultsRev or 0) < 5 then
-    if settings.numberPosition == "left" then settings.numberPosition = "center" end
-    settings.defaultsRev = 5
-  end
+  -- Later changes of defaults (4: party and raid frames on; 5: number in the centre) are for new profiles only:
+  -- an existing profile keeps what it has.
+  if (settings.defaultsRev or 0) < 5 then settings.defaultsRev = 5 end
   settings.overlayAlpha = clampAlpha(tonumber(settings.overlayAlpha))
   local nsNum = tonumber(settings.numberSize)
   settings.numberSize = (nsNum and nsNum == nsNum and nsNum > -math.huge and nsNum < math.huge)
