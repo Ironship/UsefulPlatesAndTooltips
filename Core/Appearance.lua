@@ -948,7 +948,8 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
       end
     end
   end
-  scopeButton = BIT.UI.Button(advanced, BIT.L("Editing: this module"), 300, function()
+  scopeButton = BIT.UI.Button(advanced, BIT.L(moduleName == "*" and "Editing: all modules" or "Editing: this module"), 300, function()
+    if moduleName == "*" then return end
     scopeIsGlobal = not scopeIsGlobal
     scopeButton:SetText(BIT.L(scopeIsGlobal and "Editing: all modules" or "Editing: this module"))
     if controls.reset then
@@ -957,6 +958,10 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     end
     refreshPanel()
   end)
+  if moduleName == "*" then
+    scopeIsGlobal = true
+    if type(scopeButton.SetEnabled) == "function" then scopeButton:SetEnabled(false) end
+  end
   scopeButton:SetPoint("TOPLEFT", ax, ay)
   ay = ay - 32
   controls.scope = scopeButton
@@ -1212,7 +1217,7 @@ function BIT.UI.Appearance(parent, moduleName, capabilities, refresh, legacy)
     resetButton:SetWidth(width - presetButton:GetWidth() - 34)
     y = y - 34
   end
-  setResetText(resetButton, "Reset this module's appearance")
+  setResetText(resetButton, moduleName == "*" and "Reset shared appearance (all modules)" or "Reset this module's appearance")
   controls.preset, controls.reset = presetButton, resetButton
 
   local resetHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

@@ -204,9 +204,15 @@ local detectedLongRange = false
 local detectedAutoMax = nil
 local function detectLongRange()
     detectedLongRange, detectedAutoMax = false, nil
-    if type(GetSpellInfo) ~= "function" then return end
-    local ok, name, rank, icon, castTime, minRange, maxRange = pcall(GetSpellInfo, 75)
-    if not ok or isSecret(maxRange) then return end
+    local maxRange
+    if type(GetSpellInfo) == "function" then
+        local ok, _, _, _, _, _, mr = pcall(GetSpellInfo, 75)
+        if ok and not isSecret(mr) then maxRange = mr end
+    elseif type(C_Spell) == "table" and type(C_Spell.GetSpellInfo) == "function" then
+        local ok, info = pcall(C_Spell.GetSpellInfo, 75)
+        local mr = ok and type(info) == "table" and info.maxRange or nil
+        if not isSecret(mr) then maxRange = mr end
+    end
     if type(maxRange) == "number" and maxRange > 0 then
         detectedAutoMax = maxRange
         -- A conclusive answer syncs the switch both ways (taking Hawk Eye
@@ -752,7 +758,7 @@ end
 ----------------------------------------------------------------------------------------------
 
 local CAPABILITIES = {
-    roles = { "distanceNear", "distanceMid", "distanceFar", "good", "bad", "unknown", "muted", "text" },
+    roles = { "distanceNear", "distanceMid", "distanceFar", "good", "bad", "text" },
     shapes = { "segments", "bar", "dots" },
     font = true, geometry = true, border = true, scale = true, opacity = true,
     width = 470, -- fits inside the right ScrollColumn without clipping under the scrollbar

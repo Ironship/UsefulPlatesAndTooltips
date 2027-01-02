@@ -27,7 +27,7 @@ end
 
 local function previewIsShards()
   if previewState.mode ~= nil then return previewState.mode == "shards" end
-  return isWarlock() or (Addon.db and Addon.db.shardDiamonds == true)
+  return isWarlock()
 end
 
 local function previewOffsetKey()
@@ -80,14 +80,14 @@ local function applySetting(key, value, quiet)
     if not quiet then Addon.PlaySoundKey(value) end
   elseif key == "dots" then
     db.dots = value
-    previewState.mode = "combo"
+    if not quiet then previewState.mode = "combo" end
     if Addon.RefreshDots then Addon.RefreshDots() end
   elseif key == "shards" then
     db.shards = value
-    previewState.mode = "shards"
+    if not quiet then previewState.mode = "shards" end
   elseif key == "shardDiamonds" then
     db.shardDiamonds = value
-    previewState.mode = "shards"
+    if not quiet then previewState.mode = "shards" end
     Addon.RefreshMarks()
   elseif key == "animateMarks" then
     db.animateMarks = value
@@ -102,11 +102,11 @@ local function applySetting(key, value, quiet)
     if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "dotOffset" then
     db.dotOffset = clampNumber(value, -140, 80, -52)
-    previewState.mode = "combo"
+    if not quiet then previewState.mode = "combo" end
     if Addon.RefreshDots then Addon.RefreshDots() end
   elseif key == "shardOffset" then
     db.shardOffset = clampNumber(value, -140, 80, -52)
-    previewState.mode = "shards"
+    if not quiet then previewState.mode = "shards" end
     if Addon.RefreshShards then Addon.RefreshShards() end
   elseif key == "manaPercent" then
     db.manaPercent = value
@@ -627,7 +627,7 @@ if Reg then
       get = getK("combatOnly"), set = setK("combatOnly") },
     { id = "resourceding.sound", pageId = PID, sectionId = "sound", type = "dropdown", indent = 1,
       label = "Sound", options = soundList,
-      disabled = function() return modOff() or not (Addon.db.fullSound or Addon.db.shards) end,
+      disabled = function() return modOff() or not (Addon.db.fullSound or (isWarlock() and Addon.db.shards)) end,
       tooltip = "Audio cue played when your finisher resource fills or a Soul Shard arrives.",
       keywords = { "sound", "chime", "ding", "audio" },
       get = getK("sound"), set = setK("sound") },
@@ -739,7 +739,7 @@ if Reg then
     sectionId = "appearance",
     type = "custom",
     label = "ResourceDing Appearance Override",
-    tooltip = "Override dot and shard colors, font and opacity for ResourceDing without changing global settings.",
+    tooltip = "Override combo dot colors and opacity for ResourceDing without changing global settings. Shard gems keep their purple art style; overflow text uses the client's small font.",
     keywords = { "appearance", "color", "font", "opacity", "style" },
     buildCustom = function(holder, innerW, api)
       local editor = BIT.UI.Appearance(holder, "ResourceDing", {

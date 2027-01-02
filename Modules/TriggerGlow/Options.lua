@@ -309,7 +309,7 @@ if Reg then
       get = getK("dispelColor"), set = setK("dispelColor") },
     { id = "glow.killColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Lethal damage color",
       options = colorList, disabled = grpOff("kill"),
-      tooltip = "Tints the glow of a spell that would kill the target. On a spell that also has its own window (Execute) that spell's color is used.",
+      tooltip = "Tints the glow of a spell that would kill the target. Stacks with a spell's own window (such as Execute) in this kill color.",
       keywords = { "color", "lethal", "kill" }, get = getK("killColor"), set = setK("killColor") },
     { id = "glow.size", pageId = PID, sectionId = "glow_style", type = "slider", label = "Glow size",
       min = 100, max = 250, step = 5, suffix = "%",
@@ -361,6 +361,7 @@ if Reg then
     title = string.format(BIT.L("Lethal spells (%d)"), nTotalLethal),
     literalTitle = true,
     order = 4,
+    hidden = function() return not isForever() end,
     collapsible = true,
     collapsedByDefault = true,
     badge = function()
@@ -376,14 +377,27 @@ if Reg then
       local pClass = BIT.PlayerClass and BIT.PlayerClass() or nil
       local allKeys = {}
       for _, class in ipairs(ns.LETHAL_CLASSES or {}) do
-        for _, rec in ipairs(ns.LETHAL[class] or {}) do allKeys[#allKeys + 1] = rec.name end
+        if showAllLethalClasses or not pClass or class == pClass then
+          for _, rec in ipairs(ns.LETHAL[class] or {}) do allKeys[#allKeys + 1] = rec.name end
+        end
       end
+      local loInit = db().lethalOther
+      local other = {}
+      if type(loInit) == "table" then
+        for key in pairs(loInit) do
+          other[#other + 1] = key
+          allKeys[#allKeys + 1] = key
+        end
+      end
+      table.sort(other)
+      local function killDisabled() return not db().kill end
 
       out[#out + 1] = {
         id = "glow.lethal.showAllClasses",
         order = 1,
         type = "checkbox",
         label = "Show all classes",
+        disabled = killDisabled,
         tooltip = "Shows lethal spells for all 9 classes instead of filtering to your current character's class.",
         keywords = { "show all classes", "class filter", "lethal", "alts" },
         get = function() return showAllLethalClasses end,
@@ -398,6 +412,7 @@ if Reg then
         type = "button",
         label = "All spells on",
         buttonText = "Switch on",
+        disabled = killDisabled,
         tooltip = "Turns the lethal glow on for every spell listed here.",
         keywords = { "all spells on", "lethal" },
         onClick = function() setLethal(allKeys, true) end,
@@ -408,6 +423,7 @@ if Reg then
         type = "button",
         label = "All spells off",
         buttonText = "Switch off",
+        disabled = killDisabled,
         tooltip = "Turns the lethal glow off for every spell listed here.",
         keywords = { "all spells off", "lethal" },
         onClick = function() setLethal(allKeys, false) end,
@@ -427,6 +443,7 @@ if Reg then
               id = "glow.lethal.classToggle." .. class,
               order = idx,
               type = "button",
+              disabled = killDisabled,
               label = classLabel(class) .. string.format("  (%d)", #list),
               literal = true,
               buttonText = "All on / all off",
@@ -443,6 +460,7 @@ if Reg then
                 order = idx,
                 type = "checkbox",
                 indent = 1,
+                disabled = killDisabled,
                 label = shown,
                 literal = true,
                 getTooltip = function()
@@ -469,12 +487,6 @@ if Reg then
       end
 
       -- Runtime-discovered priced spells on the player's bars
-      local other = {}
-      local lo = db().lethalOther
-      if type(lo) == "table" then
-        for key in pairs(lo) do other[#other + 1] = key end
-      end
-      table.sort(other)
       if #other > 0 then
         idx = idx + 1
         out[#out + 1] = {
@@ -493,6 +505,7 @@ if Reg then
             order = idx,
             type = "checkbox",
             indent = 1,
+            disabled = killDisabled,
             label = lbl,
             literal = true,
             getTooltip = function()

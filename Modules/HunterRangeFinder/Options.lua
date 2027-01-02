@@ -401,8 +401,10 @@ if Reg then
     tooltip = "Customize dot/segment shapes, thickness, border, colors, font, scale and opacity for the Hunter rail.",
     keywords = { "appearance", "shape", "color", "font", "scale", "opacity" },
     buildCustom = function(holder, innerW, api)
-      local tabCaps = { hideSample = true, width = math.max(360, innerW - 4) }
+      local tabCaps = {}
       for k, v in pairs(CAPABILITIES) do tabCaps[k] = v end
+      tabCaps.hideSample = true
+      tabCaps.width = math.max(360, innerW - 4)
       local editor = BIT.UI.Appearance(holder, M.moduleName, tabCaps, refreshAll, hunterLegacy)
       editor:SetPoint("TOPLEFT", 0, 0)
       editor.onLayout = function()

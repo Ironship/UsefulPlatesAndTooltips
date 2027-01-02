@@ -312,7 +312,17 @@ if Reg then
     previewBuilder = buildPreview,
     resetLabel = "Reset section",
     onReset = function()
-      ns.ResetSettings()
+      local s, defs = db(), ns.DEFAULTS or {}
+      local barKeys = {
+        "button", "size", "position", "sidePosition", "skipUtilityBars",
+        "showDamage", "showDot", "showHeal", "showHot", "showMana", "showAbsorb",
+        "weapon", "reduction", "useHistory", "estimate", "talents",
+      }
+      for _, k in ipairs(barKeys) do
+        if defs[k] ~= nil then s[k] = defs[k] end
+      end
+      if ns.RecollectButtons then ns.RecollectButtons() end
+      if ns.Refresh then ns.Refresh() end
       updatePreview()
       say(L.OPT_RESET_DONE)
     end,
@@ -459,7 +469,11 @@ if Reg then
       { id = "ru",   label = "Русский",     localeKey = "LANG_RU" },
     },
     keywords = { "language", "locale", "sdi lang", "deutsch", "russian" },
-    get = getK("interfaceLang"), set = setK("interfaceLang"),
+    get = getK("interfaceLang"),
+    set = function(v)
+      setK("interfaceLang")(v)
+      if BIT.NotifyLanguageChanged then BIT.NotifyLanguageChanged() end
+    end,
   })
 
   -- Page 4.3: Tooltips -> Spell Tooltip Details (shares SpellDamageInfo DB!)

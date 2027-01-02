@@ -171,13 +171,13 @@ local function buildPreview(pane)
     panel = pane
     BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
-    local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 216)
+    local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 152)
     scene:SetPoint("TOP", pane, "TOP", 0, -10)
 
     local mock = BIT.UI.Preview.TargetFrame(scene, {
         name = "Murloc Raider", level = "12", health = preview.health, layerFrame = pane,
     })
-    mock.frame:SetPoint("TOP", scene, "TOP", 0, -6)
+    mock.frame:SetPoint("TOP", scene, "TOP", 0, -2)
     pane.host = mock.host
     pane.mockFrame = mock.frame
     pane.targetHealthBar = mock.healthBar
@@ -185,7 +185,7 @@ local function buildPreview(pane)
     pane.healthValue = mock.healthValue
 
     local plateMock = BIT.UI.Preview.Nameplate(scene, { name = "Murloc Raider", level = "12", health = preview.health })
-    plateMock.frame:SetPoint("BOTTOM", scene, "BOTTOM", 0, 10)
+    plateMock.frame:SetPoint("TOP", mock.frame, "BOTTOM", 0, 2)
     pane.mockPlate = plateMock.frame
     pane.plateHost = { plate = plateMock.frame, healthBar = plateMock.bar }
     pane.plateHealthBar = plateMock.bar
@@ -680,7 +680,7 @@ if Reg then
             local pClass = ns.Talents and ns.Talents.PlayerClass and ns.Talents.PlayerClass() or nil
             if not retail and ns.Talents and ns.Talents.LIST then
                 for i, entry in ipairs(ns.Talents.LIST) do
-                    local staticBaked = bakedIn and not entry.dotCount and not entry.spells and not entry.spellIds
+                    local staticBaked = bakedIn and not entry.dotCount and not entry.spells and not entry.spellIds and not entry.auraOnly
                     if entry.class == pClass and not staticBaked then
                         local e = entry
                         dyn[#dyn + 1] = {

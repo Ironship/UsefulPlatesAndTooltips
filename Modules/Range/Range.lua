@@ -739,8 +739,9 @@ end)
 
 -- After the setting changes: dim or restore every button now.
 function M.RefreshDimming()
+  if type(syncRange) == "function" then syncRange(true) end
   for button in pairs(seen) do dimIcon(button) end
-  refreshEuiDimming()
+  refreshEuiDimming(true)
 end
 
 ---------------------------------------------------------------------------------------------

@@ -46,7 +46,7 @@ end
 local function overhealOn() return value("overheal") == true end
 local function primaryHealOn()
     return value("player") ~= false or value("target") ~= false or value("focus") ~= false
-        or value("party") ~= false or value("nameplates") ~= false
+        or value("party") ~= false or value("raid") ~= false or value("nameplates") ~= false
 end
 local function hotParticlesOn()
     return primaryHealOn() and overTimeOn()
@@ -547,9 +547,9 @@ if Reg then
           disabled = function() return not overhealOn() end,
           tooltip = "How strongly the overheal past the bar's far end covers what is behind it.",
           keywords = { "overheal opacity" }, get = getKey("overOpacity"), set = setKey("overOpacity") },
-        { id = "heals.particlesFx", pageId = PID, sectionId = "visuals", type = "checkbox", label = "Heal-over-time particles",
-          disabled = function() return not hotParticlesOn() end,
-          tooltip = "Only while healing actually ticks on you: golden sparks for Holy heals over time, leaves for Nature ones, pluses for a bandage and motes while eating, with one burst as a heal over time lands. A heal still being cast and other healers' share never throw particles.",
+        { id = "heals.particlesFx", pageId = PID, sectionId = "visuals", type = "checkbox", label = "Heal particles",
+          disabled = function() return not primaryHealOn() end,
+          tooltip = "Emits golden sparks for Holy heals, leaves for Nature heals, pluses for bandages and motes while eating/drinking.",
           keywords = { "particles", "fx", "animation", "leaves", "sparks", "holy", "nature" },
           get = getKey("particlesFx"), set = setKey("particlesFx") },
     })

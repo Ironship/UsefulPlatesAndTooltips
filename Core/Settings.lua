@@ -1364,8 +1364,13 @@ function BIT.RefreshSettingsChrome()
   if type(window.refreshSidebar) == "function" then window.refreshSidebar() end
   if type(window.refreshHeader) == "function" and activeSearch == "" then window.refreshHeader() end
   if window.renderer and window:IsShown() then window.renderer:RefreshValues() end
-  if BIT._refreshProfilesPage then BIT._refreshProfilesPage() end
   if BIT._refreshOverviewPage then BIT._refreshOverviewPage() end
+end
+
+function BIT.NotifyLanguageChanged()
+  if not window then return end
+  if window.languageButton then window.languageButton:Hide() end
+  if window.languageReload then window.languageReload:Show() end
 end
 
 function BIT.RelayoutSettings()

@@ -536,6 +536,15 @@ if Reg then
         if l then l.kind = "texture" end
         return l
     end
+    local function listPlateFills()
+        local src = listFills() or {}
+        local out = { kind = "texture" }
+        for i = 1, #src do
+            local e = src[i]
+            if not e.gradient then out[#out + 1] = e end
+        end
+        return out
+    end
     local function listOf(field) return function() return ns.lists and ns.lists[field] or {} end end
 
     -- Predicates (inverted for `disabled = ...`)
@@ -548,7 +557,7 @@ if Reg then
     local function outlineOff() return targetOff() or db().outlineStyle == "none" end
     local function killOff() return not db().showSkull end
     local function execOff() return not db().execShow end
-    local function execPlatesOff() return not (db().execShow and db().execPlates) end
+    local function execPlatesOff() return not (db().execShow and db().execPlates and db().nameplateMode ~= "off") end
     local function platesOff()
         local s = db()
         return not (s.showMarkers and (s.nameplateMode ~= "off" or s.focusMode ~= "off"))
@@ -834,7 +843,7 @@ if Reg then
           tooltip = "By effect type: green poisons, purple curses/shadow damage and red bleeds. Rainbow: a separate color per spell.",
           keywords = { "nameplate", "colors", "rainbow" }, get = getK("plateDotColors"), set = setK("plateDotColors") },
         { id = "dotinfo.plateFillTexture", pageId = PID, sectionId = "nameplates", type = "dropdown", label = "Fill style",
-          disabled = platesOff, options = listFills, keywords = { "nameplate", "fill", "texture" },
+          disabled = platesOff, options = listPlateFills, keywords = { "nameplate", "fill", "texture" },
           get = getK("plateFillTexture"), set = setK("plateFillTexture") },
         { id = "dotinfo.plateFillDirection", pageId = PID, sectionId = "nameplates", type = "dropdown", label = "Fill direction",
           disabled = platesOff, options = listOf("plateFillDirections"), keywords = { "nameplate", "direction" },
@@ -1018,7 +1027,7 @@ if Reg then
           keywords = { "aura-gated", "target", "cyan", "experiment" }, get = getK("nativeGate"), set = setK("nativeGate") },
         { id = "dotinfo.nativeShowAll", pageId = PID, sectionId = "native_auras", type = "checkbox", label = "Show native next to plain segments",
           clientFilter = "forever",
-          disabled = function() local s = db(); return not (s.nativeDots or s.nativeAllDots or s.nativeGateReplace or s.nativeGate) end,
+          disabled = function() local s = db(); return not (s.nativeDots ~= false and (s.nativeAllDots or s.nativeGateReplace or s.nativeGate)) end,
           tooltip = "For checking the native segments: they are normally hidden wherever the addon draws the same DoT itself (a warlock's own Corruption, for instance). With this on they are drawn anyway, white and half transparent in a thin row under the bar, starting at its left edge, so you can compare their length and time left with the plain segment on the bar. Cast a single DoT on a mob and watch both. Off by default.",
           keywords = { "diagnostics", "native", "compare" }, get = getK("nativeShowAll"), set = setK("nativeShowAll") },
     })

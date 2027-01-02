@@ -94,8 +94,11 @@ if Reg then
     onReset = function()
       local target = Profiles.Selected()
       Profiles.Reset(target)
-      if target == Profiles.Active() and BIT.Art and type(BIT.Art.Set) == "function" then
-        BIT.Art.Set("2d")
+      -- Profiles.Reset replaces the profile table for non-Default profiles; notify art listeners
+      -- instead of calling Art.Set onto the discarded old table.
+      if target == Profiles.Active() and BIT.Art and type(BIT.Art.Get) == "function"
+          and type(BIT.Art.Set) == "function" then
+        pcall(BIT.Art.Set, BIT.Art.Get())
       end
       refreshChrome()
       reloadNow(string.format(BIT.L("Profile \"%s\" reset to defaults. Type /reload to apply."), labelForProfile(target)))

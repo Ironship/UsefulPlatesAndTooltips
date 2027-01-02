@@ -72,9 +72,14 @@ local function updatePreview()
     or (state == "out" and BIT.L("Left alone - the dimming is off") or BIT.L("Its own colours in range")))
 end
 
-local function changed()
+local function previewChanged()
   refreshPreviewControls()
   updatePreview()
+end
+
+local function changed()
+  previewChanged()
+  if type(update) == "function" then update() end
   if type(M.RefreshDimming) == "function" then M.RefreshDimming() end
 end
 
@@ -135,7 +140,7 @@ local function buildDockedPreview(pane)
     function(v)
       if simulate and simulate.Stop then simulate:Stop() end
       preview.out = v
-      changed()
+      previewChanged()
     end,
     pOpts("The preview only: the red X while it is checked, the green checkmark while it is not."))
   toggle:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
@@ -145,7 +150,7 @@ local function buildDockedPreview(pane)
     function(v)
       if simulate and simulate.Stop then simulate:Stop() end
       preview.noPlate = v
-      changed()
+      previewChanged()
     end,
     pOpts("Preview the target without a visible nameplate."))
   noPlate:SetPoint("TOPLEFT", toggle, "BOTTOMLEFT", 0, 0)
@@ -158,11 +163,11 @@ local function buildDockedPreview(pane)
     frame = function(t)
       preview.noPlate = t >= 5
       preview.out = t < 5 and math.floor(t / 1.25) % 2 == 1 or false
-      changed()
+      previewChanged()
     end,
     finish = function()
       if saved then preview.out, preview.noPlate = saved.out, saved.noPlate end
-      changed()
+      previewChanged()
     end,
   })
 

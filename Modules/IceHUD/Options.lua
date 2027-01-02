@@ -371,7 +371,9 @@ if Reg then
   end
 
   local function runIceHUDTest()
-    if M.IsIceHUDLoaded() and M.IsRunning() then
+    if type(M.IsStandaloneBridgeLoaded) == "function" and M.IsStandaloneBridgeLoaded() then
+      BIT.Say(BIT.L("IceHUD_DIDP_Bridge is loaded, so this built-in integration is standing down."))
+    elseif M.IsIceHUDLoaded() and M.IsRunning() then
       M.StartPreview(10)
     else
       BIT.Say(BIT.L("IceHUD is not running right now."))

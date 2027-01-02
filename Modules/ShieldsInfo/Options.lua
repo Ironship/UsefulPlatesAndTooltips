@@ -424,7 +424,8 @@ if Reg then
   end
   local function primaryShieldOn()
     local st = s()
-    return st.player ~= false or st.target ~= false or st.focus ~= false or st.party ~= false or st.nameplates ~= false
+    return st.player ~= false or st.target ~= false or st.focus ~= false
+      or st.party ~= false or st.raid ~= false or st.nameplates ~= false
   end
 
   Reg.RegisterPage({
@@ -551,7 +552,7 @@ if Reg then
     title = "Advanced: Shared Appearance",
     order = 4,
     advanced = true,
-    note = "Shield fill style and animations are above. The shared appearance editor below paints the overlay's color, opacity and font.",
+    note = "Shield fill style and animations are above. The shared appearance editor below overrides color, opacity, font family and outline; live shield number size uses the Number size slider above.",
     keywords = { "appearance", "font", "outline", "opacity", "palette", "rgb" },
   })
   Reg.RegisterOption({

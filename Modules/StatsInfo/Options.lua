@@ -133,7 +133,7 @@ local function buildMockTooltip(scene)
   scene.caption = scene:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   scene.caption:SetJustifyH("LEFT")
   scene.caption:SetText(BIT.L("Static sample. The coin stands for another addon's junk mark; the arrows "
-    .. "follow the Arrows tab. Live upgrades are rated against your gear."))
+    .. "follow the Upgrade Badges page. Live upgrades are rated against your gear."))
   local rewards = CreateFrame("Frame", nil, scene)
   rewards:SetSize(184, 48)
   scene.questRewardRow = rewards
@@ -492,6 +492,8 @@ if Reg then
     if quiet then return end
     if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
     if type(M.RefreshWorldMarkers) == "function" then M.RefreshWorldMarkers() end
+    if type(M.ScheduleQuestRefresh) == "function" then M.ScheduleQuestRefresh()
+    elseif type(M.UpdateQuestRewards) == "function" then M.UpdateQuestRewards() end
     renderAllPreviews()
   end
 
@@ -534,6 +536,8 @@ if Reg then
       end
       if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
       if type(M.RefreshWorldMarkers) == "function" then M.RefreshWorldMarkers() end
+      if type(M.ScheduleQuestRefresh) == "function" then M.ScheduleQuestRefresh()
+      elseif type(M.UpdateQuestRewards) == "function" then M.UpdateQuestRewards() end
       renderAllPreviews()
     end,
   })
@@ -563,7 +567,7 @@ if Reg then
       keywords = { "icons", "compact", "words" }, get = getK("icons"), set = setK("icons") },
     { id = "stats.caps", pageId = STAT_PAGE, sectionId = "tooltip_lines", type = "checkbox",
       label = "Count hit and expertise only up to their caps",
-      tooltip = "Spell hit counts up to 17%, melee and ranged hit up to 8% (a dual wielder's melee hit is not capped here), expertise up to 6.5%: above that a point is worth nothing, so an item whose hit you no longer need is not rated for it. Uses your current hit and expertise as the character sheet shows them. Off: every point counts in full.",
+      tooltip = "Spell hit counts up to 17%, melee and ranged hit up to 8% (dual-wield Rogues cap at 27%; Fury Warriors use a soft 8% / hard 27% cap), expertise up to 6.5%. Above a cap extra points lose value. Uses your current hit and expertise from the character sheet. Off: every point counts in full.",
       keywords = { "hit", "expertise", "cap", "17%", "8%", "6.5%" }, get = getK("caps"), set = setK("caps") },
     { id = "stats.effects", pageId = STAT_PAGE, sectionId = "tooltip_lines", type = "checkbox",
       label = "Count effects and set bonuses in the ratings",
@@ -709,10 +713,10 @@ if Reg then
       label = "Arrows on loot, rolls and merchants",
       tooltip = "The same bag verdict on loot slots, need/greed rolls and merchant buttons.",
       keywords = { "loot", "roll", "need", "greed", "merchant", "vendor" }, get = getK("worldMarkers"), set = setK("worldMarkers") },
-    { id = "stats.bagNativeUp", pageId = UPG_PAGE, sectionId = "where", type = "checkbox", indent = 1,
+    { id = "stats.bagNativeUp", pageId = UPG_PAGE, sectionId = "where", type = "checkbox",
       label = "Use the game's own upgrade arrow in Blizzard's bags",
       disabled = function() return not (M.settings or DEFAULTS).bagMarkers end,
-      tooltip = "Blizzard's bag buttons have an upgrade arrow of their own, in a place the game chose. Checked: an upgrade lights that one. Unchecked: this addon's arrow is drawn instead, in the corner chosen above. Other bag addons always get this addon's arrow.",
+      tooltip = "Blizzard's bag buttons have an upgrade arrow of their own, in a place the game chose. Checked: an upgrade lights that one. Unchecked: this addon's arrow is drawn instead, in the corner chosen below. Other bag addons always get this addon's arrow.",
       keywords = { "native", "blizzard bags", "upgrade arrow" }, get = getK("bagNativeUp"), set = setK("bagNativeUp") },
   })
 

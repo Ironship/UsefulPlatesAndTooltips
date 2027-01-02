@@ -422,6 +422,9 @@ function Presets.Apply(id, opts)
             db.appearance.modules.HunterRangeFinder.reducedMotion = nil
         end
         pcall(BIT.Style.Set, "*", "reducedMotion", def.globalReducedMotion == true)
+        if type(BIT.SetGlobalReducedMotion) == "function" then
+            pcall(BIT.SetGlobalReducedMotion, def.globalReducedMotion == true)
+        end
         if moduleAvailable("HunterRangeFinder") and type(def.hunterStyle) == "table" then
             for k, v in pairs(def.hunterStyle) do
                 pcall(BIT.Style.Set, "HunterRangeFinder", k, v)

@@ -565,9 +565,33 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     return item
   end
 
+  local function clearRowHandlers(item)
+    item._updating = true
+    if item._poolKind == "slider" and item.widget then
+      item.widget:SetScript("OnValueChanged", nil)
+      item.widget:SetScript("OnMouseWheel", nil)
+    elseif item._poolKind == "editbox" and item.widget then
+      item.widget:SetScript("OnEditFocusLost", nil)
+      item.widget:SetScript("OnEnterPressed", nil)
+      item.widget:SetScript("OnEscapePressed", nil)
+      if type(item.widget.HasFocus) == "function" and item.widget:HasFocus() and type(item.widget.ClearFocus) == "function" then
+        item.widget:ClearFocus()
+      end
+      if item.inlineBtn then item.inlineBtn:SetScript("OnClick", nil) end
+    elseif (item._poolKind == "checkbox" or item._poolKind == "gridCheck" or item._poolKind == "dropdown"
+        or item._poolKind == "button") and item.widget then
+      item.widget:SetScript("OnClick", nil)
+    elseif item._poolKind == "customJump" and item.jumpBtn then
+      item.jumpBtn:SetScript("OnClick", nil)
+    end
+    item:SetScript("OnEnter", nil)
+    item:SetScript("OnLeave", nil)
+  end
+
   local function releaseAll()
     for i = #active, 1, -1 do
       local item = active[i]
+      clearRowHandlers(item)
       item:Hide()
       item:ClearAllPoints()
       local kind = item._poolKind
@@ -1019,6 +1043,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       valText:SetPoint("RIGHT", row, "RIGHT", -4, 0)
       valText:SetWidth(44)
       local minV, maxV, step = opt.min or 0, opt.max or 100, opt.step or 1
+      -- Detach OnValueChanged and guard before SetMinMaxValues / SetValueStep / SetValue so
+      -- pooled sliders never fire a previous option's callback and corrupt SavedVariables.
+      row._updating = true
+      sl:SetScript("OnValueChanged", nil)
+      sl:SetScript("OnMouseWheel", nil)
       sl:SetMinMaxValues(minV, maxV)
       sl:SetValueStep(step)
       if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
@@ -1032,28 +1061,28 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         elseif step < 1 then valText:SetText(string.format("%.2f", v) .. suffix)
         else valText:SetText(string.format("%d", math.floor(v + 0.5)) .. suffix) end
       end
-      local updating = false
-      sl:SetScript("OnValueChanged", function(_, v)
-        v = math.floor(v / step + 0.5) * step
-        showVal(v)
-        if updating then return end
-        if type(opt.set) == "function" then opt.set(v) end
-        afterUserChange(opt)
-      end)
-      sl:SetScript("OnMouseWheel", function(self, delta)
-        self:SetValue(self:GetValue() + (delta or 0) * step)
-      end)
       function row:Refresh()
         if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
-        updating = true
+        self._updating = true
         local v = type(opt.get) == "function" and tonumber(opt.get()) or minV
         v = BIT.Clamp(v or minV, minV, maxV)
         sl:SetValue(v)
         showVal(math.floor(v / step + 0.5) * step)
-        updating = false
+        self._updating = false
         applyRowDim(self, sl, nil, isOptionDisabled(opt))
       end
       row:Refresh()
+      sl:SetScript("OnValueChanged", function(_, v)
+        v = math.floor(v / step + 0.5) * step
+        showVal(v)
+        if row._updating then return end
+        if type(opt.set) == "function" then opt.set(v) end
+        afterUserChange(opt)
+      end)
+      sl:SetScript("OnMouseWheel", function(self, delta)
+        if row.dimmed then return end
+        self:SetValue(self:GetValue() + (delta or 0) * step)
+      end)
       activeRows[#activeRows + 1] = row
       local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
       rowByOptId[opt.id] = { row = row, widget = sl, yTop = yAbsBase + yCard, height = h }
@@ -1250,6 +1279,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       attachTooltip(row, opt)
 
       local function commit()
+        if row._updating then return end
         local txt = BIT.Trim(box:GetText() or "")
         local prev = type(opt.get) == "function" and tostring(opt.get() or "") or ""
         if txt ~= prev then
@@ -1257,22 +1287,28 @@ function Reg.CreateRenderer(scrollCol, hostApi)
           afterUserChange(opt)
         end
       end
-      box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-      box:SetScript("OnEditFocusLost", commit)
-      box:SetScript("OnEscapePressed", function(self)
-        local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
-        self:SetText(cur)
-        self:ClearFocus()
-      end)
       function row:Refresh()
         if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
         if not (type(box.HasFocus) == "function" and box:HasFocus()) then
+          self._updating = true
           local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
           box:SetText(cur)
+          self._updating = false
         end
         applyRowDim(self, box, sub, isOptionDisabled(opt))
       end
+      row._updating = true
       row:Refresh()
+      row._updating = false
+      box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+      box:SetScript("OnEditFocusLost", commit)
+      box:SetScript("OnEscapePressed", function(self)
+        row._updating = true
+        local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
+        self:SetText(cur)
+        self:ClearFocus()
+        row._updating = false
+      end)
       activeRows[#activeRows + 1] = row
       local h = math.max(ROW_HEIGHT, math.ceil(row:GetHeight() or ROW_HEIGHT))
       rowByOptId[opt.id] = { row = row, widget = box, yTop = yAbsBase + yCard, height = h }
