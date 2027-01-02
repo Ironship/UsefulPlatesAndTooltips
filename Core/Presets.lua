@@ -462,54 +462,99 @@ local function setTex(tex, path, tiled)
     end
 end
 
--- Builds one interactive preset card with a live animated Enemy Target + Player HP/Mana preview.
-local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDouble)
+-- Builds one interactive preset card with a live animated Enemy Target + Nameplate + Player HP/Mana preview.
+-- Shared by the modal Preset Picker and the Overview dashboard (opts.yOffset, opts.flat, opts.compact, opts.activeBadge).
+local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDouble, opts)
+    opts = opts or {}
     local def = Presets.DEFS[id]
     local UI = BIT.UI
     local P = UI and UI.Preview
+    local F = UI and UI.FLAT
+    local yOffset = opts.yOffset ~= nil and opts.yOffset or -68
+    local isFlat = opts.flat == true
+    local compact = opts.compact == true
 
     local card = CreateFrame("Button", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     card:SetSize(cardW, cardH)
-    card:SetPoint("TOPLEFT", parent, "TOPLEFT", xOffset, -68)
-    UI.Backdrop(card, 0.08, 0.96, true)
+    card:SetPoint("TOPLEFT", parent, "TOPLEFT", xOffset, yOffset)
+    card._selected = false
+    card._presetId = id
+
+    local function applyCardChrome(selected, hovered)
+        if isFlat and F and type(card.SetBackdropColor) == "function" then
+            if selected then
+                card:SetBackdropColor(0.145, 0.125, 0.078, 1)
+                card:SetBackdropBorderColor(0.84, 0.67, 0.22, 1)
+            elseif hovered then
+                card:SetBackdropColor(0.086, 0.106, 0.149, 1)
+                card:SetBackdropBorderColor(0.55, 0.48, 0.30, 1)
+            else
+                card:SetBackdropColor(0.063, 0.078, 0.110, 1)
+                card:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
+            end
+        elseif not isFlat then
+            if hovered and not selected and type(card.SetBackdropBorderColor) == "function" then
+                card:SetBackdropBorderColor(0.75, 0.72, 0.55, 0.9)
+            elseif not selected then
+                UI.Backdrop(card, 0.08, 0.96, true)
+            end
+        end
+    end
+
+    if isFlat and type(card.SetBackdrop) == "function" then
+        card:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+    else
+        UI.Backdrop(card, 0.08, 0.96, true)
+    end
+    applyCardChrome(false, false)
 
     local selBorder = CreateFrame("Frame", nil, card, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    selBorder:SetPoint("TOPLEFT", -2, 2)
-    selBorder:SetPoint("BOTTOMRIGHT", 2, -2)
+    selBorder:SetPoint("TOPLEFT", isFlat and 0 or -2, isFlat and 0 or 2)
+    selBorder:SetPoint("BOTTOMRIGHT", isFlat and 0 or 2, isFlat and 0 or -2)
     if type(selBorder.SetBackdrop) == "function" then
-        selBorder:SetBackdrop({ edgeFile = WHITE, edgeSize = 2 })
+        selBorder:SetBackdrop({ edgeFile = WHITE, edgeSize = isFlat and 1 or 2 })
         selBorder:SetBackdropBorderColor(1, 0.82, 0.15, 0.95)
     end
     selBorder:Hide()
     card.selBorder = selBorder
 
-    local title = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 12, -10)
+    local title = card:CreateFontString(nil, "OVERLAY", compact and "GameFontNormal" or "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 12, compact and -8 or -10)
     title:SetText(BIT.L(def.label))
     title:SetTextColor(1, 0.88, 0.42)
 
     local badge = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    badge:SetPoint("TOPRIGHT", -12, -13)
-    badge:SetText(BIT.L(def.badge))
-    if id == "juicy" then badge:SetTextColor(1, 0.65, 0.2)
-    elseif id == "classic" then badge:SetTextColor(0.55, 0.82, 1)
-    else badge:SetTextColor(0.65, 0.72, 0.68) end
+    badge:SetPoint("TOPRIGHT", -12, compact and -10 or -13)
+    local function paintBadge(selected)
+        if selected and opts.activeBadge then
+            badge:SetText(BIT.L("Active"))
+            badge:SetTextColor(1, 0.82, 0.23)
+            return
+        end
+        badge:SetText(BIT.L(def.badge))
+        if id == "juicy" then badge:SetTextColor(1, 0.65, 0.2)
+        elseif id == "classic" then badge:SetTextColor(0.55, 0.82, 1)
+        else badge:SetTextColor(0.65, 0.72, 0.68) end
+    end
+    paintBadge(false)
 
     local tagline = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    tagline:SetPoint("TOPLEFT", 12, -31)
+    tagline:SetPoint("TOPLEFT", 12, compact and -25 or -31)
     tagline:SetPoint("RIGHT", -12, 0)
     tagline:SetJustifyH("LEFT")
+    tagline:SetWordWrap(false)
     tagline:SetText(BIT.L(def.tagline))
-    tagline:SetTextColor(0.82, 0.84, 0.88)
+    tagline:SetTextColor(compact and 0.66 or 0.82, compact and 0.71 or 0.84, compact and 0.79 or 0.88)
 
     -- Live preview scene: Enemy Target + Enemy Nameplate + Player HP/Mana at native 1.0 scale.
-    local sceneW = cardW - 20
+    local sceneW = math.max(200, cardW - 20)
     local sceneH = 228
     local scene = P and P.Scene(card, sceneW, sceneH) or CreateFrame("Frame", nil, card)
     scene:SetSize(sceneW, sceneH)
-    scene:SetPoint("TOP", card, "TOP", 0, -50)
+    scene:SetPoint("TOP", card, "TOP", 0, compact and -44 or -50)
     -- Particles and crit gushes stay inside the scene box.
     if type(scene.SetClipsChildren) == "function" then scene:SetClipsChildren(true) end
+    card.scene = scene
 
     local barMask = UI and UI.BarMask
     local function barInsets(bar)
@@ -821,17 +866,29 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     if tBar then raiseTexts(tBar, targetKit.healthPercent, targetKit.healthValue) end
     if pBar then raiseTexts(pBar, playerKit.healthPercent, playerKit.healthValue, shieldNum) end
 
-    -- Bullet list summarizing what this preset turns on
-    local by = -286
-    for _, line in ipairs(def.bullets) do
-        local fs = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fs:SetPoint("TOPLEFT", 14, by)
-        fs:SetWidth(cardW - 26)
-        fs:SetJustifyH("LEFT")
-        fs:SetWordWrap(true)
-        fs:SetText("• " .. BIT.L(line))
-        fs:SetTextColor(0.86, 0.88, 0.90)
-        by = by - math.max(24, math.ceil((fs:GetStringHeight() or 20) + 6))
+    -- Bullet list summarizing what this preset turns on (omitted in compact Overview cards)
+    if not compact then
+        local by = -286
+        for _, line in ipairs(def.bullets) do
+            local fs = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetPoint("TOPLEFT", 14, by)
+            fs:SetWidth(cardW - 26)
+            fs:SetJustifyH("LEFT")
+            fs:SetWordWrap(true)
+            fs:SetText("• " .. BIT.L(line))
+            fs:SetTextColor(0.86, 0.88, 0.90)
+            by = by - math.max(24, math.ceil((fs:GetStringHeight() or 20) + 6))
+        end
+    end
+
+    function card:SetSelected(on)
+        on = on == true
+        self._selected = on
+        selBorder:SetShown(on)
+        self:SetAlpha(on and 1 or (compact and 0.90 or 0.86))
+        title:SetTextColor(1, on and 0.90 or 0.84, on and 0.44 or 0.36)
+        paintBadge(on)
+        applyCardChrome(on, false)
     end
 
     -- Card live animation loop (runs ONLY while picker is visible)
@@ -927,23 +984,21 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     local lastClickAt = 0
     card:SetScript("OnClick", function()
         local now = GetTime and GetTime() or 0
-        onSelect(id)
-        if now - lastClickAt < 0.35 then onDouble(id) end
+        if onSelect then onSelect(id) end
+        if onDouble and now - lastClickAt < 0.35 then onDouble(id) end
         lastClickAt = now
     end)
     card:SetScript("OnEnter", function()
-        if selectedId ~= id and type(card.SetBackdropBorderColor) == "function" then
-            card:SetBackdropBorderColor(0.75, 0.72, 0.55, 0.9)
-        end
+        if not card._selected then applyCardChrome(false, true) end
     end)
     card:SetScript("OnLeave", function()
-        if selectedId ~= id then
-            UI.Backdrop(card, 0.08, 0.96, true)
-        end
+        if not card._selected then applyCardChrome(false, false) end
     end)
 
     return card
 end
+
+Presets.BuildCard = buildPresetCard
 
 local function createPicker()
     local UI = BIT.UI
@@ -988,10 +1043,14 @@ local function createPicker()
     local function selectPreset(id)
         selectedId = id
         for cid, card in pairs(cards) do
-            local on = cid == id
-            card.selBorder:SetShown(on)
-            card:SetAlpha(on and 1 or 0.86)
-            if not on then UI.Backdrop(card, 0.08, 0.96, true) end
+            if type(card.SetSelected) == "function" then
+                card:SetSelected(cid == id)
+            else
+                local on = cid == id
+                card.selBorder:SetShown(on)
+                card:SetAlpha(on and 1 or 0.86)
+                if not on then UI.Backdrop(card, 0.08, 0.96, true) end
+            end
         end
         if applyBtn then
             applyBtn:SetText(string.format(BIT.L("Apply %s"), BIT.L(Presets.DEFS[id].label)))

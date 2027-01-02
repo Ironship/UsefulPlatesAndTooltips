@@ -524,8 +524,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local renderer = {}
   local accordionState = {} -- "pageId:sectionId" -> bool (open/closed)
   local customCache = {}    -- opt.id -> { frame, refresh, height }
-  local customPark = CreateFrame("Frame", nil, content)
-  customPark:Hide()
 
   local pools = {
     card = {}, checkbox = {}, gridCheck = {}, slider = {},
@@ -540,13 +538,27 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local currentPageId = nil
   local currentQuery = ""
   local lastRenderWidth = 0
+  local suppressResize = false
+
+  function renderer:SetSuppressResize(on)
+    suppressResize = on == true
+  end
+
+  local function seatIn(frame, parent)
+    if frame:GetParent() ~= parent then frame:SetParent(parent) end
+    if parent and type(frame.SetFrameLevel) == "function" and type(parent.GetFrameLevel) == "function" then
+      frame:SetFrameLevel((parent:GetFrameLevel() or 0) + 1)
+    end
+  end
 
   local function acquire(kind, factory)
     local pool = pools[kind]
     local item = table.remove(pool)
     if not item then item = factory() end
     item._poolKind = kind
-    item:SetParent(content)
+    if kind == "card" then
+      if item:GetParent() ~= content then item:SetParent(content) end
+    end
     item:ClearAllPoints()
     item:Show()
     active[#active + 1] = item
@@ -558,7 +570,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       local item = active[i]
       item:Hide()
       item:ClearAllPoints()
-      item:SetParent(customPark)
       local kind = item._poolKind
       if kind and pools[kind] then pools[kind][#pools[kind] + 1] = item end
       active[i] = nil
@@ -567,7 +578,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       local c = activeCustoms[i]
       c.frame:Hide()
       c.frame:ClearAllPoints()
-      c.frame:SetParent(customPark)
       activeCustoms[i] = nil
     end
     BIT.ClearArray(activeRows)
@@ -882,7 +892,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     -- In Search Results, custom widgets and switched-off modules render a clean Jump card.
     if isSearch and (opt.type == "custom" or modOff) then
       local row = acquire("customJump", newCustomJump)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:SetText(resolveLabel(opt))
@@ -903,7 +913,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "note" then
       local row = acquire("note", newNoteRow)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + indent, -yCard)
       row:SetWidth(innerW - indent)
       row.text:SetWidth(math.max(80, innerW - indent - 8))
@@ -940,7 +950,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         entry = { frame = holder, refresh = refreshFn, height = h }
         customCache[opt.id] = entry
       end
-      entry.frame:SetParent(card)
+      seatIn(entry.frame, card)
       entry.frame:ClearAllPoints()
       entry.frame:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       entry.frame:SetWidth(innerW)
@@ -960,7 +970,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "checkbox" then
       local row = acquire("checkbox", newCheckbox)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
@@ -992,7 +1002,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "slider" then
       local row = acquire("slider", newSlider)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
@@ -1052,7 +1062,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "dropdown" or opt.type == "color" then
       local row = acquire("dropdown", newDropdown)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
@@ -1170,7 +1180,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "button" then
       local row = acquire("button", newButtonRow)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
@@ -1204,7 +1214,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
     if opt.type == "editbox" then
       local row = acquire("editbox", newEditBoxRow)
-      row:SetParent(card)
+      seatIn(row, card)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
@@ -1274,7 +1284,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
   local function bindGridCheck(card, opt, colX, colW, yCard, yAbsBase)
     local row = acquire("gridCheck", newGridCheck)
-    row:SetParent(card)
+    seatIn(row, card)
     row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + colX, -yCard)
     row:SetWidth(colW)
     row.label:SetWidth(math.max(40, colW - 30))
@@ -1464,7 +1474,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
           end
         end
         if entry then
-          entry.frame:SetParent(card)
+          seatIn(entry.frame, card)
           entry.frame:ClearAllPoints()
           entry.frame:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -cy)
           entry.frame:Show()
@@ -1670,6 +1680,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   end
 
   function renderer:CheckWidthChange()
+    if suppressResize then return end
     local w = measureWidth()
     if math.abs(w - lastRenderWidth) >= 8 then
       self:Relayout()

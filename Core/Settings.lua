@@ -1115,7 +1115,11 @@ local function createWindow()
     previewDock:Hide()
   end
 
+  local layoutBusy = false
   local function syncWorkspaceLayout()
+    if layoutBusy then return end
+    layoutBusy = true
+    if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(true) end
     local page = currentPageId and Reg.GetPage(currentPageId) or nil
     local searching = activeSearch ~= ""
     local pageSupportsPreview = (not searching) and page ~= nil and type(page.previewBuilder) == "function"
@@ -1129,10 +1133,16 @@ local function createWindow()
       contentHolder:SetAllPoints(workspace)
       local shown, total = renderer:RenderSearch(activeSearch)
       refreshHeader(shown, total)
+      if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
+      layoutBusy = false
       return
     end
 
-    if not page then return end
+    if not page then
+      if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
+      layoutBusy = false
+      return
+    end
     contentHolder:Show()
 
     local canPreview = isPreviewEnabled() and pageSupportsPreview
@@ -1194,6 +1204,8 @@ local function createWindow()
 
     renderer:RenderPage(page.id)
     refreshHeader()
+    if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
+    layoutBusy = false
   end
   window.applyLayout = syncWorkspaceLayout
   window.applySearch = function()

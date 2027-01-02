@@ -43,7 +43,7 @@ local MIN_SCALE, MAX_SCALE = 0.5, 2
 local function sampleLines(iconSize)
   local s = M.settings or DEFAULTS
   local out = {}
-  local function add(text, r, g, b) out[#out + 1] = { text = text, r = r, g = g, b = b } end
+  local function add(text, r, g, b, isDivider) out[#out + 1] = { text = text, r = r, g = g, b = b, divider = isDivider } end
   add(BIT.L(SAMPLE.title), 1, 1, 1)
   for _, l in ipairs(SAMPLE.itemLines) do add(BIT.L(l[1]), l[2], l[3], l[4]) end
   if not tooltipWantsFull() then
@@ -55,7 +55,7 @@ local function sampleLines(iconSize)
     return out
   end
   if s.compare then
-    add(DIVIDER, 1, 1, 1)
+    add(DIVIDER, 1, 1, 1, true)
     local against = BIT.L(SAMPLE.against)
     if s.icons then
       add(string.format(BIT.L("Against %s"), against), 0.4, 0.73, 1)
@@ -77,7 +77,7 @@ local function sampleLines(iconSize)
     end
   end
   if s.specs then
-    add(DIVIDER, 1, 1, 1)
+    add(DIVIDER, 1, 1, 1, true)
     for _, r in ipairs(SAMPLE.specs) do
       local rating = string.format(ratingTemplate("damage", true), r.number)
       if s.icons then
@@ -95,10 +95,17 @@ local function buildMockTooltip(scene)
   BIT.UI.Backdrop(tip, 0.09, 0.98)
   scene.tip = tip
   scene.tipLines = {}
+  scene.tipDividers = {}
   for i = 1, TIP_LINES do
     local line = tip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     line:SetJustifyH("LEFT")
+    line:SetWordWrap(true)
     scene.tipLines[i] = line
+    local div = tip:CreateTexture(nil, "ARTWORK")
+    div:SetHeight(1)
+    div:SetColorTexture(1, 0.82, 0.23, 0.20)
+    div:Hide()
+    scene.tipDividers[i] = div
   end
   scene.bagSlots = {}
   local faces = { "Interface\\Icons\\INV_Chest_Leather_01", "Interface\\Icons\\INV_Boots_05",
@@ -184,12 +191,24 @@ end
 
 local function renderMockTooltip(scene, style)
   style = type(style) == "table" and style or {}
-  local fs = clamp(tonumber(style.fontSize) or 12, MIN_FONT, MAX_FONT)
+  local rawFs = clamp(tonumber(style.fontSize) or 12, MIN_FONT, MAX_FONT)
   local scale = clamp(tonumber(style.scale) or 1, MIN_SCALE, MAX_SCALE)
   local opacity = clamp(tonumber(style.opacity) or 1, 0, 1)
   local font = type(style.font) == "string" and style.font or "Fonts\\FRIZQT__.TTF"
   local outline = (style.outline == "NONE" or type(style.outline) ~= "string") and "" or style.outline
   local width = tonumber(ask(scene.GetWidth, scene)) or 274
+  local docked = scene._inDockPreview == true or width < 320
+  local fs = rawFs
+  local bodyOutline = outline
+  if docked then
+    local baseSize = 10
+    if GameFontHighlightSmall and type(GameFontHighlightSmall.GetFont) == "function" then
+      local okF, _, gfSize = pcall(GameFontHighlightSmall.GetFont, GameFontHighlightSmall)
+      if okF and type(gfSize) == "number" and gfSize >= 6 and gfSize <= 18 then baseSize = gfSize end
+    end
+    fs = clamp(math.floor((rawFs / 12) * baseSize + 0.5), 7, 16)
+    bodyOutline = (style.outline == "THICKOUTLINE") and "OUTLINE" or ""
+  end
   scene:SetHeight(SCENE_HEIGHT)
   local function measure(slot, fallback)
     local h = tonumber(ask(slot.GetStringHeight, slot))
@@ -198,23 +217,33 @@ local function renderMockTooltip(scene, style)
   end
   if scene.title then
     if BIT.Style and BIT.Style.ApplyText then pcall(BIT.Style.ApplyText, scene.title, style, "text") end
-    scene.title:SetFont(font, fs, outline)
+    if docked then
+      scene.title:SetFontObject("GameFontNormalSmall")
+      scene.title:SetTextColor(0.95, 0.78, 0.29, opacity)
+      scene.title:SetWordWrap(false)
+    else
+      scene.title:SetFont(font, fs, outline)
+    end
     scene.title:ClearAllPoints()
     scene.title:SetPoint("TOPLEFT", 8, -4)
     scene.title:SetPoint("RIGHT", scene, "RIGHT", -8, 0)
     scene.title:SetText(BIT.L("Preview: sample item"))
     scene.title:SetHeight(0)
   end
-  local titleDepth = scene.title and (measure(scene.title, fs + 8) + 8) or (fs + 16)
+  local titleDepth = scene.title and (measure(scene.title, (docked and 12 or fs) + 4) + 8) or (fs + 16)
   local bagSize = clamp(math.floor(BAG_SLOT * scale + 0.5), 18, 54)
   local k = bagSize / BAG_SLOT
-  local captionFont = clamp(fs - 2, 9, 14)
+  local captionFont = docked and clamp(fs - 1, 8, 11) or clamp(fs - 2, 9, 14)
   local caption = scene.caption
   caption:ClearAllPoints()
   caption:SetPoint("BOTTOMLEFT", scene, "BOTTOMLEFT", 8, 6)
   caption:SetPoint("BOTTOMRIGHT", scene, "BOTTOMRIGHT", -8, 6)
-  caption:SetFont(font, captionFont, outline)
-  caption:SetTextColor(0.7, 0.7, 0.7, opacity)
+  if docked then
+    caption:SetFontObject("GameFontDisableSmall")
+  else
+    caption:SetFont(font, captionFont, bodyOutline)
+  end
+  caption:SetTextColor(0.68, 0.72, 0.78, opacity)
   if not scene.captionRule and BIT.UI and BIT.UI.COLOR then
     local rule = scene:CreateTexture(nil, "ARTWORK")
     local d = BIT.UI.COLOR.divider
@@ -228,33 +257,49 @@ local function renderMockTooltip(scene, style)
   local rewardSize = math.max(18, math.floor(30 * scale + 0.5))
   local markerSize = math.max(14, math.floor(22 * scale + 0.5))
   local showQuestArrows = (M.settings or DEFAULTS).questMarkers ~= false
-  local iconSize = clamp(math.floor(12 * scale + 0.5), 8, 24)
+  local iconSize = clamp(math.floor((docked and 11 or 12) * scale + 0.5), 8, docked and 16 or 24)
   local lines = sampleLines(iconSize)
   local tip = scene.tip
   tip:ClearAllPoints()
   tip:SetPoint("TOPLEFT", 8, -titleDepth)
-  local cardW = clamp(math.floor(258 * scale + 0.5), 120, math.max(120, width - 16))
+  local cardW = clamp(math.floor((docked and (width - 16) or 258) * scale + 0.5), 120, math.max(120, width - 16))
   tip:SetWidth(cardW)
-  local rowBox = (fs + 4) * scale
-  local y = 6
+  local rowBox = (fs + 3) * (docked and 1 or scale)
+  local y = 8
   for i, slot in ipairs(scene.tipLines) do
     local entry = lines[i]
+    local div = scene.tipDividers and scene.tipDividers[i]
     slot:ClearAllPoints()
-    if entry then
+    if entry and entry.divider and div then
+      slot:SetText("")
+      slot:Hide()
+      div:ClearAllPoints()
+      div:SetPoint("TOPLEFT", tip, "TOPLEFT", 8, -(y + 3))
+      div:SetPoint("TOPRIGHT", tip, "TOPRIGHT", -8, -(y + 3))
+      div:SetAlpha(opacity)
+      div:Show()
+      y = y + 8
+    elseif entry then
+      if div then div:Hide() end
       slot:SetText(entry.text)
-      slot:SetFont(font, fs, outline)
+      if docked and font == (STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF") and rawFs == 12 and bodyOutline == "" then
+        slot:SetFontObject("GameFontHighlightSmall")
+      else
+        slot:SetFont(font, fs, bodyOutline)
+      end
       slot:SetTextColor(entry.r, entry.g, entry.b, opacity)
       slot:SetPoint("TOPLEFT", tip, "TOPLEFT", 8, -y)
       slot:SetPoint("RIGHT", tip, "RIGHT", -8, 0)
-      local h = math.max(measure(slot, fs + 4), rowBox)
+      local h = math.max(measure(slot, fs + 3), rowBox)
       slot:Show()
       y = y + h
     else
+      if div then div:Hide() end
       slot:SetText("")
       slot:Hide()
     end
   end
-  tip:SetHeight(y + 2)
+  tip:SetHeight(y + 6)
   local bagTop = titleDepth + y + 12
   local showBagArrows = (M.settings or DEFAULTS).bagMarkers ~= false
   local verdicts = sampleBagVerdicts()
@@ -276,8 +321,12 @@ local function renderMockTooltip(scene, style)
   rewardRow:SetAlpha(opacity)
   scene.questRewardLabel:ClearAllPoints()
   scene.questRewardLabel:SetPoint("TOPLEFT", rewardRow, "TOPLEFT", 0, 0)
-  scene.questRewardLabel:SetFont(font, captionFont, outline)
-  scene.questRewardLabel:SetTextColor(0.7, 0.7, 0.7, opacity)
+  if docked then
+    scene.questRewardLabel:SetFontObject("GameFontDisableSmall")
+  else
+    scene.questRewardLabel:SetFont(font, captionFont, bodyOutline)
+  end
+  scene.questRewardLabel:SetTextColor(0.68, 0.72, 0.78, opacity)
   local upTex = BIT and BIT.Art and BIT.Art.Texture("arrowUp")
     or "Interface\\AddOns\\UsefulPlatesAndTooltips\\Modules\\StatsInfo\\Textures\\ArrowUp"
   local flipUp = BIT and BIT.Art and BIT.Art.ArrowFlipUp and BIT.Art.ArrowFlipUp() or false
@@ -357,9 +406,10 @@ local function buildDockedPreview(dock)
   local inner = col.content
 
   local pane = CreateFrame("Frame", nil, inner)
+  pane._inDockPreview = true
   pane:SetPoint("TOPLEFT", inner, "TOPLEFT", 0, 0)
-  pane:SetWidth(262)
-  pane.title = pane:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  pane:SetWidth(272)
+  pane.title = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   buildMockTooltip(pane)
 
   local tryIt = BIT.Looks.TryItHeader(inner, pane, 4, -8)

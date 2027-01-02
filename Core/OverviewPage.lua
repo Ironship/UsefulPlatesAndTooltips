@@ -21,65 +21,35 @@ local function profilePending()
   return BIT.Profiles and type(BIT.Profiles.PendingReload) == "function" and BIT.Profiles.PendingReload() or false
 end
 
-local FILL_DIR = "Interface\\AddOns\\UsefulPlatesAndTooltips\\Core\\Textures\\Fill\\"
-local PRESET_CARDS = {
-  {
-    id = "minimal",
-    label = "Minimal",
-    tag = "Calm",
-    desc = "Flat translucent fills, no pulses, subtle kill icons, low distraction.",
-    overlay = { 0.63, 0.31, 0.90, 0.45 },
-    tex = nil,
-    edge = nil,
-  },
-  {
-    id = "classic",
-    label = "Classic",
-    tag = "Crisp",
-    desc = "Striped fills, dashed outlines, Blizzard-style bars and readable labels.",
-    overlay = { 0.78, 0.30, 1.00, 0.90 },
-    tex = FILL_DIR .. "Fill_stripes_wide",
-    edge = { 1.00, 0.82, 0.23, 0.95 },
-  },
-  {
-    id = "juicy",
-    label = "Juicy",
-    tag = "Expressive",
-    desc = "Animated FX fills, school particles, sparks and expressive kill cues.",
-    overlay = { 1.00, 0.48, 0.16, 0.95 },
-    tex = FILL_DIR .. "Fill_fx_nebula",
-    edge = { 1.00, 0.74, 0.20, 1.00 },
-    glow = true,
-  },
+local ART_PREVIEW_SLOTS = {
+  { slot = "deadZoneSkull" },
+  { slot = "rangeIn" },
+  { slot = "rangeOut" },
+  { slot = "arrowUp", flipUp = true },
+  { slot = "arrowDown" },
+  { slot = "comboOrb" },
 }
 
 local function buildQuickStyleCard(holder, innerW, ctx)
   local UI = BIT.UI
   local F = UI.FLAT
-  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+  local Presets = BIT.Presets
+  local order = (Presets and Presets.ORDER) or { "minimal", "classic", "juicy" }
   local cardGap = 10
-  local cardW = math.max(120, math.floor((innerW - 2 * cardGap) / 3))
-  local cardH = 88
+  local cardW = math.max(220, math.floor((innerW - 2 * cardGap) / 3))
+  local cardH = 282
 
-  local presetFrames = {}
+  local presetCards = {}
   local artButtons = {}
+  local artIcons = {}
   local motionPill
 
   local function paint()
-    local activePreset = BIT.Presets and BIT.Presets.Get and BIT.Presets.Get() or "classic"
-    for _, pf in ipairs(presetFrames) do
-      local isOn = (pf.id == activePreset)
-      if type(pf.SetBackdropColor) == "function" then
-        if isOn then
-          pf:SetBackdropColor(0.145, 0.125, 0.078, 1)
-          pf:SetBackdropBorderColor(0.84, 0.67, 0.22, 1)
-        else
-          pf:SetBackdropColor(0.063, 0.078, 0.110, 1)
-          pf:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
-        end
+    local activePreset = Presets and Presets.Get and Presets.Get() or "classic"
+    for _, pf in ipairs(presetCards) do
+      if type(pf.SetSelected) == "function" then
+        pf:SetSelected(pf._presetId == activePreset)
       end
-      pf.title:SetTextColor(isOn and 1 or 0.95, isOn and 0.89 or 0.96, isOn and 0.48 or 0.98)
-      pf.badge:SetText(isOn and ("|cffffd13b" .. BIT.L("Active") .. "|r") or ("|cff7e8a9f" .. BIT.L(pf.tag) .. "|r"))
     end
 
     local activeArt = BIT.Art and BIT.Art.Get and BIT.Art.Get() or "2d"
@@ -87,95 +57,91 @@ local function buildQuickStyleCard(holder, innerW, ctx)
       ab:SetKind(ab.artId == activeArt and "active" or "subtle")
     end
 
+    if BIT.Art and type(BIT.Art.Texture) == "function" then
+      local flipUp = type(BIT.Art.ArrowFlipUp) == "function" and BIT.Art.ArrowFlipUp(activeArt) or false
+      for _, entry in ipairs(artIcons) do
+        local tex = BIT.Art.Texture(entry.slot, activeArt)
+        if tex then
+          entry.tex:SetTexture(tex)
+          if entry.flipUp and flipUp then
+            entry.tex:SetTexCoord(0, 1, 1, 0)
+          else
+            entry.tex:SetTexCoord(0, 1, 0, 1)
+          end
+          entry.tex:Show()
+        else
+          entry.tex:Hide()
+        end
+      end
+    end
+
     if motionPill then
       motionPill:SetChecked(type(BIT.GlobalReducedMotion) == "function" and BIT.GlobalReducedMotion() == true)
     end
   end
 
-  for i, spec in ipairs(PRESET_CARDS) do
-    local pf = CreateFrame("Button", nil, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    pf:SetSize(cardW, cardH)
-    pf:SetPoint("TOPLEFT", holder, "TOPLEFT", (i - 1) * (cardW + cardGap), -2)
-    if type(pf.SetBackdrop) == "function" then
-      pf:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-    end
-    UI.RoundHighlight(pf, { 1, 1, 1, 0.04 })
-
-    pf.id = spec.id
-    pf.tag = spec.tag
-    pf.title = pf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    pf.title:SetPoint("TOPLEFT", 10, -9)
-    pf.title:SetText(BIT.L(spec.label))
-
-    pf.badge = pf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    pf.badge:SetPoint("TOPRIGHT", -10, -11)
-
-    local desc = pf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    desc:SetPoint("TOPLEFT", 10, -28)
-    desc:SetPoint("RIGHT", -10, 0)
-    desc:SetJustifyH("LEFT")
-    desc:SetWordWrap(true)
-    desc:SetTextColor(0.56, 0.61, 0.69)
-    desc:SetText(BIT.L(spec.desc))
-
-    -- Mini health + DoT preview bar at bottom of card
-    local barBg = pf:CreateTexture(nil, "BACKGROUND")
-    barBg:SetHeight(10)
-    barBg:SetPoint("BOTTOMLEFT", 10, 10)
-    barBg:SetPoint("BOTTOMRIGHT", -10, 10)
-    barBg:SetColorTexture(0.04, 0.05, 0.07, 1)
-
-    local hp = pf:CreateTexture(nil, "ARTWORK")
-    hp:SetHeight(8)
-    hp:SetPoint("LEFT", barBg, "LEFT", 1, 0)
-    hp:SetWidth(math.floor((cardW - 22) * 0.56))
-    hp:SetColorTexture(0.80, 0.22, 0.19, 1)
-
-    local ov = pf:CreateTexture(nil, "OVERLAY")
-    ov:SetHeight(8)
-    ov:SetPoint("RIGHT", hp, "RIGHT", 0, 0)
-    ov:SetWidth(math.floor((cardW - 22) * 0.30))
-    if spec.tex then
-      ov:SetTexture(spec.tex)
-      ov:SetVertexColor(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
-    else
-      ov:SetColorTexture(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
-    end
-
-    if spec.glow then
-      local gl = pf:CreateTexture(nil, "OVERLAY", nil, 1)
-      gl:SetSize(22, 16)
-      gl:SetPoint("LEFT", ov, "LEFT", -11, 0)
-      gl:SetTexture("Interface\\AddOns\\UsefulPlatesAndTooltips\\Core\\Textures\\FX\\Glow")
-      gl:SetBlendMode("ADD")
-      gl:SetVertexColor(1.0, 0.65, 0.20, 0.72)
-    end
-
-    if spec.edge then
-      local ed = pf:CreateTexture(nil, "OVERLAY", nil, 2)
-      ed:SetSize(2, 8)
-      ed:SetPoint("LEFT", ov, "LEFT", 0, 0)
-      ed:SetColorTexture(spec.edge[1], spec.edge[2], spec.edge[3], spec.edge[4])
-    end
-
-    pf:SetScript("OnClick", function()
-      if BIT.Presets and BIT.Presets.Apply then BIT.Presets.Apply(spec.id) end
-      paint()
-      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-    end)
-    presetFrames[i] = pf
+  local function applyPreset(id)
+    if Presets and Presets.Apply then Presets.Apply(id) end
+    paint()
+    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
   end
 
-  -- Bottom row: Segmented Art Style bar + inline Global Reduced Motion toggle pill
+  for i, id in ipairs(order) do
+    local x = (i - 1) * (cardW + cardGap)
+    local pf
+    if Presets and type(Presets.BuildCard) == "function" then
+      pf = Presets.BuildCard(holder, id, x, cardW, cardH, applyPreset, nil, {
+        yOffset = -2,
+        flat = true,
+        compact = true,
+        activeBadge = true,
+      })
+    else
+      pf = CreateFrame("Button", nil, holder)
+      pf:SetSize(cardW, cardH)
+      pf:SetPoint("TOPLEFT", holder, "TOPLEFT", x, -2)
+      pf._presetId = id
+    end
+    presetCards[i] = pf
+  end
+
+  -- Drive live animated previews only while Overview is visible (stops on page switch or window hide).
+  local animTick = 0
+  local function setRunning(on)
+    for i = 1, #presetCards do
+      local c = presetCards[i]
+      if type(c.SetAnimationsRunning) == "function" then pcall(c.SetAnimationsRunning, c, on) end
+    end
+  end
+  holder:SetScript("OnUpdate", function(_, elapsed)
+    animTick = animTick + (elapsed or 0)
+    if animTick < 0.033 then return end
+    local dt = math.min(animTick, 0.05)
+    animTick = 0
+    for i = 1, #presetCards do
+      local c = presetCards[i]
+      if type(c.StepPreview) == "function" then pcall(c.StepPreview, c, dt) end
+    end
+  end)
+  holder:SetScript("OnShow", function()
+    setRunning(true)
+    paint()
+  end)
+  holder:SetScript("OnHide", function()
+    setRunning(false)
+  end)
+  if holder:IsShown() then setRunning(true) end
+
+  -- Bottom row: Segmented Art Style bar + live icon preview strip + inline Reduced Motion pill
   local rule = holder:CreateTexture(nil, "ARTWORK")
   rule:SetHeight(1)
-  rule:SetPoint("TOPLEFT", 0, -(cardH + 14))
-  rule:SetPoint("TOPRIGHT", 0, -(cardH + 14))
+  rule:SetPoint("TOPLEFT", 0, -(cardH + 12))
+  rule:SetPoint("TOPRIGHT", 0, -(cardH + 12))
   rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
 
   local bottomRow = CreateFrame("Frame", nil, holder)
-  bottomRow:SetPoint("TOPLEFT", 0, -(cardH + 24))
-  bottomRow:SetPoint("TOPRIGHT", 0, -(cardH + 24))
+  bottomRow:SetPoint("TOPLEFT", 0, -(cardH + 20))
+  bottomRow:SetPoint("TOPRIGHT", 0, -(cardH + 20))
   bottomRow:SetHeight(28)
 
   local artLbl = bottomRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -201,6 +167,15 @@ local function buildQuickStyleCard(holder, innerW, ctx)
     prevAnchor = ab
   end
 
+  local iconAnchor = prevAnchor
+  for i, spec in ipairs(ART_PREVIEW_SLOTS) do
+    local tex = bottomRow:CreateTexture(nil, "ARTWORK")
+    tex:SetSize(18, 18)
+    tex:SetPoint("LEFT", iconAnchor, "RIGHT", i == 1 and 12 or 5, 0)
+    artIcons[i] = { tex = tex, slot = spec.slot, flipUp = spec.flipUp }
+    iconAnchor = tex
+  end
+
   motionPill = UI.TogglePill(bottomRow, function(_, on)
     if type(BIT.SetGlobalReducedMotion) == "function" then BIT.SetGlobalReducedMotion(on) end
   end)
@@ -212,11 +187,11 @@ local function buildQuickStyleCard(holder, innerW, ctx)
 
   BIT._refreshOverviewStyle = paint
   paint()
-  local totalH = cardH + 60
+  local totalH = cardH + 54
   return totalH, function(w)
     if w and w > 240 then
-      local nw = math.max(120, math.floor((w - 2 * cardGap) / 3))
-      for i, pf in ipairs(presetFrames) do
+      local nw = math.max(220, math.floor((w - 2 * cardGap) / 3))
+      for i, pf in ipairs(presetCards) do
         pf:SetWidth(nw)
         pf:ClearAllPoints()
         pf:SetPoint("TOPLEFT", holder, "TOPLEFT", (i - 1) * (nw + cardGap), -2)
