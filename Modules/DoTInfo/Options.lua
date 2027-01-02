@@ -331,7 +331,7 @@ local function buildPreview(pane)
     BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
     local scene = BIT.UI.Preview.Scene(pane, CARD_WIDTH, 190)
-    scene:SetPoint("TOP", pane, "TOP", 0, -44)
+    scene:SetPoint("TOP", pane, "TOP", 0, -10)
 
     local targetMock = BIT.UI.Preview.TargetFrame(scene, {
         name = "Murloc Raider", level = "12", health = preview.health, layerFrame = pane,
@@ -803,6 +803,7 @@ if Reg then
     Reg.RegisterSection({
         id = "nameplates", pageId = PID, title = "Nameplates & Focus Appearance", order = 5,
         collapsible = true, collapsedByDefault = true,
+        showActionWhenCollapsed = true,
         headerAction = {
             label = "Copy from Marker tab",
             tooltip = "Copies target marker fill, color, outline, height and kill icon to nameplates and focus.",

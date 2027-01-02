@@ -351,8 +351,8 @@ local function buildDockedPreview(dock)
   local UI, Rows = BIT.UI, BIT.Looks.Rows
   UI.PreviewHeader(dock, "Live preview", 12)
 
-  local col = UI.ScrollColumn(dock)
-  col:SetPoint("TOPLEFT", dock, "TOPLEFT", 4, -38)
+  local col = UI.ScrollColumn(dock, { thin = true })
+  col:SetPoint("TOPLEFT", dock, "TOPLEFT", 4, -6)
   col:SetPoint("BOTTOMRIGHT", dock, "BOTTOMRIGHT", -4, 6)
   local inner = col.content
 

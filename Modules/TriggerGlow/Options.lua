@@ -93,7 +93,7 @@ local function buildPreview(pane)
   BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
   local cardW = PREVIEW_WIDTH - 2 * SIDE
   local scene = BIT.UI.Preview.Scene(pane, cardW, 236)
-  scene:SetPoint("TOP", pane, "TOP", 0, -44)
+  scene:SetPoint("TOP", pane, "TOP", 0, -10)
 
   BIT.ClearArray(sampleButtons)
   local rows = isRetail() and { { 1, 3 }, { 4, 5 } } or { { 1, 2, 3 }, { 4, 5 } }
@@ -363,6 +363,12 @@ if Reg then
     order = 4,
     collapsible = true,
     collapsedByDefault = true,
+    badge = function()
+      if showAllLethalClasses then return BIT.L("All classes") end
+      local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
+      if cls then return string.format(BIT.L("Class: %s"), classLabel(cls)) end
+      return nil
+    end,
     note = "Every spell the estimate can price as direct damage, filtered to your class by default. Tick Show all classes to edit other classes. Weapon attacks and finishers are not listed here.",
     keywords = { "lethal", "spells", "class", "kill", "direct damage", "all classes" },
     dynamicOptions = function()

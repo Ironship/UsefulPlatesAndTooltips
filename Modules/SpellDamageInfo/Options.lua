@@ -171,7 +171,7 @@ local function buildPreview(pane)
     local row, col = math.floor((i - 1) / PER_ROW), (i - 1) % PER_ROW
     local inRow = math.min(PER_ROW, #SAMPLES - row * PER_ROW)
     local shift = (PER_ROW - inRow) * (span + gap) / 2
-    mocks[i] = mockButton(pane, sample, gap + shift + col * (span + gap), 44 + row * (span + 56))
+    mocks[i] = mockButton(pane, sample, gap + shift + col * (span + gap), 14 + row * (span + 56))
   end
 
   local hint, hintRule = BIT.UI.PreviewHint(pane, "", 12)

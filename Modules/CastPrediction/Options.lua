@@ -172,7 +172,7 @@ local function buildPreview(pane)
     BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
     local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 216)
-    scene:SetPoint("TOP", pane, "TOP", 0, -44)
+    scene:SetPoint("TOP", pane, "TOP", 0, -10)
 
     local mock = BIT.UI.Preview.TargetFrame(scene, {
         name = "Murloc Raider", level = "12", health = preview.health, layerFrame = pane,

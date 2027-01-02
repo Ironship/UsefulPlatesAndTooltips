@@ -140,7 +140,7 @@ local function buildLivePreview(pane)
   BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
   scene = BIT.UI.Preview.Scene(pane, CARD_WIDTH, SCENE_HEIGHT)
-  scene:SetPoint("TOP", pane, "TOP", 0, -44)
+  scene:SetPoint("TOP", pane, "TOP", 0, -10)
   scene.caption = scene:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   scene.kits = {
     player = BIT.UI.Preview.PlayerFrame(scene, { name = "You" }),

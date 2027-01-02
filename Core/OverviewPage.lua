@@ -1,9 +1,9 @@
 -- UsefulPlatesAndTooltips: Overview & Quick Style + Global Bar Appearance pages.
 -- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
 --
--- Centralizes cross-module visual presets (Minimal / Classic / Juicy), Art Style switcher
--- (Stylized 2D / Pixel Art / Classic — moved out of ProfilesPage), Global Reduced Motion,
--- the 1-click Module Matrix, and the shared BIT.Style Appearance editor.
+-- Visual Quick Setup dashboard: 3 clickable Visual Preset cards (Minimal / Classic / Juicy) with
+-- mini bar previews, segmented Art Style bar (Stylized 2D / Pixel Art / Classic), inline Reduced
+-- Motion pill, 2-column Module Matrix tiles with Open -> jump links, and shared BIT.Style editor.
 
 local _, BIT = ...
 local Reg = BIT and BIT.SettingsRegistry
@@ -21,6 +21,332 @@ local function profilePending()
   return BIT.Profiles and type(BIT.Profiles.PendingReload) == "function" and BIT.Profiles.PendingReload() or false
 end
 
+local PRESET_CARDS = {
+  {
+    id = "minimal",
+    label = "Minimal",
+    tag = "Calm",
+    desc = "Flat translucent fills, no pulses, subtle kill icons, low distraction.",
+    overlay = { 0.63, 0.31, 0.90, 0.45 },
+    edge = nil,
+  },
+  {
+    id = "classic",
+    label = "Classic",
+    tag = "Crisp",
+    desc = "Striped fills, dashed outlines, Blizzard-style bars and readable labels.",
+    overlay = { 0.63, 0.25, 0.94, 0.85 },
+    edge = { 1.00, 0.82, 0.23, 0.95 },
+  },
+  {
+    id = "juicy",
+    label = "Juicy",
+    tag = "Expressive",
+    desc = "Animated FX fills, school particles, sparks and expressive kill cues.",
+    overlay = { 0.95, 0.45, 0.16, 0.92 },
+    edge = { 1.00, 0.68, 0.16, 1.00 },
+  },
+}
+
+local function buildQuickStyleCard(holder, innerW, ctx)
+  local UI = BIT.UI
+  local F = UI.FLAT
+  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+  local cardGap = 10
+  local cardW = math.max(120, math.floor((innerW - 2 * cardGap) / 3))
+  local cardH = 88
+
+  local presetFrames = {}
+  local artButtons = {}
+  local motionPill
+
+  local function paint()
+    local activePreset = BIT.Presets and BIT.Presets.Get and BIT.Presets.Get() or "classic"
+    for _, pf in ipairs(presetFrames) do
+      local isOn = (pf.id == activePreset)
+      if type(pf.SetBackdropColor) == "function" then
+        if isOn then
+          pf:SetBackdropColor(0.145, 0.125, 0.078, 1)
+          pf:SetBackdropBorderColor(0.84, 0.67, 0.22, 1)
+        else
+          pf:SetBackdropColor(0.063, 0.078, 0.110, 1)
+          pf:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
+        end
+      end
+      pf.title:SetTextColor(isOn and 1 or 0.95, isOn and 0.89 or 0.96, isOn and 0.48 or 0.98)
+      pf.badge:SetText(isOn and ("|cffffd13b" .. BIT.L("Active") .. "|r") or ("|cff7e8a9f" .. BIT.L(pf.tag) .. "|r"))
+    end
+
+    local activeArt = BIT.Art and BIT.Art.Get and BIT.Art.Get() or "2d"
+    for _, ab in ipairs(artButtons) do
+      ab:SetKind(ab.artId == activeArt and "active" or "subtle")
+    end
+
+    if motionPill then
+      motionPill:SetChecked(type(BIT.GlobalReducedMotion) == "function" and BIT.GlobalReducedMotion() == true)
+    end
+  end
+
+  for i, spec in ipairs(PRESET_CARDS) do
+    local pf = CreateFrame("Button", nil, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    pf:SetSize(cardW, cardH)
+    pf:SetPoint("TOPLEFT", holder, "TOPLEFT", (i - 1) * (cardW + cardGap), -2)
+    if type(pf.SetBackdrop) == "function" then
+      pf:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+    end
+    UI.RoundHighlight(pf, { 1, 1, 1, 0.04 })
+
+    pf.id = spec.id
+    pf.tag = spec.tag
+    pf.title = pf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    pf.title:SetPoint("TOPLEFT", 10, -9)
+    pf.title:SetText(BIT.L(spec.label))
+
+    pf.badge = pf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    pf.badge:SetPoint("TOPRIGHT", -10, -11)
+
+    local desc = pf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    desc:SetPoint("TOPLEFT", 10, -28)
+    desc:SetPoint("RIGHT", -10, 0)
+    desc:SetJustifyH("LEFT")
+    desc:SetWordWrap(true)
+    desc:SetTextColor(0.56, 0.61, 0.69)
+    desc:SetText(BIT.L(spec.desc))
+
+    -- Mini health + DoT preview bar at bottom of card
+    local barBg = pf:CreateTexture(nil, "BACKGROUND")
+    barBg:SetHeight(10)
+    barBg:SetPoint("BOTTOMLEFT", 10, 10)
+    barBg:SetPoint("BOTTOMRIGHT", -10, 10)
+    barBg:SetColorTexture(0.04, 0.05, 0.07, 1)
+
+    local hp = pf:CreateTexture(nil, "ARTWORK")
+    hp:SetHeight(8)
+    hp:SetPoint("LEFT", barBg, "LEFT", 1, 0)
+    hp:SetWidth(math.floor((cardW - 22) * 0.56))
+    hp:SetColorTexture(0.80, 0.22, 0.19, 1)
+
+    local ov = pf:CreateTexture(nil, "OVERLAY")
+    ov:SetHeight(8)
+    ov:SetPoint("RIGHT", hp, "RIGHT", 0, 0)
+    ov:SetWidth(math.floor((cardW - 22) * 0.30))
+    ov:SetColorTexture(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
+
+    if spec.edge then
+      local ed = pf:CreateTexture(nil, "OVERLAY", nil, 2)
+      ed:SetSize(2, 8)
+      ed:SetPoint("LEFT", ov, "LEFT", 0, 0)
+      ed:SetColorTexture(spec.edge[1], spec.edge[2], spec.edge[3], spec.edge[4])
+    end
+
+    pf:SetScript("OnClick", function()
+      if BIT.Presets and BIT.Presets.Apply then BIT.Presets.Apply(spec.id) end
+      paint()
+      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+    end)
+    presetFrames[i] = pf
+  end
+
+  -- Bottom row: Segmented Art Style bar + inline Global Reduced Motion toggle pill
+  local rule = holder:CreateTexture(nil, "ARTWORK")
+  rule:SetHeight(1)
+  rule:SetPoint("TOPLEFT", 0, -(cardH + 14))
+  rule:SetPoint("TOPRIGHT", 0, -(cardH + 14))
+  rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
+
+  local bottomRow = CreateFrame("Frame", nil, holder)
+  bottomRow:SetPoint("TOPLEFT", 0, -(cardH + 24))
+  bottomRow:SetPoint("TOPRIGHT", 0, -(cardH + 24))
+  bottomRow:SetHeight(28)
+
+  local artLbl = bottomRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  artLbl:SetPoint("LEFT", 2, 0)
+  artLbl:SetText(BIT.L("Art style"))
+
+  local artList = (BIT.Art and type(BIT.Art.List) == "function" and BIT.Art.List()) or {
+    { id = "2d", label = "Stylized 2D" },
+    { id = "pixel", label = "Pixel Art" },
+    { id = "classic", label = "Classic" },
+  }
+  local prevAnchor = artLbl
+  for _, entry in ipairs(artList) do
+    local ab = UI.FlatButton(bottomRow, entry.literal and entry.label or BIT.L(entry.label), 92, function()
+      if BIT.Art and BIT.Art.Set then BIT.Art.Set(entry.id) end
+      paint()
+      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+    end, { height = 24, kind = "subtle" })
+    ab.artId = entry.id
+    ab:Fit(72, 128)
+    ab:SetPoint("LEFT", prevAnchor, "RIGHT", prevAnchor == artLbl and 10 or 4, 0)
+    artButtons[#artButtons + 1] = ab
+    prevAnchor = ab
+  end
+
+  motionPill = UI.TogglePill(bottomRow, function(_, on)
+    if type(BIT.SetGlobalReducedMotion) == "function" then BIT.SetGlobalReducedMotion(on) end
+  end)
+  motionPill:SetPoint("RIGHT", bottomRow, "RIGHT", -2, 0)
+
+  local motionLbl = bottomRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  motionLbl:SetPoint("RIGHT", motionPill, "LEFT", -8, 0)
+  motionLbl:SetText(BIT.L("Global reduced motion (bar FX)"))
+
+  BIT._refreshOverviewStyle = paint
+  paint()
+  local totalH = cardH + 60
+  return totalH, function(w)
+    if w and w > 240 then
+      local nw = math.max(120, math.floor((w - 2 * cardGap) / 3))
+      for i, pf in ipairs(presetFrames) do
+        pf:SetWidth(nw)
+        pf:ClearAllPoints()
+        pf:SetPoint("TOPLEFT", holder, "TOPLEFT", (i - 1) * (nw + cardGap), -2)
+      end
+    end
+    paint()
+    return totalH
+  end
+end
+
+local function buildModuleMatrixCard(holder, innerW, ctx)
+  local UI = BIT.UI
+  local F = UI.FLAT
+  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+  local modNames = type(BIT.HubModuleOrder) == "function" and BIT.HubModuleOrder() or {}
+  local gapX, gapY = 10, 7
+  local tileH = 44
+  local cols = 2
+  local tileW = math.max(160, math.floor((innerW - gapX) / cols))
+  local tiles = {}
+
+  local function refreshTiles()
+    local locked = profilePending()
+    for _, t in ipairs(tiles) do
+      local on = BIT.IsSwitchedOn(t.modName)
+      local running = BIT.state[t.modName] == "on"
+      local pending = (on ~= running)
+      t.pill:SetChecked(on)
+      t.pill:SetEnabled(not locked)
+      t.frame:SetAlpha(locked and 0.55 or (on and 1 or 0.72))
+      if pending then
+        t.desc:SetText("|cffffcb40" .. BIT.L("Changes take effect after a reload of the interface.") .. "|r")
+      elseif not on then
+        t.desc:SetText(BIT.L("Switched off."))
+      else
+        t.desc:SetText(t.summary)
+      end
+    end
+  end
+
+  for i, modName in ipairs(modNames) do
+    local tab = BIT.tabs and BIT.tabs[modName] or {}
+    local page = nil
+    for _, p in ipairs(Reg.GetAllPages()) do
+      if p.moduleName == modName then page = p; break end
+    end
+    local disp = page and (page.literalTitle and page.title or BIT.L(page.title))
+      or (type(BIT.ModuleDisplayName) == "function" and BIT.ModuleDisplayName(modName) or modName)
+    local rawSum = (page and page.subtitle) or tab.summary or ""
+    local summary = rawSum ~= "" and BIT.L(rawSum) or ""
+
+    local col = (i - 1) % cols
+    local row = math.floor((i - 1) / cols)
+    local f = CreateFrame("Frame", nil, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(tileW, tileH)
+    f:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tileW + gapX), -row * (tileH + gapY))
+    if type(f.SetBackdrop) == "function" then
+      f:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+      f:SetBackdropColor(0.066, 0.082, 0.114, 1)
+      f:SetBackdropBorderColor(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
+    end
+
+    local pill = UI.TogglePill(f, function(_, v)
+      BIT.SetSwitchedOn(modName, v)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, v) end
+      refreshTiles()
+      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+    end)
+    pill:SetPoint("LEFT", 10, 0)
+
+    local openBtn = UI.FlatButton(f, BIT.L("Open") .. " >", 58, function()
+      if ctx and ctx.openPage then ctx.openPage(page and page.id or modName) end
+    end, { height = 20, kind = "ghost" })
+    openBtn:Fit(54, 78)
+    openBtn:SetPoint("RIGHT", -8, 0)
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title:SetPoint("TOPLEFT", pill, "TOPRIGHT", 10, 4)
+    title:SetPoint("RIGHT", openBtn, "LEFT", -8, 0)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    title:SetText(disp)
+
+    local desc = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    desc:SetPoint("BOTTOMLEFT", pill, "BOTTOMRIGHT", 10, -4)
+    desc:SetPoint("RIGHT", openBtn, "LEFT", -8, 0)
+    desc:SetJustifyH("LEFT")
+    desc:SetWordWrap(false)
+    desc:SetTextColor(0.50, 0.54, 0.61)
+    desc:SetText(summary)
+
+    tiles[i] = { frame = f, pill = pill, desc = desc, modName = modName, summary = summary }
+  end
+
+  local numRows = math.ceil(#modNames / cols)
+  local footY = numRows * (tileH + gapY) + 6
+  local btnEnableAll = UI.FlatButton(holder, BIT.L("Enable all"), 92, function()
+    if profilePending() then return end
+    for _, modName in ipairs(modNames) do
+      BIT.SetSwitchedOn(modName, true)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, true) end
+    end
+    refreshTiles()
+    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+  end, { height = 22, kind = "ghost" })
+  btnEnableAll:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -footY)
+
+  local btnDisableAll = UI.FlatButton(holder, BIT.L("Disable all"), 92, function()
+    if profilePending() then return end
+    for _, modName in ipairs(modNames) do
+      BIT.SetSwitchedOn(modName, false)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, false) end
+    end
+    refreshTiles()
+    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+  end, { height = 22, kind = "ghost" })
+  btnDisableAll:SetPoint("LEFT", btnEnableAll, "RIGHT", 6, 0)
+
+  local tipText = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  tipText:SetPoint("LEFT", btnDisableAll, "RIGHT", 12, 0)
+  tipText:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
+  tipText:SetJustifyH("LEFT")
+  tipText:SetWordWrap(false)
+  tipText:SetText(BIT.L("Toggle switches take full effect after /reload."))
+
+  BIT._refreshOverviewModules = refreshTiles
+  refreshTiles()
+  local totalH = footY + 26
+  return totalH, function(w)
+    if w and w > 240 then
+      local nw = math.max(160, math.floor((w - gapX) / cols))
+      for i, t in ipairs(tiles) do
+        local col = (i - 1) % cols
+        local row = math.floor((i - 1) / cols)
+        t.frame:SetWidth(nw)
+        t.frame:ClearAllPoints()
+        t.frame:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (nw + gapX), -row * (tileH + gapY))
+      end
+    end
+    refreshTiles()
+    return totalH
+  end
+end
+
+BIT._refreshOverviewPage = function()
+  if BIT._refreshOverviewStyle then BIT._refreshOverviewStyle() end
+  if BIT._refreshOverviewModules then BIT._refreshOverviewModules() end
+end
+
 ---------------------------------------------------------------------------------------------
 -- Page 1.1: Overview & Quick Setup Dashboard
 ---------------------------------------------------------------------------------------------
@@ -29,82 +355,36 @@ Reg.RegisterPage({
   id = "overview.dashboard",
   groupId = "overview",
   title = "Quick Setup & Dashboard",
-  subtitle = "Apply a global visual preset, switch art style, or enable and disable modules for this profile.",
+  subtitle = "Pick a global visual preset, switch icon art style, or enable and jump straight into any module.",
   order = 1,
   plain = true,
   tabWords = { "overview", "style", "home", "dashboard" },
+  testAction = {
+    label = "Preset gallery...",
+    tooltip = "Compare Minimal, Classic and Juicy side by side with live animated unit frame and nameplate previews.",
+    run = function()
+      if BIT.Presets and BIT.Presets.OpenPicker then BIT.Presets.OpenPicker(false) end
+    end,
+  },
 })
 
 Reg.RegisterSection({
   id = "quick_style",
   pageId = "overview.dashboard",
-  title = "Quick Style & Art",
+  title = "Visual Preset & Art Style",
   order = 1,
-  note = "Changes apply live across running modules without resetting your learned combat data or custom frame paths.",
   keywords = { "preset", "juicy", "minimal", "classic", "art", "pixel", "2d", "theme", "style", "reduced motion" },
 })
 
-local PRESET_LIST = {
-  { id = "minimal", label = "Minimal" },
-  { id = "classic", label = "Classic" },
-  { id = "juicy",   label = "Juicy" },
-}
-
-Reg.RegisterOptions({
-  {
-    id = "overview.visualPreset",
-    pageId = "overview.dashboard",
-    sectionId = "quick_style",
-    type = "dropdown",
-    label = "Visual preset",
-    tooltip = "Applies a unified Minimal, Classic or Juicy visual style across all modules at once.",
-    keywords = { "preset", "juicy", "minimal", "classic", "theme", "global look", "visual" },
-    options = PRESET_LIST,
-    get = function() return BIT.Presets and BIT.Presets.Get() or "classic" end,
-    set = function(id)
-      if BIT.Presets and BIT.Presets.Apply then BIT.Presets.Apply(id) end
-    end,
-  },
-  {
-    id = "overview.presetGallery",
-    pageId = "overview.dashboard",
-    sectionId = "quick_style",
-    type = "button",
-    label = "Live animated preset picker",
-    buttonText = "Open preset gallery...",
-    tooltip = "Compare Minimal, Classic and Juicy side by side with live animated unit frame and nameplate previews.",
-    keywords = { "preset", "gallery", "picker", "preview", "juicy", "minimal", "classic" },
-    onClick = function()
-      if BIT.Presets and BIT.Presets.OpenPicker then BIT.Presets.OpenPicker(false) end
-    end,
-  },
-  {
-    id = "overview.artStyle",
-    pageId = "overview.dashboard",
-    sectionId = "quick_style",
-    type = "dropdown",
-    label = "Art style",
-    tooltip = "Switches Soul Shards, combo orbs, range marks, upgrade arrows and markers between Stylized 2D, Pixel Art and Classic. Takes effect at once.",
-    keywords = { "art", "art style", "2d", "stylized", "pixel", "pixel art", "classic", "icons", "shards", "arrows" },
-    options = function() return BIT.Art and BIT.Art.List() or {} end,
-    get = function() return BIT.Art and BIT.Art.Get() or "2d" end,
-    set = function(id)
-      if BIT.Art and BIT.Art.Set then BIT.Art.Set(id) end
-    end,
-  },
-  {
-    id = "overview.globalReducedMotion",
-    pageId = "overview.dashboard",
-    sectionId = "quick_style",
-    type = "checkbox",
-    label = "Global reduced motion (bar FX)",
-    tooltip = "Calms animated bar particle emitters and heavy motion effects across modules while keeping bars readable.",
-    keywords = { "reduced motion", "animation", "particles", "fx", "cpu", "performance", "calm" },
-    get = function() return type(BIT.GlobalReducedMotion) == "function" and BIT.GlobalReducedMotion() or false end,
-    set = function(v)
-      if type(BIT.SetGlobalReducedMotion) == "function" then BIT.SetGlobalReducedMotion(v) end
-    end,
-  },
+Reg.RegisterOption({
+  id = "overview.quickStyleCards",
+  pageId = "overview.dashboard",
+  sectionId = "quick_style",
+  type = "custom",
+  label = "Visual preset, Art style & Reduced motion",
+  tooltip = "Choose Minimal, Classic or Juicy across all modules, switch 2D / Pixel / Classic art style, or toggle global reduced motion.",
+  keywords = { "preset", "juicy", "minimal", "classic", "art style", "2d", "stylized", "pixel", "reduced motion", "theme" },
+  buildCustom = buildQuickStyleCard,
 })
 
 Reg.RegisterSection({
@@ -112,7 +392,6 @@ Reg.RegisterSection({
   pageId = "overview.dashboard",
   title = "Modules in This Profile",
   order = 2,
-  layout = "grid2",
   note = function()
     if profilePending() then
       return BIT.L("Type /reload to edit the newly selected profile.")
@@ -123,72 +402,17 @@ Reg.RegisterSection({
   end,
   literalNote = true,
   keywords = { "modules", "enable", "disable", "toggle", "matrix", "enable all", "disable all" },
-  dynamicOptions = function()
-    local list = {}
-    local modNames = type(BIT.HubModuleOrder) == "function" and BIT.HubModuleOrder() or {}
-    local locked = profilePending()
-    for i, modName in ipairs(modNames) do
-      local tab = BIT.tabs and BIT.tabs[modName] or {}
-      local disp = type(BIT.ModuleDisplayName) == "function" and BIT.ModuleDisplayName(modName) or modName
-      list[#list + 1] = {
-        id = "overview.mod." .. modName,
-        pageId = "overview.dashboard",
-        sectionId = "module_matrix",
-        type = "checkbox",
-        order = i,
-        label = disp,
-        literal = true,
-        tooltip = tab.summary,
-        keywords = { "enable", "disable", "module", modName, disp },
-        disabled = function() return profilePending() end,
-        get = function() return BIT.IsSwitchedOn(modName) end,
-        set = function(v)
-          BIT.SetSwitchedOn(modName, v)
-          if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, v) end
-          if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-        end,
-      }
-    end
-    list[#list + 1] = {
-      id = "overview.mod.enableAll",
-      pageId = "overview.dashboard",
-      sectionId = "module_matrix",
-      type = "button",
-      order = 100,
-      label = "All modules",
-      buttonText = "Enable all",
-      tooltip = "Switches every available module on in this profile (takes effect after /reload).",
-      keywords = { "enable all", "modules", "all" },
-      disabled = function() return locked or profilePending() end,
-      onClick = function()
-        for _, modName in ipairs(BIT.HubModuleOrder()) do
-          BIT.SetSwitchedOn(modName, true)
-          if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, true) end
-        end
-        if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-      end,
-    }
-    list[#list + 1] = {
-      id = "overview.mod.disableAll",
-      pageId = "overview.dashboard",
-      sectionId = "module_matrix",
-      type = "button",
-      order = 101,
-      label = "Turn off all modules",
-      buttonText = "Disable all",
-      tooltip = "Switches every module off in this profile (takes effect after /reload).",
-      keywords = { "disable all", "modules", "off" },
-      disabled = function() return locked or profilePending() end,
-      onClick = function()
-        for _, modName in ipairs(BIT.HubModuleOrder()) do
-          BIT.SetSwitchedOn(modName, false)
-          if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, false) end
-        end
-        if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-      end,
-    }
-    return list
-  end,
+})
+
+Reg.RegisterOption({
+  id = "overview.moduleMatrix",
+  pageId = "overview.dashboard",
+  sectionId = "module_matrix",
+  type = "custom",
+  label = "Enable or disable modules",
+  tooltip = "Toggle any module on or off for this profile, or jump straight to its settings page.",
+  keywords = { "modules", "enable all", "disable all", "toggle", "switch", "dotinfo", "cast", "heals", "shields", "glow", "range" },
+  buildCustom = buildModuleMatrixCard,
 })
 
 ---------------------------------------------------------------------------------------------
@@ -398,7 +622,7 @@ Reg.RegisterOptions({
       local panel = BIT.UI.Appearance(holder, "*", {
         shapes = { "segments", "bar", "dots", "diamond" },
         font = true, geometry = true, border = true, scale = true, opacity = true,
-        width = math.max(360, width),
+        width = math.max(360, math.min(520, width)),
       })
       panel:SetPoint("TOPLEFT", 0, 0)
       panel.onLayout = function()

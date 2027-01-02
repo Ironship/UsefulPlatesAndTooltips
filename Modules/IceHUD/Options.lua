@@ -77,7 +77,7 @@ local function buildDockedPreview(pane)
   BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
 
   local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 132)
-  scene:SetPoint("TOP", pane, "TOP", 0, -40)
+  scene:SetPoint("TOP", pane, "TOP", 0, -10)
 
   local BAR_W, BAR_H = 24, 86
   local activeBar = CreateFrame("Frame", nil, scene)

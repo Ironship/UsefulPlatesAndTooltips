@@ -924,4 +924,35 @@ BIT.RegisterLocale("ruRU", {
   ["Hunter Range Rail Appearance"] = "Оформление шкалы дальности охотника",
   ["Reset all Hunter Range Ladder settings (including rail appearance) to defaults?"] =
     "Сбросить все настройки шкалы дальности охотника (включая оформление) к значениям по умолчанию?",
+
+  -- Redesign visual polish strings
+  ["Art: %s"] = "Стиль: %s",
+  ["Preview: On"] = "Превью: Вкл",
+  ["Preview: Off"] = "Превью: Выкл",
+  ["Presets"] = "Пресеты",
+  ["Mock · silent"] = "Образец · тихо",
+  ["%d modules"] = "Модулей: %d",
+  ["%d active"] = "Активно: %d",
+  ["%d options"] = "Опций: %d",
+  ["Enabled"] = "Вкл",
+  ["Reload pending"] = "Нужен /reload",
+  ["Open"] = "Открыть",
+  ["Active"] = "Активно",
+  ["Calm"] = "Спокойный",
+  ["Crisp"] = "Чёткий",
+  ["Expressive"] = "Яркий",
+  ["Flat translucent fills, no pulses, subtle kill icons, low distraction."] =
+    "Плоские полупрозрачные заливки без пульсации и сдержанные значки.",
+  ["Striped fills, dashed outlines, Blizzard-style bars and readable labels."] =
+    "Полосатые заливки, пунктирные контуры и чёткие подписи.",
+  ["Animated FX fills, school particles, sparks and expressive kill cues."] =
+    "Анимированные FX-заливки, частицы школ, искры и яркие сигналы добивания.",
+  ["Visual Preset & Art Style"] = "Визуальный пресет и стиль",
+  ["Pick a global visual preset, switch icon art style, or enable and jump straight into any module."] =
+    "Выберите общий пресет, переключите стиль значков или откройте любой модуль.",
+  ["Preset gallery..."] = "Галерея пресетов...",
+  ["Toggle switches take full effect after /reload."] =
+    "Переключатели полностью вступают в силу после /reload.",
+  ["All classes"] = "Все классы",
+  ["Class: %s"] = "Класс: %s",
 })

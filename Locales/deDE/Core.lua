@@ -923,4 +923,35 @@ BIT.RegisterLocale("deDE", {
   ["Hunter Range Rail Appearance"] = "Aussehen der Jäger-Reichweitenleiste",
   ["Reset all Hunter Range Ladder settings (including rail appearance) to defaults?"] =
     "Alle Einstellungen der Jäger-Reichweitenleiste (einschließlich Aussehen) auf Standard zurücksetzen?",
+
+  -- Redesign visual polish strings
+  ["Art: %s"] = "Stil: %s",
+  ["Preview: On"] = "Vorschau: An",
+  ["Preview: Off"] = "Vorschau: Aus",
+  ["Presets"] = "Vorlagen",
+  ["Mock · silent"] = "Beispiel · stumm",
+  ["%d modules"] = "%d Module",
+  ["%d active"] = "%d aktiv",
+  ["%d options"] = "%d Optionen",
+  ["Enabled"] = "Aktiv",
+  ["Reload pending"] = "Neuladen nötig",
+  ["Open"] = "Öffnen",
+  ["Active"] = "Aktiv",
+  ["Calm"] = "Ruhig",
+  ["Crisp"] = "Klar",
+  ["Expressive"] = "Lebhaft",
+  ["Flat translucent fills, no pulses, subtle kill icons, low distraction."] =
+    "Flache transparente Füllungen, kein Pulsieren, dezente Kill-Symbole.",
+  ["Striped fills, dashed outlines, Blizzard-style bars and readable labels."] =
+    "Gestreifte Füllungen, gestrichelte Ränder und gut lesbare Beschriftungen.",
+  ["Animated FX fills, school particles, sparks and expressive kill cues."] =
+    "Animierte FX-Füllungen, Schulpartikel, Funken und auffällige Kill-Signale.",
+  ["Visual Preset & Art Style"] = "Optik-Vorlage & Symbolstil",
+  ["Pick a global visual preset, switch icon art style, or enable and jump straight into any module."] =
+    "Wählt eine globale Optik-Vorlage, wechselt den Symbolstil oder springt direkt in ein Modul.",
+  ["Preset gallery..."] = "Vorlagengalerie...",
+  ["Toggle switches take full effect after /reload."] =
+    "Schalter wirken vollständig erst nach /reload.",
+  ["All classes"] = "Alle Klassen",
+  ["Class: %s"] = "Klasse: %s",
 })

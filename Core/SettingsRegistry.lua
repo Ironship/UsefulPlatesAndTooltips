@@ -596,45 +596,106 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     end
   end
 
+  -- Highlight matching query tokens inside plain label strings for Search Results.
+  local function highlightQuery(text, rawQuery)
+    if type(text) ~= "string" or text == "" or type(rawQuery) ~= "string" or rawQuery == "" then return text end
+    local clean = stripEscapes(text)
+    local q = stripEscapes(rawQuery)
+    if #q < 2 then return clean end
+    local escaped = q:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+    local loClean = foldText(clean)
+    local loQ = foldText(q)
+    -- Fast case-insensitive match for ASCII tokens (safe UTF-8 slicing).
+    if q:match("^[%w%s%-]+$") then
+      local out = clean:gsub("([" .. q:sub(1, 1):lower() .. q:sub(1, 1):upper() .. "]" .. escaped:sub(2) .. ")",
+        "|cffffe47a%1|r")
+      if out ~= clean then return out end
+    end
+    local sIdx = loClean:find(loQ, 1, true)
+    if sIdx then
+      local eIdx = sIdx + #loQ - 1
+      if eIdx <= #clean then
+        return clean:sub(1, sIdx - 1) .. "|cffffe47a" .. clean:sub(sIdx, eIdx) .. "|r" .. clean:sub(eIdx + 1)
+      end
+    end
+    return clean
+  end
+
   -- Widget factories -----------------------------------------------------------------------
+  local F = UI.FLAT
   local function newCard()
-    local card = UI.Card(content, 0.94)
+    local card = UI.HairlineCard(content, { bg = F.cardBg, border = F.border })
+    local headBg = card:CreateTexture(nil, "BACKGROUND")
+    headBg:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
+    headBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -1)
+    headBg:SetHeight(30)
+    headBg:SetColorTexture(F.cardHeadBg[1], F.cardHeadBg[2], F.cardHeadBg[3], 1)
+
     local headBtn = CreateFrame("Button", nil, card)
-    headBtn:SetHeight(22)
-    headBtn:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -8)
+    headBtn:SetHeight(28)
+    headBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -2)
     headBtn:SetPoint("RIGHT", card, "RIGHT", -CARD_PAD, 0)
-    UI.RoundHighlight(headBtn, { 1, 0.82, 0, 0.08 })
-    local chevron = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    chevron:SetPoint("LEFT", 2, 0)
-    chevron:SetTextColor(1, 0.82, 0)
+    UI.RoundHighlight(headBtn, { 1, 0.82, 0, 0.06 })
+    local chevron = UI.Chevron(headBtn, 11)
+    chevron:SetPoint("LEFT", 6, 0)
     local title = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     title:SetJustifyH("LEFT")
-    title:SetTextColor(UI.COLOR.heading[1], UI.COLOR.heading[2], UI.COLOR.heading[3])
+    title:SetWordWrap(false)
+    title:SetTextColor(0.95, 0.78, 0.29)
+
     local rule = card:CreateTexture(nil, "ARTWORK")
-    local d = UI.COLOR.divider
-    rule:SetColorTexture(d[1], d[2], d[3], d[4])
+    rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
     rule:SetHeight(1)
-    local actBtn = UI.Button(card, "", 96, nil)
-    actBtn:SetHeight(20)
-    actBtn:SetNormalFontObject("GameFontNormalSmall")
-    actBtn:SetHighlightFontObject("GameFontHighlightSmall")
+
+    local badge = CreateFrame("Frame", nil, card, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    badge:SetHeight(18)
+    if type(badge.SetBackdrop) == "function" then
+      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+      badge:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+      badge:SetBackdropColor(1, 1, 1, 0.045)
+      badge:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
+    end
+    badge.text = badge:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    badge.text:SetPoint("CENTER", 0, 0)
+    badge.text:SetTextColor(0.62, 0.67, 0.76)
+    badge:Hide()
+
+    local actBtn = UI.FlatButton(card, "", 96, nil, { height = 20, kind = "ghost" })
     actBtn:Hide()
+
     local note = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     note:SetJustifyH("LEFT")
     note:SetWordWrap(true)
+    note:SetTextColor(0.56, 0.61, 0.69)
     note:Hide()
-    card.headBtn, card.chevron, card.title, card.rule, card.actBtn, card.note =
-      headBtn, chevron, title, rule, actBtn, note
+
+    card.headBg, card.headBtn, card.chevron, card.title, card.rule, card.badge, card.actBtn, card.note =
+      headBg, headBtn, chevron, title, rule, badge, actBtn, note
     return card
+  end
+
+  local function addRowChrome(row)
+    local hover = row:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(F.hoverRow[1], F.hoverRow[2], F.hoverRow[3], F.hoverRow[4])
+    local guide = row:CreateTexture(nil, "ARTWORK")
+    guide:SetWidth(2)
+    guide:SetPoint("TOPLEFT", 9, 0)
+    guide:SetPoint("BOTTOMLEFT", 9, 0)
+    guide:SetColorTexture(F.goldGuide[1], F.goldGuide[2], F.goldGuide[3], F.goldGuide[4])
+    guide:Hide()
+    row.guide = guide
   end
 
   local function newCheckbox()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(ROW_HEIGHT)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    addRowChrome(row)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
+    row.label:SetTextColor(0.91, 0.93, 0.96)
     local box = CreateFrame("CheckButton", nil, row)
-    box:SetSize(24, 24)
+    box:SetSize(22, 22)
     UI.SkinCheck(box)
     row.widget = box
     box.settingsRow = row
@@ -644,15 +705,19 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newGridCheck()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(24)
+    local hover = row:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(F.hoverRow[1], F.hoverRow[2], F.hoverRow[3], F.hoverRow[4])
     local box = CreateFrame("CheckButton", nil, row)
-    box:SetSize(22, 22)
-    box:SetPoint("LEFT", row, "LEFT", 0, 0)
+    box:SetSize(20, 20)
+    box:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -2)
     UI.SkinCheck(box)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.label:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    row.label:SetPoint("TOPLEFT", box, "TOPRIGHT", 6, -3)
     row.label:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.label:SetJustifyH("LEFT")
-    row.label:SetWordWrap(false)
+    row.label:SetWordWrap(true)
+    row.label:SetTextColor(0.89, 0.91, 0.95)
     row.widget = box
     box.settingsRow = row
     return row
@@ -661,18 +726,21 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newSlider()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(ROW_HEIGHT)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    addRowChrome(row)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
+    row.label:SetTextColor(0.91, 0.93, 0.96)
     local sl = CreateFrame("Slider", nil, row)
     sl:SetOrientation("HORIZONTAL")
-    sl:SetHeight(18)
+    sl:SetHeight(16)
     sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
     local thumb = sl:GetThumbTexture()
-    if thumb and thumb.SetSize then thumb:SetSize(16, 22) end
-    UI.SkinSlider(sl, 6)
+    if thumb and thumb.SetSize then thumb:SetSize(14, 20) end
+    UI.SkinSlider(sl, 5)
     local val = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    val:SetPoint("LEFT", sl, "RIGHT", 8, 0)
-    val:SetJustifyH("LEFT")
+    val:SetWidth(44)
+    val:SetJustifyH("RIGHT")
+    val:SetTextColor(0.84, 0.87, 0.93)
     row.widget = sl
     row.valueText = val
     sl.settingsRow = row
@@ -682,19 +750,30 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newDropdown()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(ROW_HEIGHT)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    addRowChrome(row)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    local btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.label:SetTextColor(0.91, 0.93, 0.96)
+    local btn = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
     btn:SetHeight(22)
-    UI.SkinButton(btn)
+    if type(btn.SetBackdrop) == "function" then
+      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+      btn:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+      btn:SetBackdropColor(0.11, 0.135, 0.18, 1)
+      btn:SetBackdropBorderColor(0.24, 0.28, 0.36, 1)
+    end
+    UI.RoundHighlight(btn, { 1, 1, 1, 0.06 })
     local swatch = btn:CreateTexture(nil, "ARTWORK")
-    swatch:SetPoint("LEFT", 8, 0)
+    swatch:SetPoint("LEFT", 7, 0)
     local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetJustifyH("LEFT")
     text:SetWordWrap(false)
-    local arrow = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    arrow:SetPoint("RIGHT", -8, 0)
-    arrow:SetText("v")
+    local arrow = btn:CreateTexture(nil, "OVERLAY")
+    arrow:SetSize(9, 9)
+    arrow:SetPoint("RIGHT", -6, 0)
+    arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+    if type(arrow.SetRotation) == "function" then arrow:SetRotation(-math.pi / 2) end
+    arrow:SetVertexColor(1, 0.82, 0.23, 0.9)
     btn.label, btn.arrow, btn.swatch = text, arrow, swatch
     row.widget = btn
     btn.settingsRow = row
@@ -704,10 +783,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newButtonRow()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(ROW_HEIGHT)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    addRowChrome(row)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    local btn = UI.Button(row, "", 160, nil)
-    btn:SetHeight(22)
+    row.label:SetTextColor(0.91, 0.93, 0.96)
+    local btn = UI.FlatButton(row, "", 160, nil, { height = 22, kind = "subtle" })
     row.widget = btn
     btn.settingsRow = row
     return row
@@ -716,11 +796,22 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newEditBoxRow()
     local row = CreateFrame("Frame", nil, content)
     row:SetHeight(ROW_HEIGHT)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    addRowChrome(row)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    local box = UI.EditBox(row, 160, 22)
-    local subBtn = UI.Button(row, "", 56, nil)
-    subBtn:SetHeight(22)
+    row.label:SetTextColor(0.91, 0.93, 0.96)
+    local box = CreateFrame("EditBox", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    box:SetSize(160, 22)
+    if type(box.SetBackdrop) == "function" then
+      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
+      box:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+      box:SetBackdropColor(F.inputBg[1], F.inputBg[2], F.inputBg[3], 1)
+      box:SetBackdropBorderColor(0.22, 0.26, 0.34, 1)
+    end
+    box:SetFontObject("GameFontHighlightSmall")
+    box:SetTextInsets(6, 6, 0, 0)
+    box:SetAutoFocus(false)
+    local subBtn = UI.FlatButton(row, "", 56, nil, { height = 22, kind = "subtle" })
     subBtn:Hide()
     row.widget = box
     row.inlineBtn = subBtn
@@ -732,43 +823,26 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local function newNoteRow()
     local row = CreateFrame("Frame", nil, content)
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    row.text:SetPoint("TOPLEFT", 4, 0)
+    row.text:SetPoint("TOPLEFT", 6, 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(true)
-    return row
-  end
-
-  local function newSearchHeader()
-    local row = CreateFrame("Frame", nil, content)
-    row:SetHeight(24)
-    row.crumb = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.crumb:SetPoint("LEFT", 2, 0)
-    row.crumb:SetJustifyH("LEFT")
-    row.crumb:SetTextColor(1, 0.82, 0)
-    row.jumpBtn = UI.Button(row, "", 110, nil)
-    row.jumpBtn:SetHeight(20)
-    row.jumpBtn:SetNormalFontObject("GameFontNormalSmall")
-    row.jumpBtn:SetHighlightFontObject("GameFontHighlightSmall")
-    row.jumpBtn:SetPoint("RIGHT", 0, 0)
-    row.crumb:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
+    row.text:SetTextColor(0.56, 0.61, 0.69)
     return row
   end
 
   local function newCustomJump()
     local row = CreateFrame("Frame", nil, content)
-    row:SetHeight(34)
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.label:SetPoint("TOPLEFT", 4, -2)
+    row:SetHeight(38)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.label:SetPoint("TOPLEFT", 6, -4)
     row.label:SetJustifyH("LEFT")
+    row.label:SetTextColor(0.94, 0.95, 0.98)
     row.desc = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    row.desc:SetPoint("TOPLEFT", 4, -18)
+    row.desc:SetPoint("TOPLEFT", 6, -20)
     row.desc:SetJustifyH("LEFT")
     row.desc:SetWordWrap(false)
-    row.jumpBtn = UI.Button(row, "", 116, nil)
-    row.jumpBtn:SetHeight(22)
-    row.jumpBtn:SetNormalFontObject("GameFontNormalSmall")
-    row.jumpBtn:SetHighlightFontObject("GameFontHighlightSmall")
-    row.jumpBtn:SetPoint("RIGHT", -2, 0)
+    row.jumpBtn = UI.FlatButton(row, "", 108, nil, { height = 22, kind = "ghost" })
+    row.jumpBtn:SetPoint("RIGHT", -4, 0)
     row.label:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
     row.desc:SetPoint("RIGHT", row.jumpBtn, "LEFT", -8, 0)
     row.widget = row.jumpBtn
@@ -793,10 +867,17 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   end
 
   local function bindOptionRow(card, opt, innerW, yCard, yAbsBase, isSearch)
-    local indent = (not isSearch and (opt.indent or 0) or 0) * 14
-    local labelW = math.min(245, math.max(170, math.floor(innerW * 0.46)))
-    local controlW = math.min(240, math.max(150, innerW - labelW - 14))
+    local isIndented = (not isSearch) and ((opt.indent or 0) > 0)
+    local indent = isIndented and ((opt.indent or 0) * 14) or 0
+    local controlW = math.min(254, math.max(168, math.floor(innerW * 0.44)))
+    local controlX = innerW - controlW - 4
+    local labelW = math.max(120, controlX - 16 - indent)
     local modOff = opt.moduleName and not Reg.IsModuleReady(opt.moduleName)
+    local function displayLabel()
+      local raw = resolveLabel(opt)
+      if isSearch and currentQuery ~= "" then return highlightQuery(raw, currentQuery) end
+      return raw
+    end
 
     -- In Search Results, custom widgets and switched-off modules render a clean Jump card.
     if isSearch and (opt.type == "custom" or modOff) then
@@ -883,11 +964,12 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", 4 + indent, 0)
-      row.label:SetWidth(math.max(60, labelW - 10 - indent))
-      row.label:SetText(resolveLabel(opt))
+      row.label:SetPoint("LEFT", 6 + indent, 0)
+      row.label:SetWidth(labelW)
+      row.label:SetText(displayLabel())
+      if row.guide then row.guide:SetShown(isIndented) end
       row.widget:ClearAllPoints()
-      row.widget:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      row.widget:SetPoint("LEFT", row, "LEFT", controlX, 0)
       UI.FitRow(row, ROW_HEIGHT)
       attachTooltip(row, opt)
       row.widget:SetScript("OnClick", function(self)
@@ -896,7 +978,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         afterUserChange(opt)
       end)
       function row:Refresh()
-        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         local v = type(opt.get) == "function" and (opt.get() and true or false) or false
         self.widget:SetChecked(v)
         applyRowDim(self, self.widget, nil, isOptionDisabled(opt))
@@ -914,14 +996,18 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", 4 + indent, 0)
-      row.label:SetWidth(math.max(60, labelW - 10 - indent))
-      row.label:SetText(resolveLabel(opt))
+      row.label:SetPoint("LEFT", 6 + indent, 0)
+      row.label:SetWidth(labelW)
+      row.label:SetText(displayLabel())
+      if row.guide then row.guide:SetShown(isIndented) end
       local sl = row.widget
       local valText = row.valueText
       sl:ClearAllPoints()
-      sl:SetPoint("LEFT", row, "LEFT", labelW + 2, 0)
-      sl:SetWidth(math.max(96, controlW - 48))
+      sl:SetPoint("LEFT", row, "LEFT", controlX, 0)
+      sl:SetWidth(math.max(96, controlW - 50))
+      valText:ClearAllPoints()
+      valText:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+      valText:SetWidth(44)
       local minV, maxV, step = opt.min or 0, opt.max or 100, opt.step or 1
       sl:SetMinMaxValues(minV, maxV)
       sl:SetValueStep(step)
@@ -948,7 +1034,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         self:SetValue(self:GetValue() + (delta or 0) * step)
       end)
       function row:Refresh()
-        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         updating = true
         local v = type(opt.get) == "function" and tonumber(opt.get()) or minV
         v = BIT.Clamp(v or minV, minV, maxV)
@@ -970,12 +1056,13 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", 4 + indent, 0)
-      row.label:SetWidth(math.max(60, labelW - 10 - indent))
-      row.label:SetText(resolveLabel(opt))
+      row.label:SetPoint("LEFT", 6 + indent, 0)
+      row.label:SetWidth(labelW)
+      row.label:SetText(displayLabel())
+      if row.guide then row.guide:SetShown(isIndented) end
       local btn = row.widget
       btn:ClearAllPoints()
-      btn:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      btn:SetPoint("LEFT", row, "LEFT", controlX, 0)
       btn:SetWidth(controlW)
       UI.FitRow(row, ROW_HEIGHT)
       attachTooltip(row, opt)
@@ -1087,12 +1174,13 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", 4 + indent, 0)
-      row.label:SetWidth(math.max(60, labelW - 10 - indent))
-      row.label:SetText(resolveLabel(opt))
+      row.label:SetPoint("LEFT", 6 + indent, 0)
+      row.label:SetWidth(labelW)
+      row.label:SetText(displayLabel())
+      if row.guide then row.guide:SetShown(isIndented) end
       local btn = row.widget
       btn:ClearAllPoints()
-      btn:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      btn:SetPoint("LEFT", row, "LEFT", controlX, 0)
       btn:SetWidth(controlW)
       UI.FitRow(row, ROW_HEIGHT)
       attachTooltip(row, opt)
@@ -1101,7 +1189,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         afterUserChange(opt)
       end)
       function row:Refresh()
-        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         local btxt = type(opt.buttonText) == "function" and opt.buttonText()
           or (opt.literalButton and opt.buttonText or BIT.L(opt.buttonText or "Run"))
         btn:SetText(btxt or "")
@@ -1120,13 +1208,14 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -yCard)
       row:SetWidth(innerW)
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", 4 + indent, 0)
-      row.label:SetWidth(math.max(60, labelW - 10 - indent))
-      row.label:SetText(resolveLabel(opt))
+      row.label:SetPoint("LEFT", 6 + indent, 0)
+      row.label:SetWidth(labelW)
+      row.label:SetText(displayLabel())
+      if row.guide then row.guide:SetShown(isIndented) end
       local box = row.widget
       local sub = row.inlineBtn
       box:ClearAllPoints()
-      box:SetPoint("LEFT", row, "LEFT", labelW, 0)
+      box:SetPoint("LEFT", row, "LEFT", controlX, 0)
       box:SetMaxLetters(opt.maxLetters or 120)
       local boxW = controlW
       if type(opt.inlineButton) == "table" then
@@ -1188,7 +1277,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     row:SetParent(card)
     row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD + colX, -yCard)
     row:SetWidth(colW)
+    row.label:SetWidth(math.max(40, colW - 30))
     row.label:SetText(resolveLabel(opt))
+    local sh = type(row.label.GetStringHeight) == "function" and row.label:GetStringHeight() or 14
+    local h = math.max(24, math.ceil((type(sh) == "number" and sh or 14) + 10))
+    row:SetHeight(h)
     attachTooltip(row, opt)
     row.widget:SetScript("OnClick", function(self)
       local v = self:GetChecked() and true or false
@@ -1203,42 +1296,40 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     end
     row:Refresh()
     activeRows[#activeRows + 1] = row
-    rowByOptId[opt.id] = { row = row, widget = row.widget, yTop = yAbsBase + yCard, height = 24 }
-    return row
+    rowByOptId[opt.id] = { row = row, widget = row.widget, yTop = yAbsBase + yCard, height = h }
+    return row, h
   end
 
   local function setupCardHeader(card, titleText, innerW, opts)
     local collapsible = opts and opts.collapsible
     local open = not collapsible or (opts and opts.open)
-    card.headBtn:SetWidth(innerW)
     if collapsible then
-      card.chevron:SetText(open and "[-]" or "[+]")
+      card.chevron:SetExpanded(open)
       card.chevron:Show()
       card.title:ClearAllPoints()
-      card.title:SetPoint("LEFT", card.chevron, "RIGHT", 6, 0)
+      card.title:SetPoint("LEFT", card.chevron, "RIGHT", 7, 0)
       card.headBtn:EnableMouse(true)
       card.headBtn.gamepadSkip = nil
       card.headBtn:SetScript("OnClick", opts.onToggle)
     else
       card.chevron:Hide()
       card.title:ClearAllPoints()
-      card.title:SetPoint("LEFT", 2, 0)
+      card.title:SetPoint("LEFT", 8, 0)
       card.headBtn:EnableMouse(false)
       card.headBtn.gamepadSkip = true
       card.headBtn:SetScript("OnClick", nil)
     end
-    card.title:SetText(titleText)
+    card.title:SetText(opts and opts.rawHeader and titleText or titleText:upper())
 
-    local rightEdge = -CARD_PAD
-    if opts and type(opts.headerAction) == "table" and open then
+    local rightAnchor = card
+    local rightEdgePad = 10
+    if opts and type(opts.headerAction) == "table" and (open or opts.showActionWhenCollapsed) then
       local ha = opts.headerAction
       local label = ha.literal and ha.label or BIT.L(ha.label or "")
       card.actBtn:SetText(label)
-      local fs = card.actBtn:GetFontString()
-      local w = math.max(82, math.ceil((fs and fs:GetStringWidth() or 60)) + 18)
-      card.actBtn:SetWidth(w)
+      card.actBtn:Fit(78, 160)
       card.actBtn:ClearAllPoints()
-      card.actBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -CARD_PAD, -8)
+      card.actBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -rightEdgePad, -6)
       card.actBtn:SetScript("OnClick", function()
         if type(ha.onClick) == "function" then ha.onClick() end
         renderer:RefreshValues()
@@ -1257,17 +1348,44 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         card.actBtn:SetScript("OnLeave", nil)
       end
       card.actBtn:Show()
-      rightEdge = -(CARD_PAD + w + 8)
+      rightAnchor = card.actBtn
+      rightEdgePad = 6
     else
       card.actBtn:Hide()
     end
-    card.title:SetPoint("RIGHT", card, "RIGHT", rightEdge, 0)
 
-    local y = 34
+    if opts and type(opts.badgeText) == "string" and opts.badgeText ~= "" then
+      card.badge.text:SetText(opts.badgeText)
+      local bw = math.max(52, math.ceil((card.badge.text:GetStringWidth() or 40)) + 16)
+      card.badge:SetWidth(bw)
+      card.badge:ClearAllPoints()
+      if rightAnchor == card then
+        card.badge:SetPoint("TOPRIGHT", card, "TOPRIGHT", -rightEdgePad, -7)
+      else
+        card.badge:SetPoint("RIGHT", rightAnchor, "LEFT", -rightEdgePad, 0)
+      end
+      card.badge:Show()
+      rightAnchor = card.badge
+      rightEdgePad = 6
+    else
+      card.badge:Hide()
+    end
+
+    -- Anchor headBtn strictly left of right-side badge/action button so clicks never overlap!
+    card.headBtn:ClearAllPoints()
+    card.headBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -2)
+    if rightAnchor == card then
+      card.headBtn:SetPoint("RIGHT", card, "RIGHT", -10, 0)
+    else
+      card.headBtn:SetPoint("RIGHT", rightAnchor, "LEFT", -6, 0)
+    end
+    card.title:SetPoint("RIGHT", card.headBtn, "RIGHT", -6, 0)
+
+    local y = 32
     if open then
       card.rule:ClearAllPoints()
-      card.rule:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -32)
-      card.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -CARD_PAD, -32)
+      card.rule:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -31)
+      card.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -31)
       card.rule:Show()
       y = 38
       local noteText = opts and opts.note or nil
@@ -1381,12 +1499,27 @@ function Reg.CreateRenderer(scrollCol, hostApi)
           card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
           card:SetWidth(cardW)
           local title = sec.literalTitle and (sec.title or "") or BIT.L(sec.title or "")
+          local optBadge
+          if collapsible and not open then
+            local cnt = 0
+            for _, o in ipairs(visibleOpts) do
+              if o.type ~= "note" then cnt = cnt + 1 end
+            end
+            if cnt > 0 then optBadge = string.format(BIT.L("%d options"), cnt) end
+          elseif type(sec.badge) == "function" then
+            local okB, bTxt = pcall(sec.badge)
+            if okB and type(bTxt) == "string" and bTxt ~= "" then optBadge = bTxt end
+          elseif type(sec.badge) == "string" and sec.badge ~= "" then
+            optBadge = BIT.L(sec.badge)
+          end
           local cy = setupCardHeader(card, title, innerW, {
             collapsible = collapsible,
             open = open,
             note = sec.note,
             literalNote = sec.literalNote,
             headerAction = sec.headerAction,
+            badgeText = optBadge,
+            showActionWhenCollapsed = sec.showActionWhenCollapsed,
             onToggle = function()
               renderer:SetAccordionOpen(pageId, sec.id, not open)
               renderer:RenderPage(pageId)
@@ -1396,22 +1529,31 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
           if open then
             if sec.layout == "grid2" then
-              local colGap = 12
+              local colGap = 14
               local colW = math.floor((innerW - colGap) / 2)
               local gridIdx = 0
+              local rowMaxH = 24
               for _, opt in ipairs(visibleOpts) do
                 if opt.type == "checkbox" then
                   local col = gridIdx % 2
-                  if col == 0 and gridIdx > 0 then cy = cy + 26 end
-                  bindGridCheck(card, opt, col * (colW + colGap), colW, cy, y)
+                  if col == 0 and gridIdx > 0 then
+                    cy = cy + rowMaxH + 4
+                    rowMaxH = 24
+                  end
+                  local _, h = bindGridCheck(card, opt, col * (colW + colGap), colW, cy, y)
+                  if h > rowMaxH then rowMaxH = h end
                   gridIdx = gridIdx + 1
                 else
-                  if gridIdx > 0 then cy = cy + 28; gridIdx = 0 end
+                  if gridIdx > 0 then
+                    cy = cy + rowMaxH + 6
+                    gridIdx = 0
+                    rowMaxH = 24
+                  end
                   local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
                   cy = cy + h
                 end
               end
-              if gridIdx > 0 then cy = cy + 26 end
+              if gridIdx > 0 then cy = cy + rowMaxH + 4 end
             else
               for _, opt in ipairs(visibleOpts) do
                 local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
@@ -1420,7 +1562,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
             end
           end
 
-          card:SetHeight(open and (cy + 8) or 36)
+          card:SetHeight(open and (cy + 8) or 32)
           y = y + card:GetHeight() + CARD_GAP
         end
       end
@@ -1476,9 +1618,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       local gName = b.group and BIT.L(b.group.title) or ""
       local pName = b.page.literalTitle and (b.page.title or "") or BIT.L(b.page.title or "")
       local sName = b.section and (b.section.literalTitle and b.section.title or BIT.L(b.section.title or "")) or nil
-      local crumb = sName and (gName .. "  >  " .. pName .. "  >  " .. sName) or (gName .. "  >  " .. pName)
+      local crumb = sName and (gName .. "  |cff7e8a9f>|r  " .. pName .. "  |cff7e8a9f>|r  " .. sName)
+        or (gName .. "  |cff7e8a9f>|r  " .. pName)
       local firstOpt = b.items[1]
       local cy = setupCardHeader(card, crumb, innerW, {
+        rawHeader = true,
         headerAction = {
           label = BIT.L("Go to section"),
           literal = true,

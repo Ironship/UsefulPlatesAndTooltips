@@ -298,7 +298,7 @@ local function buildDockedPreview(pane, host)
   BIT.UI.PreviewHeader(pane, "Live preview", 12)
 
   local scene = BIT.UI.Preview.Scene(pane, PANE_WIDTH - 24, 126)
-  scene:SetPoint("TOP", pane, "TOP", 0, -40)
+  scene:SetPoint("TOP", pane, "TOP", 0, -10)
   local plate = BIT.UI.Preview.Nameplate(scene, { width = 190, health = 62 })
   plate.frame:SetPoint("TOP", scene, "TOP", 0, -44)
   scene.plate = plate
