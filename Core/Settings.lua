@@ -26,6 +26,7 @@ local SHORT_LABEL = {
   ResourceDing = "Points",
   Range = "Range",
   ShieldsInfo = "Shields",
+  IceHUD = "IceHUD",
   HealPrediction = "Heals",
   HunterRangeFinder = "Hunter",
   TriggerGlow = "Glow",
@@ -34,7 +35,7 @@ local SHORT_LABEL = {
 -- The hub's tab order: the prediction modules and the bar overlays first, then the item/number helpers, the tool page last.
 -- A module that is not listed (a new one) follows in load order, before the tool pages.
 local HUB_ORDER = {
-  "SpellDamageInfo", "CastPrediction", "DoTInfo", "HealPrediction", "ShieldsInfo", "TriggerGlow",
+  "SpellDamageInfo", "CastPrediction", "DoTInfo", "HealPrediction", "ShieldsInfo", "IceHUD", "TriggerGlow",
   "StatsInfo", "ResourceDing", "Range", "HunterRangeFinder",
 }
 

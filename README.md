@@ -138,7 +138,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art** (with crisp wh
 
 ![Gamepad and UI Compatibility](docs/images/gamepad-compat-banner.png)
 
-*   **Extensive UI Support:** Built-in integrations for *ElvUI, DaylightUI, HydraUI, EllesmereUI, Platynator, Plater, KuiNameplates, NeatPlates/TidyPlates, Threat Plates, X-Perl, Shadowed Unit Frames (SUF), Cell, Bartender4, AutoBar, Baganator, Syndicator, PadBag/PadBank*, plus automatic **Smooth Animated Bars** cooperation (steps aside automatically where SAB already draws DoTs, heals, shields, Weakened Soul, or mana cost) and an interactive frame picker (`/upt frame` / `/upt pick`) for custom unit frames and nameplates.
+*   **Extensive UI Support:** Built-in integrations for *ElvUI, DaylightUI, HydraUI, EllesmereUI, Platynator, Plater, KuiNameplates, NeatPlates/TidyPlates, Threat Plates, X-Perl, Shadowed Unit Frames (SUF), Cell, Bartender4, AutoBar, Baganator, Syndicator, PadBag/PadBank*, and *IceHUD* (DoT, cast, HoT, and incoming-heal overlays plus kill icons on IceHUD's vertical health bars, configured under `/upt icehud`), plus automatic **Smooth Animated Bars** cooperation (steps aside automatically where SAB already draws DoTs, heals, shields, Weakened Soul, or mana cost) and an interactive frame picker (`/upt frame` / `/upt pick`) for custom unit frames and nameplates.
 *   **Taint-Free Gamepad Support:** Fully tested and designed for gamepad players (the author plays primarily on a gamepad!).
 *   **High-FPS & Low-Overhead Runtime:** 60 Hz animation capping with a global emitter budget, idle-sleeping drivers, cached layout/aura lookups, and a built-in opt-in profiler (`/upt perf`).
 *   **Character & Named Profiles (`/upt profile`):** Use the shared *Default* profile, per-character profiles, or named profiles while keeping learned combat data and language intact.
@@ -152,7 +152,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art** (with crisp wh
 *   `/upt preset` — Switch global style preset (`minimal`, `classic`, `juicy`)
 *   `/upt profile` — Open Profiles or switch profiles (`list`, `char`, `default`, `use <name>`)
 *   `/upt frame` / `/upt pick` — Inspect or interactively pick custom unit/plate frames
-*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` — Jump directly to module tabs
+*   `/upt cast` · `/upt dot` · `/upt heals` · `/upt glow` · `/upt stats` · `/upt hunter` · `/upt icehud` — Jump directly to module tabs
 *   `/upt perf` — Toggle the built-in opt-in CPU/memory profiler (`slow`, `reset`, `off`)
 *   `/upt api` — Print public API versions and listener counts
 

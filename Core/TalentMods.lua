@@ -102,7 +102,7 @@ local function activeTalents()
 end
 
 function TM.Percent(spellID, school, part, isHeal, skipSchool)
-  if isRetail() then return 0 end
+  if (BIT.DescriptionHasStats and BIT.DescriptionHasStats()) or isRetail() then return 0 end
   local key = tostring(spellID) .. "|" .. tostring(school) .. "|" .. tostring(part) .. "|" .. tostring(isHeal)
     .. (skipSchool and "|ns" or "")
   local hit = answers[key]
