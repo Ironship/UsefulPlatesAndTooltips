@@ -268,10 +268,14 @@ function P.TargetFrame(parent, opts)
     local barText = P.fontOr("TextStatusBarText", "GameFontHighlightSmall")
     out.healthPercent = healthBar:CreateFontString(nil, "OVERLAY", barText)
     out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 5, -1)
+    out.healthPercent:SetJustifyH("LEFT")
     out.healthPercent:SetText(string.format("%d%%", math.floor(health + 0.5)))
     out.healthValue = healthBar:CreateFontString(nil, "OVERLAY", barText)
     out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -5, -1)
+    out.healthValue:SetJustifyH("RIGHT")
     out.healthValue:SetText("88")
+    healthBar.LeftText = out.healthPercent
+    healthBar.RightText = out.healthValue
   end
   return out
 end
@@ -360,10 +364,14 @@ function P.PlayerFrame(parent, opts)
     local barText = P.fontOr("TextStatusBarText", "GameFontHighlightSmall")
     out.healthPercent = healthBar:CreateFontString(nil, "OVERLAY", barText)
     out.healthPercent:SetPoint("LEFT", healthBar, "LEFT", 5, -1)
+    out.healthPercent:SetJustifyH("LEFT")
     out.healthPercent:SetText(string.format("%d%%", math.floor(health + 0.5)))
     out.healthValue = healthBar:CreateFontString(nil, "OVERLAY", barText)
     out.healthValue:SetPoint("RIGHT", healthBar, "RIGHT", -5, -1)
+    out.healthValue:SetJustifyH("RIGHT")
     out.healthValue:SetText("100")
+    healthBar.LeftText = out.healthPercent
+    healthBar.RightText = out.healthValue
   end
   return out
 end

@@ -532,7 +532,7 @@ local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit
         isTarget = (unit == nil) or w.isFixedTarget == true or (targetPlate ~= nil and w.plate == targetPlate)
     end
     if BIT.TextOverlay and w.healthBar then
-        if showMarker and unit ~= nil then
+        if showMarker then
             BIT.TextOverlay.Hold(w.healthBar, "dot", w.barStrata, math.min((w.barLevel or FALLBACK_LEVEL) + 35, 9999), w.plate)
         else
             BIT.TextOverlay.Release(w.healthBar, "dot")

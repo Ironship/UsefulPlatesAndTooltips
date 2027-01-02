@@ -395,9 +395,13 @@ local function buildLivePreview(pane)
 
     -- TRY IT: the mock target's own band, never a saved setting.
     local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -14)
+    local simulate
     local bandRow = sliderRow(pane, "Target band", 1, #BAND_ORDER, 1,
         function() return bandIndex(previewBand) or 1 end,
-        function(value) setPreviewBand(BAND_ORDER[value]) end,
+        function(value)
+            if simulate and simulate.Stop then simulate:Stop() end
+            setPreviewBand(BAND_ORDER[value])
+        end,
         { layout = PREVIEW_LAYOUT,
             format = function(v) return bandText(BAND_ORDER[v] or "") end,
             tooltip = "Walks the mock target through every band the rail shows: Y10 to Y35, the 35+ yd "
@@ -407,7 +411,7 @@ local function buildLivePreview(pane)
 
     -- SIMULATE: the target runs in from the far band to melee and into the dead zone.
     local savedBand
-    local simulate = BIT.Looks.Simulate(pane, bandRow, {
+    simulate = BIT.Looks.Simulate(pane, bandRow, {
         x = 6, y = -8, length = 9,
         text = "The target runs in through every band, from 35+ yd to melee and the dead zone.",
         start = function() savedBand = previewBand end,

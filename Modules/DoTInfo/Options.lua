@@ -184,9 +184,7 @@ local function syncDisplayHost()
     if paused ~= window.previewPaused then
         window.previewPaused = paused
         if paused and simulation then
-            simulation:Cancel()
-            simulation = nil
-            window.simulateButton:SetText(BIT.L("Simulate"))
+            stopSimulation()
         end
         ns.setDisplayHost((not paused) and window.host or nil)
         ns.setPlatePreview((not paused) and window.plateHost or nil, preview)
@@ -260,10 +258,20 @@ local function updatePreview()
     ns.refresh()
 end
 
+local savedSimulation
 local function stopSimulation()
     if simulation then
         simulation:Cancel()
         simulation = nil
+        if savedSimulation then
+            preview.health = savedSimulation.health
+            for i = 1, #preview.dots do
+                preview.dots[i].damage = savedSimulation.dots[i] or 0
+            end
+            savedSimulation = nil
+            updatePreview()
+            refreshControls()
+        end
     end
     if window then window.simulateButton:SetText(BIT.L("Simulate")) end
 end
@@ -271,10 +279,18 @@ end
 -- A scripted fight: a DoT lands, ticks, a second DoT lands and makes it lethal, ticks until the target dies.
 local function startSimulation()
     stopSimulation()
+    local savedDots = {}
+    for i = 1, #preview.dots do savedDots[i] = preview.dots[i].damage end
+    savedSimulation = { health = preview.health, dots = savedDots }
     preview.health = 80
     setPreviewDamage(0)
-    local step = 0
+    local step, deadHold = 0, 0
     simulation = C_Timer.NewTicker(SIMULATION_STEP, function()
+        if deadHold > 0 then
+            deadHold = deadHold - 1
+            if deadHold <= 0 then stopSimulation() end
+            return
+        end
         step = step + 1
         local doFlash, dealt, lead = false, 0, nil
         if step == 1 then
@@ -303,7 +319,7 @@ local function startSimulation()
             lead = lead or preview.dots[1]
             ns._onTargetCombatFX(step % 4 == 0, lead and lead.school)
         end
-        if preview.health <= 0 or (step > 5 and previewTotal() <= 0) then stopSimulation() end
+        if preview.health <= 0 or (step > 5 and previewTotal() <= 0) then deadHold = 2 end
     end)
     window.simulateButton:SetText(BIT.L("Stop"))
     updatePreview()

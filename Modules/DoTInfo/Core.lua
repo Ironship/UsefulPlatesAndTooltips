@@ -3578,7 +3578,7 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
     local markersOn = db.showMarkers and db.targetMarkers ~= false and not ns._daylightTint
     local reverse = ns._markerReversed()
     if BIT.TextOverlay and healthBar then
-        if markersOn and not previewHost and total ~= nil and total > 0 then
+        if markersOn and total ~= nil and total > 0 then
             ns._dotTextHeld = true
             local curStrata = ns._lastStrata or (type(clipLayer.GetFrameStrata) == "function" and clipLayer:GetFrameStrata() or nil)
             local curLevel = ns._lastLevel
@@ -3867,7 +3867,7 @@ local function updateLayering(now)
             f:SetFrameLevel(math.min(level + offsets[i], 9999))
         end
         ns._lastStrata, ns._lastLevel = strata, level
-        if BIT.TextOverlay and healthBar and not previewHost and (ns._dotTextHeld or remainingBar:IsShown()) then
+        if BIT.TextOverlay and healthBar and (ns._dotTextHeld or remainingBar:IsShown()) then
             BIT.TextOverlay.Hold(healthBar, "dot", strata, math.min(level + 19, 9998))
         end
         if strata ~= lastStrata or level ~= lastLevel then

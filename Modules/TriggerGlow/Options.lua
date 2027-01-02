@@ -475,6 +475,10 @@ if BIT.RegisterTab then
       reset:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -10, 10)
       refreshControls()
       refreshSample()
+      parent:HookScript("OnShow", function()
+        refreshControls()
+        refreshSample()
+      end)
       if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
         BIT.Presets.Subscribe(function()
           refreshControls()

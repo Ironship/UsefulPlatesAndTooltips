@@ -106,7 +106,7 @@ local function buildPreview(pane)
     end
 
     local skull = scene:CreateTexture(nil, "OVERLAY")
-    skull:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+    skull:SetTexture(M.SkullTexture and M.SkullTexture() or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
     skull:Hide()
 
     -- Muted companion bar on the opposite side so the scene clearly reads as IceHUD's paired bars.
@@ -219,29 +219,50 @@ local function buildPreview(pane)
         return row
     end
 
+    local sim
     local barChoice = placePreview(Rows.Choice(pane, "Bar", BAR_CHOICES,
         function() return state.barKey end,
-        function(v) state.barKey = v; paint() end,
+        function(v)
+            if sim and sim.Stop then sim:Stop() end
+            state.barKey = v
+            paint()
+        end,
         pOpts("Choose which IceHUD vertical bar this sample represents.")), tryIt, 6)
     local healthRow = placePreview(Rows.Slider(pane, "Health", 10, 100, 1,
         function() return state.health end,
-        function(v) state.health = v; paint() end,
+        function(v)
+            if sim and sim.Stop then sim:Stop() end
+            state.health = v
+            paint()
+        end,
         { layout = PREVIEW_LAYOUT, suffix = "%", settings = settings, register = function(r) controls[#controls + 1] = r end }), barChoice)
     local dotRow = placePreview(Rows.Slider(pane, "DoT", 0, 60, 1,
         function() return state.dot end,
-        function(v) state.dot = v; paint() end,
+        function(v)
+            if sim and sim.Stop then sim:Stop() end
+            state.dot = v
+            paint()
+        end,
         { layout = PREVIEW_LAYOUT, suffix = "%", settings = settings, register = function(r) controls[#controls + 1] = r end }), healthRow)
     local castRow = placePreview(Rows.Slider(pane, "Cast", 0, 60, 1,
         function() return state.cast end,
-        function(v) state.cast = v; paint() end,
+        function(v)
+            if sim and sim.Stop then sim:Stop() end
+            state.cast = v
+            paint()
+        end,
         { layout = PREVIEW_LAYOUT, suffix = "%", settings = settings, register = function(r) controls[#controls + 1] = r end }), dotRow)
     local healRow = placePreview(Rows.Slider(pane, "Heal / HoT", 0, 40, 1,
         function() return state.heal end,
-        function(v) state.heal = v; paint() end,
+        function(v)
+            if sim and sim.Stop then sim:Stop() end
+            state.heal = v
+            paint()
+        end,
         { layout = PREVIEW_LAYOUT, suffix = "%", settings = settings, register = function(r) controls[#controls + 1] = r end }), castRow)
 
     local saved
-    BIT.Looks.Simulate(pane, healRow, {
+    sim = BIT.Looks.Simulate(pane, healRow, {
         x = 0, y = -8, length = 6,
         text = "Plays a short IceHUD bar sequence: DoT and cast damage grow down until the skull triggers, then heals rise above health.",
         start = function()
@@ -250,7 +271,7 @@ local function buildPreview(pane)
         frame = function(t)
             if t < 2 then
                 simPhase = BIT.L("DoT + cast building")
-                state.health, state.dot, state.cast, state.heal = 78 - t * 8, 12 + t * 8, 22, 0
+                state.health, state.dot, state.cast, state.heal = math.floor(78 - t * 8 + 0.5), math.floor(12 + t * 8 + 0.5), 22, 0
             elseif t < 4 then
                 simPhase = BIT.L("Lethal damage (skull)")
                 state.health, state.dot, state.cast, state.heal = 42, 24, 24, 0
@@ -258,6 +279,7 @@ local function buildPreview(pane)
                 simPhase = BIT.L("Incoming heal + HoT")
                 state.health, state.dot, state.cast, state.heal = 52, 8, 0, 32
             end
+            refreshControls()
             paint()
         end,
         finish = function()
@@ -267,6 +289,7 @@ local function buildPreview(pane)
                     saved.barKey, saved.health, saved.dot, saved.cast, saved.heal
                 saved = nil
             end
+            refreshControls()
             paint()
         end,
     })
@@ -316,6 +339,18 @@ local BAR_SECTIONS = {
         } },
 }
 
+local PRESETS = {
+    { id = "minimal", label = "Minimal", values = {
+        incomingOpacity = 40, hotOpacity = 45, dotOpacity = 50, castOpacity = 50, skullSize = 20,
+    } },
+    { id = "classic", label = "Classic", values = {
+        incomingOpacity = 55, hotOpacity = 65, dotOpacity = 75, castOpacity = 75, skullSize = 22,
+    } },
+    { id = "juicy", label = "Juicy", values = {
+        incomingOpacity = 65, hotOpacity = 75, dotOpacity = 85, castOpacity = 85, skullSize = 26,
+    } },
+}
+
 if BIT.RegisterTab then
     BIT.RegisterTab("IceHUD", {
         title = "IceHUD",
@@ -329,7 +364,20 @@ if BIT.RegisterTab then
             previewRefresh = nil
             M.EnsureSettings()
 
-            BIT.UI.TabSummary(parent, BIT.L("Overlays on IceHUD's vertical health bars (uses DoTInfo, HealPrediction and CastPrediction as sources)."))
+            local anchor = CreateFrame("Frame", nil, parent)
+            anchor:SetSize(1, 22)
+            anchor:SetPoint("TOPRIGHT", -10, -8)
+            local presetButton = BIT.Looks.PresetButton(parent, PRESETS, function(preset)
+                local vals = (BIT.Presets and type(BIT.Presets.ModuleValues) == "function"
+                    and BIT.Presets.ModuleValues(preset.id, "IceHUD")) or preset.values
+                for k, v in pairs(vals) do settings()[k] = v end
+                changed()
+            end)
+            presetButton:SetPoint("RIGHT", anchor, "LEFT", -8, 0)
+            local presetLabel = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            presetLabel:SetPoint("RIGHT", presetButton, "LEFT", -8, 0)
+            presetLabel:SetText(BIT.L("IceHUD"))
+            BIT.UI.TabSummary(parent, BIT.L("Overlays on IceHUD's vertical health bars (uses DoTInfo, HealPrediction and CastPrediction as sources)."), presetLabel)
 
             local previewPane = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
             previewPane:SetPoint("TOPLEFT", 10, -(BIT.UI.TAB_TOP or 44))
@@ -531,6 +579,18 @@ if BIT.RegisterTab then
                 elseif activeTab and activeTab.Relayout then activeTab:Relayout() end
                 if previewRefresh then previewRefresh() end
             end)
+            if BIT.Art and type(BIT.Art.Subscribe) == "function" then
+                BIT.Art.Subscribe(function()
+                    refreshControls()
+                    if previewRefresh then previewRefresh() end
+                end)
+            end
+            if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+                BIT.Presets.Subscribe(function()
+                    refreshControls()
+                    if previewRefresh then previewRefresh() end
+                end)
+            end
         end,
     })
 end

@@ -1905,6 +1905,9 @@ local function updateLayering(now)
             f:SetFrameStrata(strata)
             f:SetFrameLevel(math.min(level + offsets[i], 9999))
         end
+        if BIT.TextOverlay and healthBar and ns._displayShown and settings and settings.showMarker then
+            BIT.TextOverlay.Hold(healthBar, "cast", strata, math.min(level + 8, 9998))
+        end
         if strata ~= lastStrata or level ~= lastLevel then
             lastStrata, lastLevel = strata, level
             trace(string.format("LAYER target frame top is %s/%d%s", tostring(strata), tonumber(level) or 0,
@@ -2343,7 +2346,7 @@ function ns._syncBarFX(state)
     local on = settings.showMarker == true
     local isPrev = previewHost ~= nil or previewState ~= nil
     if BIT.TextOverlay and healthBar then
-        if on and not previewHost then
+        if on then
             BIT.TextOverlay.Hold(healthBar, "cast", lastStrata, lastLevel and math.min(lastLevel + 8, 9998) or ((read(fillLayer.GetFrameLevel, fillLayer) or 0) + 5))
         else
             BIT.TextOverlay.Release(healthBar, "cast")
@@ -2986,7 +2989,7 @@ function ns._syncPlateBarFX(w, state)
     local on = settings.showMarker == true
     local isPrev = (previewPlate ~= nil and w.plate == previewPlate.plate)
     if BIT.TextOverlay and w.healthBar then
-        if on and not isPrev then
+        if on then
             BIT.TextOverlay.Hold(w.healthBar, "cast", w.barStrata, math.min((w.barLevel or CFG.FALLBACK_PLATE_LEVEL) + 35, 9999), w.plate)
         else
             BIT.TextOverlay.Release(w.healthBar, "cast")

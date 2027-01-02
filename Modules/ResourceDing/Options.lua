@@ -357,10 +357,15 @@ local function buildLivePreview(pane)
   previewScene = scene
 
   local tryIt = BIT.Looks.TryItHeader(pane, scene, 0, -10)
+  local simulate
 
   local points = sliderRow(pane, "Combo points", 0, MAX_POINTS, 1,
     function() return previewState.points end,
-    function(value) previewState.points = value; updateLivePreview() end,
+    function(value)
+      if simulate and simulate.Stop then simulate:Stop() end
+      previewState.points = value
+      updateLivePreview()
+    end,
     { layout = PREVIEW_LAYOUT, tooltip = "How many combo points or soul shards the sample shows." })
   scene.pointsControl = points
   points:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
@@ -383,13 +388,14 @@ local function buildLivePreview(pane)
 
   -- SIMULATE: the points come in one by one, then the finisher spends them.
   local savedPoints
-  local simulate = BIT.Looks.Simulate(pane, diamonds, {
+  simulate = BIT.Looks.Simulate(pane, diamonds, {
     x = 6, y = -6, length = 8,
     text = "The points come in one by one, then the finisher spends them.",
     start = function() savedPoints = previewState.points end,
     frame = function(t)
       local step = math.floor(t / 1)
       previewState.points = step > MAX_POINTS and 0 or math.min(MAX_POINTS, step)
+      if points.Refresh then points:Refresh() end
       updateLivePreview()
     end,
     finish = function()

@@ -93,6 +93,9 @@ Presets.DEFS = {
             ResourceDing = {
                 fullSound = false, shardDiamonds = true, dots = true, shards = true, mana = false, animateMarks = false,
             },
+            IceHUD = {
+                incomingOpacity = 40, hotOpacity = 45, dotOpacity = 50, castOpacity = 50, skullSize = 20,
+            },
         },
     },
 
@@ -162,6 +165,9 @@ Presets.DEFS = {
             },
             ResourceDing = {
                 fullSound = true, shardDiamonds = true, dots = true, shards = true, mana = true, animateMarks = false,
+            },
+            IceHUD = {
+                incomingOpacity = 55, hotOpacity = 65, dotOpacity = 75, castOpacity = 75, skullSize = 22,
             },
         },
     },
@@ -238,6 +244,9 @@ Presets.DEFS = {
             },
             ResourceDing = {
                 fullSound = true, shardDiamonds = true, dots = true, shards = true, mana = true, animateMarks = true,
+            },
+            IceHUD = {
+                incomingOpacity = 65, hotOpacity = 75, dotOpacity = 85, castOpacity = 85, skullSize = 26,
             },
         },
     },
@@ -344,6 +353,9 @@ local function refreshRunningModules()
         if type(rd.RefreshMarks) == "function" then pcall(rd.RefreshMarks) end
         if type(rd.ResetPowerState) == "function" then pcall(rd.ResetPowerState) end
         if type(rd.ResetMana) == "function" then pcall(rd.ResetMana) end
+    end
+    if isRunning("IceHUD") and type(mods.IceHUD) == "table" then
+        if type(mods.IceHUD.Changed) == "function" then pcall(mods.IceHUD.Changed) end
     end
 end
 

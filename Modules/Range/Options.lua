@@ -236,22 +236,31 @@ local function buildLivePreview(pane)
 
   -- Try it: the preview's own state, not a setting.
   local tryIt = BIT.Looks.TryItHeader(pane, window.previewState, 0, -12)
+  local simulate
   local toggle = checkboxRow(pane, "Try: out of range",
     function() return preview.out end,
-    function(v) preview.out = v; changed() end,
+    function(v)
+      if simulate and simulate.Stop then simulate:Stop() end
+      preview.out = v
+      changed()
+    end,
     { layout = PREVIEW_LAYOUT,
       tooltip = "The preview only: the red X while it is checked, the green checkmark while it is not." })
   toggle:SetPoint("TOPLEFT", tryIt, "BOTTOMLEFT", -6, -4)
   local noPlate = checkboxRow(pane, "Try: no nameplate",
     function() return preview.noPlate end,
-    function(v) preview.noPlate = v; changed() end,
+    function(v)
+      if simulate and simulate.Stop then simulate:Stop() end
+      preview.noPlate = v
+      changed()
+    end,
     { layout = PREVIEW_LAYOUT,
       tooltip = "Preview the target without a visible nameplate." })
   noPlate:SetPoint("TOPLEFT", toggle, "BOTTOMLEFT", 0, 0)
 
   -- SIMULATE: the target steps in and out of range, then loses its nameplate.
   local saved
-  local simulate = BIT.Looks.Simulate(pane, noPlate, {
+  simulate = BIT.Looks.Simulate(pane, noPlate, {
     x = 6, y = -6, length = 7,
     text = "The target steps in and out of range, then loses its nameplate.",
     start = function() saved = { out = preview.out, noPlate = preview.noPlate } end,

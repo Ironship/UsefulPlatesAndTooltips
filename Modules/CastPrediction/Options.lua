@@ -44,13 +44,16 @@ local function previewState()
     local spell = currentSpell()
     local health = preview.health * HEALTH_SCALE
     local estimate = db().estimate
+    local scale = preview.simScale
+    local sMin = scale and math.floor(spell.min * scale + 0.5) or spell.min
+    local sMax = scale and math.floor(spell.max * scale + 0.5) or spell.max
     return {
         name = spell.name,
         spellID = spell.spellID,
-        min = spell.min,
-        max = spell.max,
-        value = estimate == "min" and spell.min or estimate == "max" and spell.max
-            or (spell.min + spell.max) / 2,
+        min = sMin,
+        max = sMax,
+        value = estimate == "min" and sMin or estimate == "max" and sMax
+            or (sMin + sMax) / 2,
         school = spell.school,
         channel = spell.channel,
         preview = spell.preview,
@@ -568,7 +571,9 @@ local function buildPreview(pane)
     local scene = BIT.UI.Preview.Scene(pane, PREVIEW_WIDTH - 2 * SIDE, 216)
     scene:SetPoint("TOP", pane, "TOP", 0, -44)
 
-    local mock = BIT.UI.Preview.TargetFrame(scene, { name = "Murloc Raider", level = "12", health = preview.health })
+    local mock = BIT.UI.Preview.TargetFrame(scene, {
+        name = "Murloc Raider", level = "12", health = preview.health, layerFrame = window,
+    })
     mock.frame:SetPoint("TOP", scene, "TOP", 0, -6)
     pane.host = mock.host
     pane.mockFrame = mock.frame
@@ -596,10 +601,12 @@ local function buildPreview(pane)
 
     -- TRY IT: the preview's own numbers, never settings.
     local tryIt = BIT.Looks.TryItHeader(pane, scene)
+    local sim
 
     local healthSlider = BIT.Looks.PreviewSlider(pane, "Target health", 1, 100,
         function() return preview.health end,
         function(value)
+            if sim and sim.Stop then sim:Stop() end
             preview.health = math.max(1, math.min(100, math.floor(value + 0.5)))
             updatePreview()
         end)
@@ -614,6 +621,7 @@ local function buildPreview(pane)
     spellLabel:SetPoint("TOPLEFT", 0, 0)
     spellLabel:SetText(BIT.L("Sample spell"))
     pane.spellButton = BIT.UI.FitButton(spellRow, currentSpell().name, PREVIEW_WIDTH - 2 * SIDE, function()
+        if sim and sim.Stop then sim:Stop() end
         preview.spell = preview.spell % #SAMPLE_SPELLS + 1
         updatePreview()
     end)
@@ -621,34 +629,69 @@ local function buildPreview(pane)
     pane.spellButton:SetPoint("TOPLEFT", spellRow, "TOPLEFT", 0, -18)
     pane.spellButton:SetPoint("TOPRIGHT", spellRow, "TOPRIGHT", 0, -18)
 
-    -- SIMULATE: a cast lands (the health drops by its estimate), then a lethal one shows the kill icon.
+    -- SIMULATE: plays the selected Sample spell — non-lethal hit, then a lethal cast/channel showing the kill icon.
     local function estimateOf(spell)
         local estimate = db().estimate
         return (estimate == "min" and spell.min or estimate == "max" and spell.max or (spell.min + spell.max) / 2)
             / HEALTH_SCALE
     end
-    local saved, lastPhase
-    local sim = BIT.Looks.Simulate(pane, spellRow, {
+    local saved, lastPhase, lastWave
+    sim = BIT.Looks.Simulate(pane, spellRow, {
         x = 0, y = -8, length = 8,
-        text = "A cast lands and the health drops; the next one is lethal and shows the kill icon.",
-        start = function() saved = { health = preview.health, spell = preview.spell }; lastPhase = 0 end,
+        text = "Plays the selected sample spell: first a non-lethal hit (or ticking channel), then a lethal finish that shows the kill icon.",
+        start = function()
+            saved = { health = preview.health, spell = preview.spell }
+            lastPhase, lastWave = 0, 0
+            preview.simScale = nil
+        end,
         frame = function(t)
-            local first, second = 1, 3 -- Frostbolt, Shadow Bolt
+            local spellIdx = saved and saved.spell or preview.spell
+            local spell = SAMPLE_SPELLS[spellIdx] or SAMPLE_SPELLS[1]
+            preview.spell = spellIdx
+            local estPct = estimateOf(spell)
+            local minPct = spell.min / HEALTH_SCALE
+            if spell.channel then
+                -- Channeled spell (e.g. Arcane Missiles): 5 waves tick remaining damage and HP down, then a lethal finish.
+                local waves = 5
+                local lethalHp = math.max(15, math.floor(minPct - 4))
+                local flashNow = false
+                if t < 4.0 then
+                    local done = math.min(waves, math.floor(t / 0.7))
+                    preview.simScale = (waves - done) / waves
+                    preview.health = 72 - estPct * (done / waves)
+                    if done > lastWave then flashNow = true; lastWave = done end
+                else
+                    local done = math.min(waves, math.floor((t - 4.0) / 0.7))
+                    local tag = 10 + done
+                    preview.simScale = (waves - done) / waves
+                    preview.health = math.max(1, lethalHp * (1 - done / waves))
+                    if done > 0 and tag > lastWave then flashNow = true; lastWave = tag end
+                end
+                preview.health = math.max(1, math.floor(preview.health + 0.5))
+                updatePreview()
+                if flashNow and ns.playFlash then ns.playFlash() end
+                return
+            end
+            local startHp = math.min(95, math.max(72, math.ceil(minPct + 18)))
+            local afterFirst = math.max(12, math.min(math.floor(minPct - 6), math.floor(startHp - estPct + 0.5)))
             local phase
-            if t < 3 then
-                preview.spell, preview.health = first, 70
+            preview.simScale = nil
+            if t < 2.2 then
+                preview.health = startHp
                 phase = 1
-            elseif t < 4 then
-                preview.spell = first
-                preview.health = 70 - estimateOf(SAMPLE_SPELLS[first]) * (t - 3)
+            elseif t < 3.0 then
+                preview.health = startHp - (startHp - afterFirst) * ((t - 2.2) / 0.8)
                 phase = 2
-            elseif t < 7 then
-                preview.spell = second
-                preview.health = 70 - estimateOf(SAMPLE_SPELLS[first])
+            elseif t < 5.8 then
+                preview.health = afterFirst
                 phase = 3
-            else
-                preview.spell, preview.health = second, 1
+            elseif t < 6.6 then
+                preview.health = afterFirst - (afterFirst - 1) * ((t - 5.8) / 0.8)
                 phase = 4
+            else
+                preview.health = 1
+                preview.simScale = 0
+                phase = 5
             end
             preview.health = math.max(1, math.floor(preview.health + 0.5))
             updatePreview()
@@ -658,8 +701,9 @@ local function buildPreview(pane)
             lastPhase = phase
         end,
         finish = function()
-            lastPhase = nil
-            if saved then preview.health, preview.spell = saved.health, saved.spell end
+            lastPhase, lastWave = nil, nil
+            preview.simScale = nil
+            if saved then preview.health, preview.spell = saved.health, saved.spell; saved = nil end
             updatePreview()
         end,
     })

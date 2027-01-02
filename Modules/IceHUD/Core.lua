@@ -27,6 +27,17 @@ local SKULL_TEXTURE = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
 local isSecret = BIT.IsSecret or function() return false end
 local ask = BIT.SafeCall or function(fn, ...) if type(fn) == "function" then local ok, v = pcall(fn, ...); if ok then return v end end end
 
+local function skullTexture()
+    if BIT.Art and type(BIT.Art.Get) == "function" and type(BIT.Art.Texture) == "function" then
+        if BIT.Art.Get() ~= "classic" then
+            local tex = BIT.Art.Texture("deadZoneSkull")
+            if type(tex) == "string" and tex ~= "" then return tex end
+        end
+    end
+    return SKULL_TEXTURE
+end
+M.SkullTexture = skullTexture
+
 local BARS = {
     { key = "player", unit = "player", module = "PlayerHealth", label = "Player",
         fx = { "hot", "incoming" },
@@ -251,7 +262,7 @@ local function newSkull(parent)
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(0)
     local icon = bar:CreateTexture(nil, "OVERLAY")
-    icon:SetTexture(SKULL_TEXTURE)
+    icon:SetTexture(skullTexture())
     icon:SetPoint("RIGHT", bar:GetStatusBarTexture(), "RIGHT")
     return { win = win, bar = bar, icon = icon }
 end
@@ -268,6 +279,7 @@ local function skullLayout(sk, bounds, bar, s)
     sk.bar:ClearAllPoints()
     sk.bar:SetSize(10000, size)
     sk.bar:SetPoint("RIGHT", sk.win, "RIGHT")
+    sk.icon:SetTexture(skullTexture())
     sk.icon:SetSize(size, size)
     sk.bounds = bounds
 end
@@ -529,6 +541,7 @@ function M.PaintSample(mock, barKey, state, s)
     local lethal = enabled and barHasFx(cfg, "skull") and barFlag(cfg, "skull", s) == true
         and hpPct > 0 and skullDmg >= hpPct
     if mock.skull then
+        mock.skull:SetTexture(skullTexture())
         if lethal then
             local size = clampSize(s.skullSize)
             local sx = tonumber(barFlag(cfg, "skullX", s)) or 0
@@ -710,6 +723,11 @@ loader:SetScript("OnEvent", function(self, event, name)
 end)
 
 if BIT.RegisterWaker then BIT.RegisterWaker("IceHUD", function() ensureSettings() end) end
+if BIT.Art and type(BIT.Art.Subscribe) == "function" then
+    BIT.Art.Subscribe(function()
+        if running then M.Changed() end
+    end)
+end
 
 local function statusSummary()
     local lines = {}

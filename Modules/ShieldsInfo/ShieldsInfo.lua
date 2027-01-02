@@ -1931,7 +1931,8 @@ M._core = {
   CAPABILITIES = CAPABILITIES, DEFAULTS = DEFAULTS,
   FILL_TEXTURES = FILL_TEXTURES, PRESETS = PRESETS,
   SAMPLE_ABSORB = SAMPLE_ABSORB, SAMPLE_MAX = SAMPLE_MAX,
-  buildShieldsPreview = buildShieldsPreview, clampAlpha = clampAlpha,
+  buildShieldsPreview = buildShieldsPreview, chosenFill = chosenFill, clampAlpha = clampAlpha,
   paintNumber = paintNumber, renderShieldsPreview = renderShieldsPreview,
+  resolveShieldScrollColor = resolveShieldScrollColor,
   restyleOverlays = restyleOverlays, styleOverlay = styleOverlay,
 }

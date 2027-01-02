@@ -291,6 +291,11 @@ local function buildLivePreview(pane)
   scene.overlay:SetMinMaxValues(0, 100)
   scene.overlay:SetValue(clampPercent(preview.absorb))
   scene:HookScript("OnHide", function()
+    if BIT.TextOverlay and scene._textBar then
+      BIT.TextOverlay.Release(scene._textBar, "shield_preview")
+      scene._textBar = nil
+    end
+    if scene.scrollFx then scene.scrollFx:SetEnabled(false) end
     if scene.particlesFx then
       if scene.particlesFx.Stop then scene.particlesFx:Stop() else scene.particlesFx:SetEnabled(false) end
     end
@@ -308,6 +313,7 @@ local function buildLivePreview(pane)
   switch:SetPoint("TOPLEFT", which, "BOTTOMLEFT", 0, -4)
   local switchButtons = {}
   local switchRow = {}
+  local simulate
   -- Each button is as wide as its own name needs, with 9 px either side of the text; the four and
   -- their 3 px gaps stay within the card.
   local left = 0
@@ -315,6 +321,7 @@ local function buildLivePreview(pane)
     local m = FRAME_MOCKS[i]
     local label = BIT.L(m.label)
     local b = pushButton(switch, label, 56, function()
+      if simulate and simulate.Stop then simulate:Stop() end
       preview.frame = m.id
       changed()
     end)
@@ -335,7 +342,6 @@ local function buildLivePreview(pane)
   -- TRY IT: the preview's own numbers, in % of the sample bar. Plain sample percentages --
   -- the live overlays read the real absorb in combat, and no reading is taken here.
   local tryIt = BIT.Looks.TryItHeader(pane, switch, 0, -12)
-  local simulate
   local health = sliderRow(pane, "Bar health", 0, 100, 1,
     function() return preview.health end,
     function(value)
@@ -416,8 +422,12 @@ local function buildLivePreview(pane)
       local kit = scene.kits[m.id] or scene.kits.target
       for id, other in pairs(scene.kits) do other.frame:SetShown(id == m.id) end
       scene.bar = kit.bar
+      local hp = clampPercent(preview.health)
+      local absPct = clampPercent(preview.absorb)
       kit.bar:SetMinMaxValues(0, 100)
-      kit.bar:SetValue(clampPercent(preview.health))
+      kit.bar:SetValue(hp)
+      if kit.healthPercent then kit.healthPercent:SetText(string.format("%d%%", math.floor(hp + 0.5))) end
+      if kit.healthValue then kit.healthValue:SetText(tostring(math.floor(hp * 10 + 0.5))) end
       scene.caption:SetText(BIT.L(m.caption))
       scene.caption:ClearAllPoints()
       scene.caption:SetPoint("TOPLEFT", kit.frame, "BOTTOMLEFT", 0, -6)
@@ -427,17 +437,33 @@ local function buildLivePreview(pane)
       -- The mock frame's own mask (player and target), as on the real frames.
       BIT.UI.BarMask.ApplyToBar(scene.overlay, kit.bar, true)
       scene.overlay:SetMinMaxValues(0, 100)
-      scene.overlay:SetValue(clampPercent(preview.absorb))
+      scene.overlay:SetValue(absPct)
       styleOverlay(scene.overlay)
       local s = M.settings or DEFAULTS
       local enabled = s[m.id == "nameplate" and "nameplates" or m.id] ~= false
       scene.overlay:SetShown(enabled)
       -- The sample number, on the frames that get one in the game (the sample bar holds 1000).
-      paintNumber(scene, scene.overlay, kit.bar, math.floor(clampPercent(preview.absorb) * 10 + 0.5),
+      paintNumber(scene, scene.overlay, kit.bar, math.floor(absPct * 10 + 0.5),
         enabled and s.showNumber and (m.id == "player" or m.id == "target") or false)
+      local sceneVisible = type(scene.IsVisible) ~= "function" or scene:IsVisible() == true
+      local hasAbsorb = enabled and absPct > 0
+      if BIT.TextOverlay then
+        if scene._textBar and scene._textBar ~= kit.bar then
+          BIT.TextOverlay.Release(scene._textBar, "shield_preview")
+          scene._textBar = nil
+        end
+        if sceneVisible and hasAbsorb then
+          local strata = type(kit.bar.GetFrameStrata) == "function" and kit.bar:GetFrameStrata() or nil
+          BIT.TextOverlay.Hold(kit.bar, "shield_preview", strata, (kit.bar:GetFrameLevel() or 0) + 5)
+          scene._textBar = kit.bar
+        elseif scene._textBar then
+          BIT.TextOverlay.Release(scene._textBar, "shield_preview")
+          scene._textBar = nil
+        end
+      end
       if BIT.BarFX then
-        local sceneVisible = type(scene.IsVisible) ~= "function" or scene:IsVisible() == true
         if not sceneVisible then
+          if scene.scrollFx then scene.scrollFx:SetEnabled(false) end
           if scene.particlesFx then
             if scene.particlesFx.Stop then scene.particlesFx:Stop() else scene.particlesFx:SetEnabled(false) end
           end
@@ -445,9 +471,36 @@ local function buildLivePreview(pane)
           return
         end
         local fillTex = scene.overlay:GetStatusBarTexture()
-        local hasAbsorb = enabled and clampPercent(preview.absorb) > 0
+        local texId = s.fillTexture or s.texture
+        local maskTarget = m.id ~= "nameplate" and kit.bar or false
+        local wantScroll = hasAbsorb and type(texId) == "string" and texId:sub(1, 3) == "fx_"
+          and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+          and fillTex ~= nil and type(BIT.BarFX.AttachScroll) == "function"
+        if wantScroll then
+          local entry = core.chosenFill and core.chosenFill() or nil
+          local path = (entry and type(entry.path) == "string" and entry.path) or (BIT.WHITE or "Interface\\Buttons\\WHITE8X8")
+          local sr, sg, sb, baseAlpha = 0.55, 0.86, 1.0, 0.62
+          if core.resolveShieldScrollColor then sr, sg, sb, baseAlpha = core.resolveShieldScrollColor(entry) end
+          if not scene.scrollFx then
+            local okS, sc = pcall(BIT.BarFX.AttachScroll, scene.overlay, fillTex, path, {
+              layerHost = scene.overlay, barHost = kit.bar, maskBar = maskTarget or nil,
+              blend = "ADD", parallax = true, speedU = 0.035, speedV = 0.01, levelOffset = 1,
+            })
+            if okS then scene.scrollFx = sc end
+          end
+          if scene.scrollFx then
+            scene.scrollFx:SetHost(scene.overlay, scene.overlay, kit.bar)
+            scene.scrollFx:SetSpan(fillTex, kit.bar)
+            scene.scrollFx:SetMask(maskTarget or nil)
+            scene.scrollFx:SetTexture(path)
+            scene.scrollFx:SetSpeed(0.035, 0.01)
+            scene.scrollFx:SetColor(sr, sg, sb, baseAlpha * 0.25)
+            scene.scrollFx:SetEnabled(true)
+          end
+        elseif scene.scrollFx then
+          scene.scrollFx:SetEnabled(false)
+        end
         if s.shieldFx and fillTex then
-          local maskTarget = m.id ~= "nameplate" and kit.bar or false
           if not scene.particlesFx then
             scene.particlesFx = BIT.BarFX.AttachParticles(kit.bar, { barHost = kit.bar, maskBar = maskTarget or nil, anchorTex = fillTex, direction = "right", style = "shield", levelOffset = 4, preview = true })
           end

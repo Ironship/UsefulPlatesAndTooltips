@@ -395,7 +395,7 @@ local function overlayFor(healthBar, plate)
         fxHost:SetAllPoints(healthBar)
         if BIT.OwnOverlays then BIT.OwnOverlays[fxHost] = true end
         return { clip = own.clip, bar = own.bar, label = own.label, labelHost = labelHost, fxHost = fxHost,
-            others = others, hot = hot, overDirect = overDirect, overHot = overHot,
+            others = others, hot = hot, overDirect = overDirect, overHot = overHot, healthBar = healthBar,
             parent = parent, isPlate = isPlate, plate = isPlate and plate or nil, unit = nil, height = nil, colors = nil }
     end)
     if not ok or type(built) ~= "table" then return nil end
@@ -960,7 +960,7 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
         styleKey = (ns.Hots and ns.Hots.StyleFor) and ns.Hots.StyleFor(o.unit) or "holy"
     end
     local visHost = isPlate and healthBar or nil
-    if BIT.TextOverlay and healthBar and not o.sample then
+    if BIT.TextOverlay and healthBar then
         if hasDirect or hasHot or hasOthers then
             local baseLvl = isPlate and (o.barLevel or plainLevel(healthBar)) or plainLevel(healthBar)
             local rawStrata = isPlate and o.barStrata or ask(healthBar.GetFrameStrata, healthBar)
@@ -971,7 +971,7 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
         end
     end
     if not BIT.BarFX then return end
-    local canScroll = isPrimary and not o.vertical and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+    local canScroll = (isPrimary or o.sample) and not o.vertical and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
     local wantDirectScroll = canScroll and hasDirect and type(settings.fillTexture) == "string" and settings.fillTexture:sub(1, 3) == "fx_"
     local wantHotScroll = canScroll and hasHot and type(settings.hotTexture) == "string" and settings.hotTexture:sub(1, 3) == "fx_"
     syncHealBandScroll(o, healthBar, wantDirectScroll, settings.fillColor, settings.fillOpacity, settings.fillTexture, o.reversed == true)
@@ -2099,6 +2099,7 @@ function ns.DrawSample(healthBar, maxHealth, heal, others, hot, flag)
     local o = overlayFor(healthBar)
     if not o then return false end
     o.sample = true
+    o.healthBar = healthBar
     if settings[flag or "target"] == false then
         hideOverlay(o)
         return true
