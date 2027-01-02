@@ -270,7 +270,9 @@ local function newLayer(parent, healthBar, levelOffset, withLabel, noMask)
     if not noMask and BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, true) end
     local layer = { clip = clip, bar = bar }
     if withLabel then
-        layer.label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall", 7)
+        local tmpl = type(GameFontHighlightSmall) == "table" and "GameFontHighlightSmall" or nil
+        layer.label = bar:CreateFontString(nil, "OVERLAY", tmpl)
+        if type(layer.label.SetDrawLayer) == "function" then pcall(layer.label.SetDrawLayer, layer.label, "OVERLAY", 7) end
         local font = (type(GameFontHighlightSmall) == "table" and type(GameFontHighlightSmall.GetFont) == "function"
             and GameFontHighlightSmall:GetFont()) or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
         pcall(layer.label.SetFont, layer.label, font, 10, "OUTLINE")

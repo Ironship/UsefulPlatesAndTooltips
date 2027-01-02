@@ -227,9 +227,52 @@ function Frames.WorldMapOpen()
   return plain(WorldMapFrame, "IsShown") == true
 end
 
--- True when WorldMapFrame is shown and an overlay on `root` / `strata` would draw above it (MEDIUM+).
+-- Last readable overlap answer per root, for moments when a frame rect is secret or not laid out yet.
+local lastMapOverlap = setmetatable({}, { __mode = "k" })
+
+local function plainPosNumber(v)
+  return type(v) == "number" and not (isSecret and isSecret(v))
+end
+
+-- left, bottom, width, height in screen units, or nil if missing, zero-sized, or secret.
+local function screenRect(frame)
+  if type(frame) ~= "table" or (isSecret and isSecret(frame)) then return nil end
+  if type(frame.GetScaledRect) == "function" then
+    local ok, l, b, w, h = pcall(frame.GetScaledRect, frame)
+    if ok and plainPosNumber(l) and plainPosNumber(b) and plainPosNumber(w) and plainPosNumber(h)
+        and w > 0 and h > 0 then
+      return l, b, w, h
+    end
+  end
+  if type(frame.GetRect) == "function" then
+    local ok, l, b, w, h = pcall(frame.GetRect, frame)
+    if ok and plainPosNumber(l) and plainPosNumber(b) and plainPosNumber(w) and plainPosNumber(h)
+        and w > 0 and h > 0 then
+      local s = plain(frame, "GetEffectiveScale")
+      if type(s) ~= "number" or s <= 0 then s = 1 end
+      return l * s, b * s, w * s, h * s
+    end
+  end
+  return nil
+end
+
+-- Whether WorldMapFrame overlaps `root` on screen; nil if geometry could never be read.
+local function mapOverlaps(root)
+  if type(root) ~= "table" then return nil end
+  if plain(WorldMapFrame, "IsMaximized") == true then return true end
+  local l1, b1, w1, h1 = screenRect(root)
+  local l2, b2, w2, h2 = screenRect(WorldMapFrame)
+  if not l1 or not l2 then return lastMapOverlap[root] end
+  local overlap = l1 < l2 + w2 and l2 < l1 + w1 and b1 < b2 + h2 and b2 < b1 + h1
+  lastMapOverlap[root] = overlap
+  return overlap
+end
+
+-- True when WorldMapFrame is shown over `root` and an overlay on `root` / `strata` would draw above it (MEDIUM+).
+-- A windowed map sitting beside the unit frame covers nothing, so marks remain visible (issue #92).
 function Frames.CoveredByWorldMap(root, strata)
   if plain(WorldMapFrame, "IsShown") ~= true then return false end
+  if mapOverlaps(root) == false then return false end
   if isBlizzardUnitFrame(root) then return true end
   return strata ~= nil and (STRATA_RANK[strata] or 0) >= STRATA_RANK.MEDIUM
 end

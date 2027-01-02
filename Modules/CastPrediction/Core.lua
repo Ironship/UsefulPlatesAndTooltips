@@ -1931,7 +1931,7 @@ local function applyAppearance(state)
     local prev = state and state.preview
     local sid = state and state.spellID
     local app = ns._appliedLook
-    if appliedSignature ~= nil
+    if appliedSignature ~= nil and fillTex.uptPaint ~= nil
         and app.fillColor == s.fillColor and app.fillOpacity == s.fillOpacity
         and app.outlineStyle == s.outlineStyle and app.outlineColor == s.outlineColor
         and app.outlineOpacity == s.outlineOpacity and app.pulseOutline == s.pulseOutline
@@ -2070,7 +2070,7 @@ function ns._fx.setSmoothVal(bar, value, immediate)
     end
 end
 
-function ns._fx.flushReveal(st, bar, clip)
+function ns._fx.flushReveal(st, bar, clip, holder)
     if st._revealPending then
         st._revealPending = false
         st._easeActive = false
@@ -2079,6 +2079,9 @@ function ns._fx.flushReveal(st, bar, clip)
         if st._targetDamage ~= nil then
             ns._fx.setSmoothVal(bar, st._targetDamage, true)
             st._shownDamage = st._targetDamage
+        end
+        if holder and holder.scrollFx and type(holder.scrollFx.Wake) == "function" then
+            holder.scrollFx:Wake()
         end
     end
 end
@@ -2135,7 +2138,7 @@ function ns._fx.setMarkerDamage(st, bar, clip, damage, showOn, isPreview)
     end
 end
 
-function ns._fx.stepOne(st, bar, clip, dt)
+function ns._fx.stepOne(st, bar, clip, dt, holder)
     local active = false
     if st._fadeScroll then
         if BIT.BarFX and type(BIT.BarFX.IsFading) == "function" and BIT.BarFX.IsFading(clip) then
@@ -2161,6 +2164,9 @@ function ns._fx.stepOne(st, bar, clip, dt)
             st._easeActive = false
             st._shownDamage = target
             bar:SetValue(target)
+        end
+        if holder and holder.scrollFx and type(holder.scrollFx.Wake) == "function" then
+            holder.scrollFx:Wake()
         end
     end
     if st._easeActive then
@@ -2198,7 +2204,7 @@ function ns._fx.hideClip(st, bar, clip, holder, fillTexture, immediate, isPrevie
     local bfx = BIT.BarFX
     if not immediate and not isPreview and bfx and type(bfx.FadeOut) == "function"
         and read(clip.IsShown, clip) == true then
-        ns._fx.flushReveal(st, bar, clip)
+        ns._fx.flushReveal(st, bar, clip, holder)
         if holder and holder.scrollFx and holder.scrollFx.enabled then
             st._fadeScroll = holder.scrollFx
             ns._fx.hasPending = true
@@ -2216,9 +2222,9 @@ function ns._fx.hideClip(st, bar, clip, holder, fillTexture, immediate, isPrevie
     if holder and holder.scrollFx then holder.scrollFx:SetEnabled(false) end
     if fillTexture and fillTexture._scrollMuted then
         fillTexture._scrollMuted = false
-        local up = fillTexture.uptPaint
-        fillTexture:SetAlpha((up and up[8]) or 1)
-        fillTexture.uptPaint = nil
+        -- paintDamage carries opacity in vertex alpha (SetVertexColor); region alpha stays 1.
+        -- Keep fillTexture.uptPaint intact so cached style passes never fall back to WHITE8X8.
+        fillTexture:SetAlpha(1)
     end
     return false
 end
@@ -2234,20 +2240,34 @@ function ns._fx.syncScroll(holder, fillTexture, parentClip, layerHost, spanTex, 
     if not want then
         if fillTexture and fillTexture._scrollMuted then
             fillTexture._scrollMuted = false
-            local up = fillTexture.uptPaint
-            fillTexture:SetAlpha((up and up[8]) or 1)
-            fillTexture.uptPaint = nil
+            fillTexture:SetAlpha(1)
         end
         if holder and holder.scrollFx then holder.scrollFx:SetEnabled(false) end
         return
     end
     local up = fillTexture and fillTexture.uptPaint
-    local path = (up and up[1]) or WHITE
-    local raw = up and up[4] or false
-    local r = raw and 1 or ((up and up[5]) or 1)
-    local g = raw and 1 or ((up and up[6]) or 1)
-    local b = raw and 1 or ((up and up[7]) or 1)
-    local a = (up and up[8]) or ((settings.fillOpacity or 75) / 100)
+    local path, raw, r, g, b, a
+    if up then
+        path = up[1] or WHITE
+        raw = up[4] or false
+        r = raw and 1 or (up[5] or 1)
+        g = raw and 1 or (up[6] or 1)
+        b = raw and 1 or (up[7] or 1)
+        a = up[8] or ((settings.fillOpacity or 75) / 100)
+    else
+        local entry = BIT.Looks and BIT.Looks.Texture(texId) or nil
+        path = entry and entry.path or WHITE
+        raw = entry and entry.raw and true or false
+        local isPlate = maskBar == nil
+        local fr, fg, fb, fa = resolveFxColor(
+            isPlate and settings.plateFillColor or settings.fillColor,
+            isPlate and settings.plateFillOpacity or settings.fillOpacity,
+            state)
+        r = raw and 1 or (fr or 1)
+        g = raw and 1 or (fg or 1)
+        b = raw and 1 or (fb or 1)
+        a = fa or (((isPlate and settings.plateFillOpacity or settings.fillOpacity) or 75) / 100)
+    end
     local _, rev = BIT.BarFX.BarAxis(markerBar)
     local sp = ns._fx.speeds[texId]
     local su = (sp and sp[1] or 0.10) * (rev and -1 or 1)
@@ -2298,7 +2318,7 @@ local function playFlash()
         local now = GetTime()
         if now - ns._fx.lastFlashAt < 0.12 then return end
         ns._fx.lastFlashAt = now
-        ns._fx.flushReveal(ns._fx.target, marker, markerClip)
+        ns._fx.flushReveal(ns._fx.target, marker, markerClip, ns._barFX)
         flashAnim:Stop()
         flashAnim:Play()
         local bfx = ns._barFX
@@ -2901,7 +2921,7 @@ local function applyPlateStyle(w, state)
     local chan = state and state.channel
     local prev = state and state.preview
     local sid = state and state.spellID
-    if w.signature ~= nil
+    if w.signature ~= nil and w.fill.uptPaint ~= nil
         and w.stFillColor == s.plateFillColor and w.stFillOp == s.plateFillOpacity
         and w.stOutStyle == s.plateOutlineStyle and w.stOutColor == s.plateOutlineColor
         and w.stOutOp == s.plateOutlineOpacity and w.stMode == s.nameplateMode
@@ -3198,7 +3218,7 @@ end
 function ns._fx.burstOtherSurfaces()
     for _, w in pairs(frameWidgets) do
         if not w.hidden then
-            ns._fx.flushReveal(w, w.marker, w.clip)
+            ns._fx.flushReveal(w, w.marker, w.clip, w)
             if w.particlesFx and w.particlesFx.enabled then
                 w.particlesFx.oneShotUntil = math.max(w.particlesFx.oneShotUntil or 0, 0.7)
                 w.particlesFx:Burst(7, 1.15)
@@ -3208,7 +3228,7 @@ function ns._fx.burstOtherSurfaces()
     end
     for _, w in pairs(widgetsByPlate) do
         if w._castShown then
-            ns._fx.flushReveal(w, w.marker, w.clip)
+            ns._fx.flushReveal(w, w.marker, w.clip, w)
             if w.particlesFx and w.particlesFx.enabled then
                 w.particlesFx.oneShotUntil = math.max(w.particlesFx.oneShotUntil or 0, 0.7)
                 w.particlesFx:Burst(7, 1.15)
@@ -3219,12 +3239,12 @@ function ns._fx.burstOtherSurfaces()
 end
 
 function ns._fx.stepPending(dt)
-    local any = ns._fx.stepOne(ns._fx.target, marker, markerClip, dt)
+    local any = ns._fx.stepOne(ns._fx.target, marker, markerClip, dt, ns._barFX)
     for _, w in pairs(frameWidgets) do
-        if ns._fx.stepOne(w, w.marker, w.clip, dt) then any = true end
+        if ns._fx.stepOne(w, w.marker, w.clip, dt, w) then any = true end
     end
     for _, w in pairs(widgetsByPlate) do
-        if ns._fx.stepOne(w, w.marker, w.clip, dt) then any = true end
+        if ns._fx.stepOne(w, w.marker, w.clip, dt, w) then any = true end
     end
     ns._fx.hasPending = any
 end

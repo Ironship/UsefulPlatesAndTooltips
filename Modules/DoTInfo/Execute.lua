@@ -612,8 +612,15 @@ local function update()
     if visibilityFrame and readable("boolean", visibilityFrame.IsVisible, visibilityFrame) == false then
         return window:Hide()
     end
-    if BIT.Frames and BIT.Frames.WorldMapOpen and BIT.Frames.WorldMapOpen() then
-        return window:Hide()
+    if BIT.Frames then
+        local covered
+        if BIT.Frames.CoveredByWorldMap then
+            local strata = type(window.GetFrameStrata) == "function" and readable("string", window.GetFrameStrata, window) or "MEDIUM"
+            covered = BIT.Frames.CoveredByWorldMap(anchor or visibilityFrame, strata)
+        elseif BIT.Frames.WorldMapOpen then
+            covered = BIT.Frames.WorldMapOpen()
+        end
+        if covered then return window:Hide() end
     end
     local hit, how = estimate(db.debug)
     if not hit or not usable() then return window:Hide() end

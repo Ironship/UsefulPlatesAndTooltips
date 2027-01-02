@@ -3128,6 +3128,11 @@ function ScrollMT:SetSpan(spanTex, barHost)
     if changed then self._checkAt = nil end
 end
 
+function ScrollMT:Wake()
+    self._checkAt = nil
+    if self.enabled then registerActive(self) end
+end
+
 function ScrollMT:SetMask(maskBar)
     if maskBar == self._maskedBar then return end
     self._maskedBar = maskBar
@@ -3147,7 +3152,8 @@ function ScrollMT:_step(dt)
         return false -- SetColor with a visible alpha wakes it
     end
     local now = type(GetTime) == "function" and GetTime() or 0
-    if not self._checkAt or (now - self._checkAt) >= 0.5 then
+    local checkInterval = (self._visOk and self._spanZero) and 0.08 or 0.5
+    if not self._checkAt or (now - self._checkAt) >= checkInterval then
         self._checkAt = now
         local vis = safeShown(self.parent) and safeShown(self.span)
             and (not self.visibilityHost or safeShown(self.visibilityHost))

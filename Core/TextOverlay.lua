@@ -37,12 +37,15 @@ local driver = nil
 local elapsedAcc = 0
 local regionsScratch = {}
 
-local function pass(mine, setName, theirs, getName)
-    local get = theirs[getName]
-    local set = mine[setName]
-    if type(get) == "function" and type(set) == "function" then
-        set(mine, get(theirs))
-    end
+local function readField(tbl, key)
+    return tbl[key]
+end
+
+local function safeField(tbl, key)
+    if isSecret(tbl) or type(tbl) ~= "table" then return nil end
+    local ok, v = pcall(readField, tbl, key)
+    if ok and not isSecret(v) then return v end
+    return nil
 end
 
 local function syncSourceText(mine, theirs)
@@ -108,26 +111,168 @@ local function plateTextHeight()
     return nil
 end
 
-local function regionInsideBar(region, bar)
-    if type(region.GetCenter) ~= "function" or type(bar.GetRect) ~= "function" then return false end
-    local ok1, x, y = pcall(region.GetCenter, region)
-    if not ok1 or type(x) ~= "number" or type(y) ~= "number" or isSecret(x) or isSecret(y) then return false end
-    local ok2, l, b, w, h = pcall(bar.GetRect, bar)
-    if not ok2 or type(l) ~= "number" or type(b) ~= "number" or type(w) ~= "number" or type(h) ~= "number"
-        or isSecret(l) or isSecret(b) or isSecret(w) or isSecret(h) then
-        return false
+local function effectiveScaleOf(obj)
+    if isSecret(obj) or type(obj) ~= "table" then return 1 end
+    if type(obj.GetEffectiveScale) == "function" then
+        local ok, es = pcall(obj.GetEffectiveScale, obj)
+        if ok and type(es) == "number" and not isSecret(es) and es > 0 then return es end
     end
-    return x >= l and x <= l + w and y >= b and y <= b + h
+    local sc = 1
+    if type(obj.GetScale) == "function" then
+        local okS, s = pcall(obj.GetScale, obj)
+        if okS and type(s) == "number" and not isSecret(s) and s > 0 then sc = s end
+    end
+    if type(obj.GetParent) == "function" then
+        local okP, p = pcall(obj.GetParent, obj)
+        if okP and type(p) == "table" and not isSecret(p) and type(p.GetEffectiveScale) == "function" then
+            local okE, pe = pcall(p.GetEffectiveScale, p)
+            if okE and type(pe) == "number" and not isSecret(pe) and pe > 0 then return sc * pe end
+        end
+    end
+    return sc
 end
 
--- True when the source FontString's own parent is already drawn strictly above our TextOverlay frame
--- (so mirroring it would draw a duplicate underneath or redundantly).
+local function scaledRect(obj)
+    if isSecret(obj) or type(obj) ~= "table" or type(obj.GetRect) ~= "function" then return nil end
+    local ok, l, b, w, h = pcall(obj.GetRect, obj)
+    if not ok or type(l) ~= "number" or type(b) ~= "number" or type(w) ~= "number" or type(h) ~= "number"
+        or isSecret(l) or isSecret(b) or isSecret(w) or isSecret(h) or w <= 0 or h <= 0 then
+        return nil
+    end
+    local s = effectiveScaleOf(obj)
+    return l * s, b * s, (l + w) * s, (b + h) * s
+end
+
+local function regionInsideBar(region, bar)
+    if type(region.GetCenter) ~= "function" then return false end
+    local ok1, x, y = pcall(region.GetCenter, region)
+    if not ok1 or type(x) ~= "number" or type(y) ~= "number" or isSecret(x) or isSecret(y) then return false end
+    local bl, bb, br, bt = scaledRect(bar)
+    if not bl then return false end
+    local rs = effectiveScaleOf(region)
+    x, y = x * rs, y * rs
+    return x >= bl and x <= br and y >= bb and y <= bt
+end
+
+-- Returns true/false when geometry is readable, or nil when coordinates are secret/unavailable.
+local function regionOverlapsBar(region, bar)
+    local rl, rb, rr, rt = scaledRect(region)
+    local bl, bb, br, bt = scaledRect(bar)
+    if not rl or not bl then
+        if type(region.GetCenter) ~= "function" then return nil end
+        local ok1, x, y = pcall(region.GetCenter, region)
+        if not ok1 or type(x) ~= "number" or type(y) ~= "number" or isSecret(x) or isSecret(y) or not bl then
+            return nil
+        end
+        local rs = effectiveScaleOf(region)
+        x, y = x * rs, y * rs
+        return x >= bl and x <= br and y >= bb and y <= bt
+    end
+    local padX = math.min(1, (br - bl) * 0.2)
+    local padY = math.min(1, (bt - bb) * 0.2)
+    return rl < br - padX and rr > bl + padX and rb < bt - padY and rt > bb + padY
+end
+
+-- Outermost ancestor (including `frame` itself) that flattens render layers (e.g. Platynator's
+-- nameplate display frame, which calls SetFlattensRenderLayers(true) and composites all children
+-- inside its own strata/level). Parenting TextOverlay inside such a subtree traps it underneath
+-- overlays parented to the outer nameplate host.
+local function isFlatteningFrame(f)
+    if isSecret(f) or type(f) ~= "table" then return false end
+    local fn = f.DoesFlattenRenderLayers or f.GetFlattensRenderLayers
+    if type(fn) == "function" then
+        local ok, flat = pcall(fn, f)
+        if ok and not isSecret(flat) and flat == true then return true end
+    end
+    return type(safeField(f, "widgets")) == "table"
+end
+
+local function flattenedRoot(frame)
+    local cur, root = frame, nil
+    for _ = 1, 6 do
+        if isSecret(cur) or type(cur) ~= "table" or cur == UIParent or cur == WorldFrame then break end
+        if isFlatteningFrame(cur) then root = cur end
+        if type(cur.GetParent) ~= "function" then break end
+        local okP, p = pcall(cur.GetParent, cur)
+        if not okP or isSecret(p) or type(p) ~= "table" or p == cur then break end
+        cur = p
+    end
+    return root
+end
+
+local function isAncestorOf(anc, frame)
+    if not anc or not frame then return false end
+    local cur = frame
+    for _ = 1, 8 do
+        if cur == anc then return true end
+        if isSecret(cur) or type(cur) ~= "table" or type(cur.GetParent) ~= "function" then break end
+        local okP, p = pcall(cur.GetParent, cur)
+        if not okP or isSecret(p) or type(p) ~= "table" or p == cur then break end
+        cur = p
+    end
+    return false
+end
+
+local function platynatorDisplayFor(bar)
+    local cur = bar
+    for _ = 1, 4 do
+        if isSecret(cur) or type(cur) ~= "table" or cur == UIParent or cur == WorldFrame then break end
+        if type(safeField(cur, "widgets")) == "table" then return cur end
+        if type(cur.GetParent) ~= "function" then break end
+        local okP, p = pcall(cur.GetParent, cur)
+        if not okP or isSecret(p) or type(p) ~= "table" or p == cur then break end
+        cur = p
+    end
+    return nil
+end
+
+-- Fallback overlap check for Platynator text widgets when GetRect() returns secret numbers in combat.
+local function platyAnchorInsideBar(widget, bar)
+    local details = safeField(widget, "details")
+    if type(details) ~= "table" then return false end
+    local anchor = safeField(details, "anchor")
+    if type(anchor) ~= "table" then return false end
+    local n = #anchor
+    if n == 0 then return true end
+    local pt, ax, ay
+    if n == 1 then
+        pt, ax, ay = anchor[1], 0, 0
+    elseif n == 2 then
+        pt, ax, ay = "CENTER", anchor[1], anchor[2]
+    else
+        pt, ax, ay = anchor[1], anchor[2], anchor[3]
+    end
+    if type(ax) ~= "number" or type(ay) ~= "number" or isSecret(ax) or isSecret(ay) then return false end
+    if type(pt) == "string" and (pt:find("TOP", 1, true) or pt:find("BOTTOM", 1, true)) then
+        return false
+    end
+    local halfW, halfH = 68, 8
+    local okP, bp = pcall(bar.GetParent, bar)
+    if okP and type(bp) == "table" and not isSecret(bp) then
+        local rw = safeField(bp, "rawWidth")
+        local rh = safeField(bp, "rawHeight")
+        local bdet = safeField(bp, "details")
+        local bsc = type(bdet) == "table" and safeField(bdet, "scale") or nil
+        local sc = (type(bsc) == "number" and bsc > 0) and bsc or 1
+        if type(rw) == "number" and rw > 0 then halfW = rw * 0.5 * sc + 4 end
+        if type(rh) == "number" and rh > 0 then halfH = rh * 0.5 * sc + 1 end
+    end
+    return math.abs(ax) <= halfW and math.abs(ay) <= halfH
+end
+
+-- True when the source FontString's effective compositing frame is already drawn strictly above
+-- our TextOverlay frame (so mirroring it would draw a duplicate underneath or redundantly).
+-- When the source lives inside a flattened render subtree (e.g. Platynator's display) that does
+-- not contain `overlayFrame`, compare the flattened root's strata/level rather than the child's
+-- internal level (which is composited flat inside that root).
 local function alreadyAboveOverlay(theirs, overlayFrame)
     if type(theirs.GetParent) ~= "function" then return false end
     local okP, parent = pcall(theirs.GetParent, theirs)
     if not okP or isSecret(parent) or type(parent) ~= "table" then return false end
     if BIT.OwnOverlays and BIT.OwnOverlays[parent] then return true end
-    local okS1, sTheirs = pcall(parent.GetFrameStrata, parent)
+    local flat = flattenedRoot(parent)
+    local comp = (flat and not isAncestorOf(flat, overlayFrame)) and flat or parent
+    local okS1, sTheirs = pcall(comp.GetFrameStrata, comp)
     local okS2, sOurs = pcall(overlayFrame.GetFrameStrata, overlayFrame)
     if okS1 and okS2 and not isSecret(sTheirs) and not isSecret(sOurs)
         and type(sTheirs) == "string" and type(sOurs) == "string" then
@@ -135,7 +280,7 @@ local function alreadyAboveOverlay(theirs, overlayFrame)
         if rT > rO then return true end
         if rT < rO then return false end
     end
-    local okL1, lTheirs = pcall(parent.GetFrameLevel, parent)
+    local okL1, lTheirs = pcall(comp.GetFrameLevel, comp)
     local okL2, lOurs = pcall(overlayFrame.GetFrameLevel, overlayFrame)
     if okL1 and okL2 and not isSecret(lTheirs) and not isSecret(lOurs)
         and type(lTheirs) == "number" and type(lOurs) == "number" then
@@ -144,9 +289,9 @@ local function alreadyAboveOverlay(theirs, overlayFrame)
     return false
 end
 
-local function copyFont(mine, theirs, isPlate)
+local function copyFont(mine, theirs, blizzPlateHeight)
     local okObj, obj = pcall(theirs.GetFontObject, theirs)
-    local height = isPlate and plateTextHeight() or nil
+    local height = blizzPlateHeight and plateTextHeight() or nil
     if okObj and type(obj) == "table" then
         local overridden = false
         if type(theirs.GetFont) == "function" and type(obj.GetFont) == "function" then
@@ -188,7 +333,7 @@ local function copyFont(mine, theirs, isPlate)
     end
 end
 
-local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame, now)
+local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, hostFrame, now)
     local secretShown = isSecret(shown)
     if not secretShown and not shown then
         if mine._shown ~= false then
@@ -200,8 +345,8 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
     local fullStyle = not mine._styleAt or (now - mine._styleAt) >= STYLE_INTERVAL or mine._anchor ~= theirs
     if fullStyle then
         mine._styleAt = now
-        copyFont(mine, theirs, isPlate)
-        if wholeLine and not mine._lineH and type(mine.GetLineHeight) == "function" and type(mine.SetFontHeight) == "function" then
+        copyFont(mine, theirs, blizzPlateHeight)
+        if blizzPlateHeight and wholeLine and not mine._lineH and type(mine.GetLineHeight) == "function" and type(mine.SetFontHeight) == "function" then
             local okH, lh = pcall(mine.GetLineHeight, mine)
             if okH and type(lh) == "number" and not isSecret(lh) and lh > 0 then
                 mine._lineH = lh
@@ -347,10 +492,10 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
             mine._anchor, mine._pt = theirs, pt
             mine:ClearAllPoints()
             if pt == "ENDS" then
-                mine:SetPoint("LEFT", theirs, "LEFT")
-                mine:SetPoint("RIGHT", theirs, "RIGHT")
+                pcall(mine.SetPoint, mine, "LEFT", theirs, "LEFT")
+                pcall(mine.SetPoint, mine, "RIGHT", theirs, "RIGHT")
             else
-                mine:SetPoint(pt, theirs, pt)
+                pcall(mine.SetPoint, mine, pt, theirs, pt)
             end
         end
     end
@@ -381,8 +526,10 @@ local function copyFontString(mine, theirs, shown, wholeLine, isPlate, hostFrame
 end
 
 local function makeCopy(frame)
-    local fs = frame:CreateFontString(nil, "OVERLAY", nil, 7)
-    pcall(fs.SetFont, fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
+    local tmpl = type(GameFontHighlightSmall) == "table" and "GameFontHighlightSmall" or nil
+    local fs = frame:CreateFontString(nil, "OVERLAY", tmpl)
+    if type(fs.SetDrawLayer) == "function" then pcall(fs.SetDrawLayer, fs, "OVERLAY", 7) end
+    if not tmpl then pcall(fs.SetFont, fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "") end
     fs:Hide()
     fs._shown = false
     return fs
@@ -394,6 +541,7 @@ local function canParentTo(target)
         local okC, clipped = pcall(target.DoesClipChildren, target)
         if okC and not isSecret(clipped) and clipped == true then return false end
     end
+    if flattenedRoot(target) ~= nil then return false end
     if type(InCombatLockdown) == "function" and InCombatLockdown() == true
         and type(target.IsProtected) == "function" then
         local okP, prot = pcall(target.IsProtected, target)
@@ -405,7 +553,10 @@ end
 local function syncFrameParentAndScale(entry)
     local bar = entry.bar
     local frame = entry.frame
-    -- Prefer parenting directly to healthBar so EffectiveScale, pixel grid, and visibility match 1:1.
+    local flatRoot = flattenedRoot(bar)
+    entry._flatRoot = flatRoot
+    -- Prefer parenting directly to healthBar so EffectiveScale, pixel grid, and visibility match 1:1
+    -- (skipping bars inside flattened render layers like Platynator, where parenting traps us beneath overlays).
     if entry.parent ~= bar and canParentTo(bar) then
         if pcall(frame.SetParent, frame, bar) then
             entry.parent = bar
@@ -413,6 +564,10 @@ local function syncFrameParentAndScale(entry)
             if entry.frameScale ~= 1 then
                 entry.frameScale = 1
                 pcall(frame.SetScale, frame, 1)
+            end
+            if entry.frameAlpha ~= 1 then
+                entry.frameAlpha = 1
+                pcall(frame.SetAlpha, frame, 1)
             end
             entry.strata, entry.level = nil, nil
             return true
@@ -423,15 +578,33 @@ local function syncFrameParentAndScale(entry)
             entry.frameScale = 1
             pcall(frame.SetScale, frame, 1)
         end
-    elseif type(bar.GetEffectiveScale) == "function" and type(entry.parent.GetEffectiveScale) == "function" then
-        local okB, bs = pcall(bar.GetEffectiveScale, bar)
-        local okP, ps = pcall(entry.parent.GetEffectiveScale, entry.parent)
-        if okB and okP and not isSecret(bs) and not isSecret(ps)
-            and type(bs) == "number" and type(ps) == "number" and bs > 0 and ps > 0 then
+        if entry.frameAlpha ~= 1 then
+            entry.frameAlpha = 1
+            pcall(frame.SetAlpha, frame, 1)
+        end
+    else
+        -- On flattened displays (Platynator), bar.statusBar may carry a small nine-slice scaleModifier while
+        -- sibling text widgets inherit the display's scale; matching flatRoot keeps mirrored text scale 1:1.
+        local scaleRef = flatRoot or bar
+        local bs = effectiveScaleOf(scaleRef)
+        local ps = effectiveScaleOf(entry.parent)
+        if bs > 0 and ps > 0 then
             local ratio = bs / ps
             if not entry.frameScale or math.abs(ratio - entry.frameScale) > 0.001 then
                 entry.frameScale = ratio
                 pcall(frame.SetScale, frame, ratio)
+            end
+        end
+        if flatRoot and type(flatRoot.GetAlpha) == "function" then
+            local okA, a = pcall(flatRoot.GetAlpha, flatRoot)
+            if okA then
+                if isSecret(a) then
+                    entry.frameAlpha = nil
+                    pcall(frame.SetAlpha, frame, a)
+                elseif type(a) == "number" and entry.frameAlpha ~= a then
+                    entry.frameAlpha = a
+                    pcall(frame.SetAlpha, frame, a)
+                end
             end
         end
     end
@@ -457,7 +630,7 @@ end
 local seenScratch = {}
 local applyTopHold
 
-local function mirrorOne(entry, frame, isPlate, theirs, wholeLine, now, checkLayout)
+local function mirrorOne(entry, frame, blizzPlateHeight, theirs, wholeLine, now, checkLayout)
     if isSecret(theirs) or type(theirs) ~= "table" or seenScratch[theirs] then return end
     if type(theirs.GetText) ~= "function" then return end
     local mine = entry.copies[theirs]
@@ -493,7 +666,7 @@ local function mirrorOne(entry, frame, isPlate, theirs, wholeLine, now, checkLay
     elseif not isSecret(shown) then
         shown = shown == true
     end
-    copyFontString(mine, theirs, shown, wholeLine, isPlate, frame, now)
+    copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, frame, now)
 end
 
 local function syncEntry(entry, forceLayout)
@@ -526,11 +699,16 @@ local function syncEntry(entry, forceLayout)
     for k in pairs(seenScratch) do seenScratch[k] = nil end
     local frame = entry.frame
     local isPlate = entry.plate ~= nil
+    if checkLayout or entry._platyDisplay == nil then
+        entry._platyDisplay = isPlate and (platynatorDisplayFor(bar) or false) or false
+    end
+    local platyDisplay = entry._platyDisplay or nil
+    local blizzPlateHeight = isPlate and (platyDisplay == nil)
 
     -- 1. Named Blizzard texts on the bar itself AND its container (Blizzard modern HealthBarsContainer).
     for i = 1, #NAMED_KEYS do
         local key = NAMED_KEYS[i]
-        mirrorOne(entry, frame, isPlate, bar[key], false, now, checkLayout)
+        mirrorOne(entry, frame, blizzPlateHeight, bar[key], false, now, checkLayout)
     end
     if checkLayout or entry._barParent == nil then
         if type(bar.GetParent) == "function" then
@@ -543,7 +721,7 @@ local function syncEntry(entry, forceLayout)
     local parent = entry._barParent
     if parent then
         for i = 1, #NAMED_KEYS do
-            mirrorOne(entry, frame, isPlate, parent[NAMED_KEYS[i]], false, now, checkLayout)
+            mirrorOne(entry, frame, blizzPlateHeight, parent[NAMED_KEYS[i]], false, now, checkLayout)
         end
     end
 
@@ -556,12 +734,61 @@ local function syncEntry(entry, forceLayout)
         local inside = nameInsideBar()
         if inside == nil then inside = regionInsideBar(nameFS, bar) end
         if inside then
-            mirrorOne(entry, frame, isPlate, nameFS, true, now, checkLayout)
+            mirrorOne(entry, frame, blizzPlateHeight, nameFS, true, now, checkLayout)
         else
             if mirroredEntry[nameFS] == entry then mirroredEntry[nameFS] = nil end
             if entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
                 entry.copies[nameFS]._shown = false
                 entry.copies[nameFS]:Hide()
+            end
+        end
+    end
+
+    -- 2b. Platynator sibling text widgets overlapping the health bar (e.g. creatureName, health %, absorb).
+    -- Platynator draws text widgets inside its flattened display.widgets rather than on statusBar itself.
+    if platyDisplay then
+        local widgets = safeField(platyDisplay, "widgets")
+        if type(widgets) == "table" then
+            local widgetsChanged = entry._platyWidgets ~= widgets
+            if widgetsChanged then
+                entry._platyWidgets = widgets
+                checkLayout = true
+            end
+            local insideCache = entry._platyInside
+            if not insideCache then
+                insideCache = setmetatable({}, { __mode = "k" })
+                entry._platyInside = insideCache
+            end
+            for i = 1, #widgets do
+                local w = widgets[i]
+                if type(w) == "table" and not isSecret(w) and w.kind == "texts" then
+                    local fs = w.text
+                    if type(fs) == "table" and not isSecret(fs) and type(fs.GetText) == "function" then
+                        local wHidden = false
+                        if type(w.IsShown) == "function" then
+                            local okSh, sh = pcall(w.IsShown, w)
+                            if okSh and not isSecret(sh) and sh == false then wHidden = true end
+                        end
+                        if not wHidden then
+                            local inside = insideCache[fs]
+                            if checkLayout or inside == nil then
+                                local ov = regionOverlapsBar(fs, bar)
+                                if ov ~= nil then
+                                    inside = ov
+                                elseif inside == nil then
+                                    inside = platyAnchorInsideBar(w, bar)
+                                end
+                                insideCache[fs] = inside
+                            end
+                            if inside then
+                                local det = type(w.details) == "table" and not isSecret(w.details) and w.details or nil
+                                local trunc = det ~= nil and det.truncate == true
+                                    and type(det.maxWidth) == "number" and not isSecret(det.maxWidth) and det.maxWidth > 0
+                                mirrorOne(entry, frame, false, fs, trunc, now, checkLayout)
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -586,7 +813,7 @@ local function syncEntry(entry, forceLayout)
     local extras = entry._extraRegions
     if extras then
         for i = 1, #extras do
-            mirrorOne(entry, frame, isPlate, extras[i], false, now, checkLayout)
+            mirrorOne(entry, frame, blizzPlateHeight, extras[i], false, now, checkLayout)
         end
     end
 
@@ -662,7 +889,11 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
             parent = healthBar
         elseif type(plate) == "table" and not isSecret(plate) then
             local wh = BIT.Plate and type(BIT.Plate.WidgetHost) == "function" and BIT.Plate.WidgetHost(plate) or plate
-            parent = (type(wh) == "table" and not isSecret(wh)) and wh or UIParent
+            if type(wh) == "table" and not isSecret(wh) and flattenedRoot(wh) == nil then
+                parent = wh
+            else
+                parent = UIParent
+            end
         else
             parent = UIParent
         end
@@ -682,6 +913,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
         syncFrameParentAndScale(entry)
     elseif plate and entry.plate ~= plate then
         entry.plate = plate
+        entry._platyDisplay = nil
         plateChanged = true
     end
 
