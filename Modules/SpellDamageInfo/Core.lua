@@ -92,6 +92,10 @@ local function clearCache()
   for k in pairs(overrideMemo) do overrideMemo[k] = nil end
   for k in pairs(sealCast.isSeal) do sealCast.isSeal[k] = nil end
   sealCast.checkedAt = nil
+  if ns._core and ns._core.itemViewMemo then
+    for k in pairs(ns._core.itemViewMemo) do ns._core.itemViewMemo[k] = nil end
+    ns._core.itemViewCount = 0
+  end
   if ns._clearConsumables then ns._clearConsumables() end
   if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
 end
@@ -191,6 +195,7 @@ local function getEntry(spellID)
   -- over budget: nothing is looked at until the next refresh (a text is not even asked for)
   if parseBudget and parseBudget <= 0 then
     parseDeferred = true
+    if not entry and ns._core then ns._core.parseDeferCount = (ns._core.parseDeferCount or 0) + 1 end
     return entry, spellID
   end
   local t0 = BIT.Perf and BIT.Perf.Begin()
@@ -202,6 +207,7 @@ local function getEntry(spellID)
   end
   if not text then -- not loaded yet; SPELL_TEXT_UPDATE will ask again
     requestLoad(spellID)
+    if ns._core then ns._core.parseDeferCount = (ns._core.parseDeferCount or 0) + 1 end
     return nil
   end
   -- Parser.Read runs every reader and decides what is shown; see there.
@@ -1530,17 +1536,26 @@ function ns.ComputeConsumable(spellID, unit)
 end
 
 function ns.ComputeItem(itemID)
-  if isSecret(itemID) or type(itemID) ~= "number" then return nil end
+  if isSecret(itemID) or type(itemID) ~= "number" then return nil, true end
   local classID, subClassID = itemClass(itemID)
-  if classID == ITEM_CLASS_RECIPE then return nil end
+  if classID == ITEM_CLASS_RECIPE then return nil, false end
+  local lang = ns.DescriptionLang()
+  local memoTbl = ns._core and ns._core.itemViewMemo
   local spellID = itemUseSpell(itemID)
   local spellText = spellID and getDescription(spellID) or nil
   local useText = (not spellText) and itemUseText(itemID) or nil
   local text = spellText or useText
   if not text then
+    -- Preserve the last readable item reading across transient combat/API nil or secret returns
+    -- (mirroring parsedCache for spells), scaling % consumables live.
+    local saved = memoTbl and memoTbl[itemID]
+    if saved and saved.lang == lang then
+      if saved.parsed then return consumableView(saved.parsed), false end
+      if saved.view then return saved.view, false end
+    end
     if spellID then requestLoad(spellID) end
     requestItemLoad(itemID)
-    return nil
+    return nil, true
   end
   local fallback, fallbackLoaded = nil, (spellText == nil)
   local function getFallback()
@@ -1551,25 +1566,46 @@ function ns.ComputeItem(itemID)
     end
     return fallback
   end
-  local lang = ns.DescriptionLang()
+  local function saveMemo(parsedVal, viewVal)
+    if not memoTbl then return end
+    if memoTbl[itemID] == nil then
+      local count = (ns._core.itemViewCount or 0) + 1
+      if count > 500 then
+        for k in pairs(memoTbl) do memoTbl[k] = nil end
+        count = 1
+      end
+      ns._core.itemViewCount = count
+    end
+    memoTbl[itemID] = { lang = lang, spellID = spellID, parsed = parsedVal, view = viewVal }
+  end
   local parsed = Parser.ParseItemHeal(text, lang)
   if not parsed then
     local fb = getFallback()
     if fb then parsed = Parser.ParseItemHeal(fb, lang) end
   end
-  if parsed then return consumableView(parsed) end
+  if parsed then
+    saveMemo(parsed, nil)
+    return consumableView(parsed), false
+  end
   local view = poisonView(text)
   if not view then
     local fb = getFallback()
     if fb then view = poisonView(fb) end
   end
-  if view then return view end
+  if view then
+    saveMemo(nil, view)
+    return view, false
+  end
   view = itemDamageView(text, classID, subClassID)
   if not view then
     local fb = getFallback()
     if fb then view = itemDamageView(fb, classID, subClassID) end
   end
-  return view
+  if view then
+    saveMemo(nil, view)
+    return view, false
+  end
+  return nil, false
 end
 
 -- A seal's Judgement damage, for the seal's own tooltip, or nil.
@@ -1608,6 +1644,9 @@ ns._core = {
   resetParseBudget = function(n) parseBudget, parseDeferred = n, false end,
   clearParseBudget = function() parseBudget = nil end,
   itemTextCount = 0,
+  itemViewMemo = {},
+  itemViewCount = 0,
+  parseDeferCount = 0,
   consumableCount = 0,
   itemDamageCount = 0,
   lastRun = -100,
@@ -1621,6 +1660,7 @@ ns._core = {
     sealCast.checkedAt = nil
   end,
   isParseDeferred = function() return parseDeferred end,
+  getDeferCount = function() return ns._core.parseDeferCount or 0 end,
 }
 
 ---------------------------------------------------------------------------------------------
@@ -2009,6 +2049,13 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         local e2 = parsedCache[ov]
         if e2 then e2.due = 0 end
         sealCast.isSeal[ov] = nil
+      end
+      if ns._core and ns._core.itemViewMemo then
+        for id, saved in pairs(ns._core.itemViewMemo) do
+          if saved.spellID == arg1 or (ov and saved.spellID == ov) then
+            ns._core.itemViewMemo[id] = nil
+          end
+        end
       end
       sealCast.checkedAt = nil
     end

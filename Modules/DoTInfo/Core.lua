@@ -3691,7 +3691,7 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
     if not fx.particles then
         -- Parent to unclipped remainingBar (not clipped fx.sparkLayer, which cuts tall embers/skulls and hides on lethal overkill).
         -- Sits at outlineLayer (+17) + 2 = +19: strictly above fx.sparkLayer (+18) and below skullWindow (+20).
-        fx.particles = BIT.BarFX.AttachParticles(remainingBar, { layerHost = outlineLayer, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 2, priority = 3, preview = previewHost ~= nil })
+        fx.particles = BIT.BarFX.AttachParticles(remainingBar, { layerHost = outlineLayer, barHost = healthBar, anchorTex = span, direction = dir, levelOffset = 2, priority = 3, clampToBar = true, preview = previewHost ~= nil })
     end
     fx.particles.preview = (previewHost ~= nil)
     if fx.particles.SetPriority then fx.particles:SetPriority(3) end

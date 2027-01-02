@@ -66,17 +66,17 @@ end
 BarFX.IsBarVisible = safeShown
 
 local function safeSize(obj, fallbackW, fallbackH)
-    if isSecret(obj) or type(obj) ~= "table" then return fallbackW, fallbackH end
-    local w, h = fallbackW, fallbackH
+    if isSecret(obj) or type(obj) ~= "table" then return fallbackW, fallbackH, false, false end
+    local w, h, wRead, hRead = fallbackW, fallbackH, false, false
     if type(obj.GetWidth) == "function" then
         local ok, v = pcall(obj.GetWidth, obj)
-        if ok and not isSecret(v) and type(v) == "number" and v > 0 and v < 2000 then w = v end
+        if ok and not isSecret(v) and type(v) == "number" and v > 0 and v < 2000 then w, wRead = v, true end
     end
     if type(obj.GetHeight) == "function" then
         local ok, v = pcall(obj.GetHeight, obj)
-        if ok and not isSecret(v) and type(v) == "number" and v > 0 and v < 500 then h = v end
+        if ok and not isSecret(v) and type(v) == "number" and v > 0 and v < 500 then h, hRead = v, true end
     end
-    return w, h
+    return w, h, wRead, hRead
 end
 
 local function plainLevel(frame, fallback)
@@ -638,40 +638,6 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     return p
 end
 
--- Crisp 2D stylized floating school icon (poison/shadow skull, frost snowflake, fire flame; zero 3D PlayerModel).
-function ParticleMT:_spawnFloatingIcon(w, h, st)
-    local dir = self.direction
-    local vert = dir == "top" or dir == "bottom"
-    local vyMin = (st and st.iconVyMin) or 12
-    local vyMax = (st and st.iconVyMax) or 18
-    local falling = vyMax < 0
-    local x, y
-    if vert then
-        x = randRange(-w * 0.25, w * 0.25)
-        y = dir == "top" and randRange(-min(h, 40) * 0.5, 2) or randRange(-2, min(h, 40) * 0.5)
-    else
-        local rightEdge = dir ~= "left"
-        local span = max(10, min(w, 72))
-        x = rightEdge and randRange(-span * 0.65, -2) or randRange(2, span * 0.65)
-        y = falling and randRange(h * 0.20, max(6, h * 0.60)) or randRange(0, max(2, h * 0.35))
-    end
-    local sprite = (st and (st.floatingIcon or st.floatingSkull)) or "PoisonSkull2D"
-    local sf = st and (st.iconFrom or st.skullFrom)
-    local stTo = st and (st.iconTo or st.skullTo)
-    local spin = (st and st.iconSpin) or 0
-    if spin ~= 0 then spin = (random(0, 1) == 0) and spin or -spin end
-    self:_spawn(
-        x, y,
-        randRange(-3, 3), randRange(vyMin, vyMax), (st and st.iconGrav) or 2,
-        randRange((st and st.iconSizeMin) or 14, (st and st.iconSizeMax) or 18),
-        randRange(1.25, 1.65),
-        sprite, "BLEND",
-        sf and sf[1] or 1.00, sf and sf[2] or 1.00, sf and sf[3] or 0.96,
-        stTo and stTo[1] or 0.52, stTo and stTo[2] or 1.00, stTo and stTo[3] or 0.34,
-        spin, true
-    )
-end
-
 -- Visible intersection of anchorTex inside barHost along the fill axis (in anchorTex's edge-relative coords).
 -- Returns lo, hi when readable and non-secret so overflowing heal/HoT bands never spawn particles outside the bar.
 local function clampedAxisBounds(anchor, barHost, dir)
@@ -698,7 +664,54 @@ local function clampedAxisBounds(anchor, barHost, dir)
     return vis1 - ref, vis2 - ref, highEdge
 end
 
-function ParticleMT:_spawnAmbient(st, w, h, fromEdge)
+-- Crisp 2D stylized floating school icon (poison/shadow skull, frost snowflake, fire flame; zero 3D PlayerModel).
+function ParticleMT:_spawnFloatingIcon(w, h, st, wRead)
+    local dir = self.direction
+    local vert = dir == "top" or dir == "bottom"
+    local vyMin = (st and st.iconVyMin) or 12
+    local vyMax = (st and st.iconVyMax) or 18
+    local falling = vyMax < 0
+    local x, y
+    if vert then
+        x = randRange(-w * 0.25, w * 0.25)
+        y = dir == "top" and randRange(-min(h, 40) * 0.5, 2) or randRange(-2, min(h, 40) * 0.5)
+    else
+        local rightEdge = dir ~= "left"
+        local cLo, cHi
+        if self.clampToBar then
+            cLo, cHi = clampedAxisBounds(self.anchorTex, self.barHost or self.host, dir)
+        end
+        if cLo then
+            local lo = max(cLo, cHi - 36)
+            local hi = min(cHi, cLo + 36)
+            x = rightEdge and randRange(lo, cHi) or randRange(cLo, hi)
+        elseif wRead == false then
+            -- Secret fill width on live bars: stay pinned to the leading edge instead of using fallbackW=80 (floats off-bar).
+            x = rightEdge and randRange(-4, 2) or randRange(-2, 4)
+        else
+            local span = max(8, min(w, 24))
+            x = rightEdge and randRange(-span * 0.5, 2) or randRange(-2, span * 0.5)
+        end
+        y = falling and randRange(h * 0.20, max(6, h * 0.60)) or randRange(0, max(2, h * 0.35))
+    end
+    local sprite = (st and (st.floatingIcon or st.floatingSkull)) or "PoisonSkull2D"
+    local sf = st and (st.iconFrom or st.skullFrom)
+    local stTo = st and (st.iconTo or st.skullTo)
+    local spin = (st and st.iconSpin) or 0
+    if spin ~= 0 then spin = (random(0, 1) == 0) and spin or -spin end
+    self:_spawn(
+        x, y,
+        randRange(-3, 3), randRange(vyMin, vyMax), (st and st.iconGrav) or 2,
+        randRange((st and st.iconSizeMin) or 14, (st and st.iconSizeMax) or 18),
+        randRange(1.25, 1.65),
+        sprite, "BLEND",
+        sf and sf[1] or 1.00, sf and sf[2] or 1.00, sf and sf[3] or 0.96,
+        stTo and stTo[1] or 0.52, stTo and stTo[2] or 1.00, stTo and stTo[3] or 0.34,
+        spin, true
+    )
+end
+
+function ParticleMT:_spawnAmbient(st, w, h, fromEdge, wRead, hRead)
     local dir = self.direction
     local vert = dir == "top" or dir == "bottom"
     local x, y
@@ -717,7 +730,7 @@ function ParticleMT:_spawnAmbient(st, w, h, fromEdge)
         elseif fromEdge then
             y = dir == "top" and randRange(-4, 2) or randRange(-2, 4)
         else
-            local span = max(8, min(h, 120))
+            local span = hRead == false and 8 or max(8, min(h, 120))
             y = dir == "top" and randRange(-span, 0) or randRange(0, span)
         end
     else
@@ -731,7 +744,7 @@ function ParticleMT:_spawnAmbient(st, w, h, fromEdge)
         elseif fromEdge then
             x = rightEdge and randRange(-4, 2) or randRange(-2, 4)
         else
-            local span = max(8, min(w, 120))
+            local span = wRead == false and 8 or max(8, min(w, 120))
             x = rightEdge and randRange(-span, 0) or randRange(0, span)
         end
         y = randRange(-h * 0.42, h * 0.42)
@@ -804,7 +817,7 @@ end
 
 function ParticleMT:TriggerCrit()
     local st = self.style or SCHOOL_STYLES.bleed
-    local w, h = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
+    local w, h, wRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
     local dirSign = (self.direction == "left" or self.direction == "bottom") and -1 or 1
     local isBleed = self.styleKey == "bleed"
@@ -838,7 +851,7 @@ function ParticleMT:TriggerCrit()
     end
     self.energy = min(1.5, (self.energy or 0) + 0.8)
     if st.floatingIcon or st.floatingSkull then
-        self:_spawnFloatingIcon(w, h, st)
+        self:_spawnFloatingIcon(w, h, st, wRead)
     end
     self.flashAlpha = 0.85
     self.flashR, self.flashG, self.flashB = cf[1], cf[2], cf[3]
@@ -995,7 +1008,7 @@ function ParticleMT:_step(dt)
     local barAnchor = self.barHost or self.host
     local edgePoint = EDGE_POINTS[self.direction] or "RIGHT"
     local vert = self.direction == "top" or self.direction == "bottom"
-    local w, h = safeSize(anchor, 80, 16)
+    local w, h, wRead, hRead = safeSize(anchor, 80, 16)
     local energy = self.energy or 0
     if energy > 0 then
         energy = max(0, energy - 0.8 * dt)
@@ -1007,13 +1020,13 @@ function ParticleMT:_step(dt)
         self.emitAcc = self.emitAcc + dt * (st.rate or 2.8) * (1 + 1.5 * energy)
         while self.emitAcc >= 1 do
             self.emitAcc = self.emitAcc - 1
-            self:_spawnAmbient(st, w, h, false)
+            self:_spawnAmbient(st, w, h, false, wRead, hRead)
         end
         if st.floatingIcon or st.floatingSkull then
             self.skullAge = self.skullAge + dt
             if self.skullAge >= (st.iconInterval or 2.6) then
                 self.skullAge = 0
-                self:_spawnFloatingIcon(w, h, st)
+                self:_spawnFloatingIcon(w, h, st, wRead)
             end
         end
         if st.heartbeat then
@@ -1022,13 +1035,13 @@ function ParticleMT:_step(dt)
                 self.beatAge = self.beatAge - CFG.BEAT_EVERY
                 self.beatSecondPending = true
                 -- Primary heartbeat pulse: tiny crimson jet off the wound
-                self:_spawnAmbient(st, w, h, true)
-                self:_spawnAmbient(st, w, h, true)
+                self:_spawnAmbient(st, w, h, true, wRead, hRead)
+                self:_spawnAmbient(st, w, h, true, wRead, hRead)
                 self.flashAlpha = max(self.flashAlpha, 0.45)
                 self.flashR, self.flashG, self.flashB = 1.0, 0.28, 0.24
             elseif self.beatSecondPending and self.beatAge >= CFG.BEAT_SECOND then
                 self.beatSecondPending = false
-                self:_spawnAmbient(st, w, h, true)
+                self:_spawnAmbient(st, w, h, true, wRead, hRead)
                 self.flashAlpha = max(self.flashAlpha, 0.28)
             end
         end

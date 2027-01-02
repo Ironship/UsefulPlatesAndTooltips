@@ -1488,6 +1488,8 @@ updateButton = function(button, pet)
     end
   end
   local mainText, mainColor, sideText, sideColor, layout
+  local transientNil = false
+  local isPet = pet and true or false
   if ns.db.button ~= "off" then
     local memo = ns._memoActive and (not pet)
     if spellID then
@@ -1497,12 +1499,16 @@ updateButton = function(button, pet)
           mainText, mainColor, sideText, sideColor, layout = cached[1], cached[2], cached[3], cached[4], cached[5]
         end
       else
+        local deferBefore = core.getDeferCount and core.getDeferCount() or 0
         local view, effectiveID = ns.ComputeOrAverage(spellID, pet)
+        local deferredRead = core.getDeferCount and core.getDeferCount() > deferBefore or false
         local reduction = ns.db.reduction and ns.Reduction(spellID) or nil
-        if not view then noteMiss(spellID, effectiveID) end
+        if not view and not deferredRead then noteMiss(spellID, effectiveID) end
         local cost = ns.db.button == "percost" and core.spellCost(spellID) or nil
         mainText, mainColor, sideText, sideColor, layout = buttonText(view, reduction, cost, true)
-        if memo then
+        if not mainText and deferredRead then
+          transientNil = true
+        elseif memo then
           ns._btnMemoSpell[spellID] = mainText and { mainText, mainColor, sideText, sideColor, layout } or false
         end
       end
@@ -1517,9 +1523,11 @@ updateButton = function(button, pet)
           mainText, mainColor, sideText, sideColor, layout = cached[1], cached[2], cached[3], cached[4], cached[5]
         end
       else
-        local view = ns.ComputeItem(itemID)
+        local view, unreadable = ns.ComputeItem(itemID)
         mainText, mainColor, sideText, sideColor, layout = buttonText(view, nil)
-        if memo then
+        if not mainText and unreadable then
+          transientNil = true
+        elseif memo then
           ns._btnMemoItem[itemID] = mainText and { mainText, mainColor, sideText, sideColor, layout } or false
         end
       end
@@ -1531,8 +1539,11 @@ updateButton = function(button, pet)
     drawn[button] = d
   end
   if not mainText then
+    if transientNil and not d.blank and d.spellID == spellID and d.itemID == itemID and d.pet == isPet then
+      return -- keep last drawn value until deferred/unreadable text resolves
+    end
     if d.blank then return end -- already hidden
-    d.blank = true
+    d.blank, d.spellID, d.itemID, d.pet = true, nil, nil, nil
     hide(labels[button])
     hide(sideLabels[button])
     return
@@ -1542,6 +1553,7 @@ updateButton = function(button, pet)
   if not d.blank and d.main == mainText and d.color == mainColor and d.side == sideText and d.sideColor == sideColor
     and d.layout == layout and d.count == countShown and d.width == width and d.height == height
     and d.size == ns.db.size and d.position == ns.db.position and d.sidePosition == ns.db.sidePosition then
+    d.spellID, d.itemID, d.pet = spellID, itemID, isPet
     return -- the labels already show this
   end
   -- Get the labels before caching this state: a label refused this refresh (protected frame in
@@ -1560,6 +1572,7 @@ updateButton = function(button, pet)
     return
   end
   d.blank, d.main, d.color, d.side, d.sideColor, d.layout = false, mainText, mainColor, sideText, sideColor, layout
+  d.spellID, d.itemID, d.pet = spellID, itemID, isPet
   d.count, d.width, d.height, d.size, d.position, d.sidePosition = countShown, width, height, ns.db.size, ns.db.position, ns.db.sidePosition
   drawNumber(button, fs, side, mainText, mainColor, sideText, countShown, sideColor, layout)
 end

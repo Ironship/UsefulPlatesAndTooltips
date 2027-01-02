@@ -617,7 +617,7 @@ local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit
         local prio = isTarget and 3 or 1
         if not w.particlesFx then
             -- Level +10 above w.marker (+9 -> +19): strictly above cueLayer (+18) and below HealPrediction (+20).
-            w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = w.healthBar, visibilityHost = visHost, anchorTex = span, direction = dir, poolSize = 8, levelOffset = 10, priority = prio, preview = isPrev })
+            w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = w.healthBar, visibilityHost = visHost, anchorTex = span, direction = dir, poolSize = 8, levelOffset = 10, priority = prio, clampToBar = true, preview = isPrev })
         end
         w.particlesFx.preview = isPrev
         if w.particlesFx.SetPriority then w.particlesFx:SetPriority(prio) end
