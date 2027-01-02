@@ -1,106 +1,37 @@
--- UsefulPlatesAndTooltips module TriggerGlow: the settings tab (/upt glow) with a live sample of the glow.
+-- UsefulPlatesAndTooltips module TriggerGlow: declarative settings (/upt glow) and live preview.
 -- Copyright (c) 2026 Ironship. GPL-3.0-or-later, see LICENSE.
+
 local _, BIT = ...
-
 local ns = BIT.Module("TriggerGlow")
+local Reg = BIT.SettingsRegistry
 
-local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
 local PREVIEW_WIDTH = 290
-local ROW_HEIGHT = 26
 local SIDE = 12
+local isRetail = BIT.IsRetail or function() return false end
 
-local window
-local controls = {}
-local panel
+local sampleButtons = {}
+local showAllLethalClasses = false
 
 local function db() return ns._settings() end
 
-local function refreshControls()
-  for _, control in ipairs(controls) do
-    if control.Refresh then control:Refresh() end
-  end
-end
-
-local function changed()
-  refreshControls()
-  if ns.Apply then ns.Apply() end
-end
-
----------------------------------------------------------------------------------------------
--- Row builders (the shared ones from Core/LookRows.lua, as every module's tab uses)
----------------------------------------------------------------------------------------------
-
-local tabKeys, tabKeySet
-local function note(key)
-  if tabKeys and key and not tabKeySet[key] then
-    tabKeySet[key] = true
-    tabKeys[#tabKeys + 1] = key
-  end
-end
-
-local isRetail = BIT.IsRetail or function() return false end
-
-local function groupOn(key)
-  return function(s) return s[key] ~= false end
-end
-
-local function place(row, y, height)
-  table.insert(controls, row)
-  return BIT.UI.PlaceRow(row, y, row.standard and row:GetHeight() or height or ROW_HEIGHT)
-end
-
 local function value(key)
-  local v = db()[key]
+  local s = db()
+  local v = s and s[key]
   if v == nil and ns._defaults then v = ns._defaults()[key] end
   return v
 end
 
-local function checkRow(parent, labelText, key, tooltip, enabledIf)
-  note(key)
-  return BIT.Looks.Rows.Check(parent, labelText, function() return value(key) end, function(v)
-    db()[key] = v
-    changed()
-  end, { tooltip = tooltip, settings = db, enabledIf = enabledIf })
+local function refreshSample()
+  for _, s in ipairs(sampleButtons) do
+    if ns.SampleGlow then ns.SampleGlow(s.frame, s.group, s.on, nil) end
+  end
 end
+ns.RefreshSample = refreshSample
 
--- One spell's own switch: settings.spells[key] = false switches it off.
-local function spellRow(parent, rule)
-  note("spells")
-  return BIT.Looks.Rows.Check(parent, rule.label, function()
-    local spells = db().spells
-    return type(spells) ~= "table" or spells[rule.key] ~= false
-  end, function(v)
-    if type(db().spells) ~= "table" then db().spells = {} end
-    db().spells[rule.key] = v and true or false
-    changed()
-  end, { tooltip = rule.note, settings = db, enabledIf = rule.group and groupOn(rule.group) or nil })
+local function changed()
+  if ns.Apply then ns.Apply() end
+  refreshSample()
 end
-
-local function sliderRow(parent, labelText, key, min, max, step, suffix, tooltip, enabledIf)
-  note(key)
-  return BIT.Looks.Rows.Slider(parent, labelText, min, max, step, function() return value(key) end, function(v)
-    db()[key] = v
-    changed()
-  end, { tooltip = tooltip, settings = db, suffix = suffix, enabledIf = enabledIf })
-end
-
-local function choiceRow(parent, labelText, key, list, tooltip, enabledIf)
-  note(key)
-  return BIT.Looks.Rows.Choice(parent, labelText, list, function() return value(key) end, function(id)
-    db()[key] = id
-    changed()
-  end, { tooltip = tooltip, settings = db, enabledIf = enabledIf })
-end
-
-local function buttonRow(parent, labelText, buttonText, onClick, tooltip)
-  return BIT.Looks.Rows.Button(parent, labelText, buttonText, function()
-    onClick()
-    refreshControls()
-  end, { tooltip = tooltip, settings = db })
-end
-
-local section = BIT.UI.PlaceSection
-local noteRow = BIT.UI.PlaceNote
 
 local function colorList()
   return BIT.Looks.ColorList({ { id = "native", label = "Blizzard gold (no tint)", rgb = { 1, 0.82, 0.3 } } })
@@ -116,105 +47,6 @@ local BASES = {
   { id = "avg", label = "Middle of the damage range" },
 }
 
----------------------------------------------------------------------------------------------
--- The right column
----------------------------------------------------------------------------------------------
-
-local function buildSettings(parent)
-  local retail = isRetail()
-  local hpOn, healOn, reactiveOn = groupOn("hp"), groupOn("heal"), groupOn("reactive")
-  local dispelOn, killOn = groupOn("dispel"), groupOn("kill")
-  local y = section(parent, 0, "WHICH SPELLS")
-  y = place(checkRow(parent, "Execute-type spells", "hp",
-    "Execute and Hammer of Wrath glow while your target is at or below the share of health set below. "
-    .. "A hidden health value in a fight is no problem: the client compares it itself."), y)
-  if not retail then
-    y = place(checkRow(parent, "Heal for a low-health friend", "heal",
-      "Divine Grace glows while your friendly target (not you) is below the share of health set below."), y)
-  end
-  y = place(checkRow(parent, "Reactive spells", "reactive",
-    "Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush glow while the game says they can be cast."), y)
-  y = place(checkRow(parent, "Dispel and cure spells", "dispel",
-    "Dispel Magic, Purge, Cure Disease, Purify, Cleanse, Cure Poison and Remove Curse glow while your target has an "
-    .. "effect the spell can remove (a friend's debuff, or an enemy's Magic buff for Dispel Magic and Purge). The "
-    .. "game's own aura list does the matching, so it works in a fight, where addons cannot read auras. It is always "
-    .. "a pulsing border, whatever the style below says."), y)
-  for _, rule in ipairs(ns.RULES) do
-    y = place(spellRow(parent, rule), y)
-  end
-
-  y = section(parent, y, "LETHAL DAMAGE")
-  y = place(checkRow(parent, "Glow when a spell would kill", "kill",
-    "Any spell on your bars whose direct damage is priced (the same estimate as the kill icon on the target "
-    .. "frame, so CastPrediction must be on) glows while the target's health is at or below that damage. "
-    .. "The comparison is made by the client, which hides the health from addons. Shadow Word: Death and every "
-    .. "other damage spell get it this way."), y)
-  y = place(choiceRow(parent, "Damage counted", "killBasis", BASES,
-    "The low end is what the spell is certain to deal, so a glow never lies; the middle glows a little earlier.",
-    killOn), y)
-  y = place(checkRow(parent, "Only once the target is hurt", "killSkipTrivial",
-    "The client hides the target's health and maximum health, so a weak enemy that any spell kills outright "
-    .. "cannot be told from the percent alone. With this on, no glow while the target is at full health "
-    .. "(on a weak enemy it glows from the first hit); off, a spell that kills glows even on a fresh target.",
-    killOn), y)
-
-  y = section(parent, y, "THE WINDOW")
-  y = place(sliderRow(parent, "Execute window", "executePct", 5, 60, 1, "%",
-    "The glow starts when the enemy target is at or below this share of its health. 20% is what Execute and "
-    .. "Hammer of Wrath allow.", hpOn), y, 40)
-  if not retail then
-    y = place(sliderRow(parent, "Friend heal window", "healPct", 10, 90, 1, "%",
-      "Divine Grace glows while a friendly target is below this share of its health (the spell itself needs 50%).",
-      healOn), y, 40)
-  end
-  y = place(checkRow(parent, "Only when it can be cast", "needResources",
-    "Also ask the game whether the spell is castable now, so a glow means enough rage or mana as well. "
-    .. "Off, the glow shows as soon as the target is in the window, so you can save the rage for it."), y)
-  y = place(checkRow(parent, "Only in combat", "combatOnly",
-    "No glow while you are out of combat."), y)
-
-  y = section(parent, y, "THE GLOW")
-  y = place(choiceRow(parent, "Style", "style", STYLES,
-    "Blizzard proc glow is the animation the game draws for a proc. The pulsing border is a plain frame, "
-    .. "for a client or a bar addon where the proc animation does not show."), y)
-  y = place(choiceRow(parent, "Execute-type color", "hpColor", colorList(),
-    "Tints the glow of Execute and Hammer of Wrath. Blizzard gold is the animation as the game draws it; "
-    .. "other colors tint that gold.", hpOn), y)
-  if not retail then
-    y = place(choiceRow(parent, "Heal color", "healColor", colorList(), "Tints the glow of Divine Grace.", healOn), y)
-  end
-  y = place(choiceRow(parent, "Reactive color", "reactiveColor", colorList(),
-    "Tints the glow of Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush.", reactiveOn), y)
-  y = place(choiceRow(parent, "Dispel color", "dispelColor", colorList(),
-    "Tints the glow of the dispel and cure spells.", dispelOn), y)
-  y = place(choiceRow(parent, "Lethal damage color", "killColor", colorList(),
-    "Tints the glow of a spell that would kill the target. On a spell that also has its own window "
-    .. "(Execute) that spell's color is used.", killOn), y)
-  y = place(sliderRow(parent, "Glow size", "size", 100, 250, 5, "%",
-    "How big the glow is against the button. Blizzard's proc glow is 140%."), y, 40)
-  y = place(sliderRow(parent, "Opacity", "opacity", 10, 100, 5, "%", nil), y, 40)
-
-  y = section(parent, y, "TRY IT")
-  y = place(buttonRow(parent, "Simulate on my bars", "Glow 6 s", function()
-    ns.Test(6)
-  end, "Every button that holds one of the spells glows for six seconds, whatever your target is, so the "
-    .. "look can be judged without waiting for a low-health enemy."), y)
-  y = place(buttonRow(parent, "What the game says", "Print", function()
-    for _, line in ipairs(ns.Probe()) do print(line) end
-  end, "Prints, for every button that holds one of the spells, what the client answers right now (castable, "
-    .. "the health curve, the glow's state), and the same to /upt glowprobe."), y)
-  y = place(checkRow(parent, "Debug lines in chat", "debug",
-    "Echo when a glow starts and stops, and what the module found on the bars. The last lines are kept in "
-    .. "the saved settings either way."), y)
-  y = noteRow(parent, y, "Needs no setup: put one of the spells on a bar. Shadow Word: Death has no health "
-    .. "condition in this build, so it has no window. An experimental module; /upt glowprobe prints what it sees.")
-  return y
-end
-
----------------------------------------------------------------------------------------------
--- The second page: every spell the lethal glow can apply to, by class
----------------------------------------------------------------------------------------------
-
 local function classLabel(class)
   local name = type(LOCALIZED_CLASS_NAMES_MALE) == "table" and LOCALIZED_CLASS_NAMES_MALE[class]
   if type(name) ~= "string" then name = class:sub(1, 1) .. class:sub(2):lower() end
@@ -224,7 +56,6 @@ local function classLabel(class)
   return name
 end
 
--- Every switch lives in settings.lethalOff[key] = true (off); a missing key is on.
 local function setLethal(keys, on)
   if type(db().lethalOff) ~= "table" then db().lethalOff = {} end
   for _, key in ipairs(keys) do db().lethalOff[key] = (not on) or nil end
@@ -238,80 +69,16 @@ local function anyLethalOff(keys)
   return false
 end
 
-local function lethalRow(parent, key, label, tipFn)
-  note("lethalOff")
-  return BIT.Looks.Rows.Check(parent, label, function() return ns.LethalAllowed(key) end, function(v)
-    setLethal({ key }, v)
-  end, { tooltipFor = tipFn, settings = db, localize = function(fontString, text) fontString:SetText(text) end })
-end
-
-local function recordRow(parent, rec)
-  local shown = ns.SpellName and ns.SpellName(rec.ids[1]) or rec.name
-  return lethalRow(parent, rec.name, shown, function()
-    local body = string.format(BIT.L("Glows while the target's health is at or below the damage of this spell. "
-      .. "%d ranks (spell ids %d to %d) share this switch. English name: %s."), #rec.ids, rec.ids[1], rec.ids[#rec.ids], rec.name)
-    return shown, body
-  end)
-end
-
-local function buildLethal(parent)
-  local y = section(parent, 0, "ALL LETHAL SPELLS")
-  y = noteRow(parent, y, "Every spell the estimate can price as direct damage, by class. A spell glows on your "
-    .. "bars while the target's health is at or below its damage (the low end of the range by default). All are "
-    .. "on; switch off the ones you do not want lit. The ranks of a spell share one switch. Weapon attacks, "
-    .. "finishers and spells whose text the estimate cannot read have no price, so they are not here.")
-  local all = {}
-  for _, class in ipairs(ns.LETHAL_CLASSES) do
-    for _, rec in ipairs(ns.LETHAL[class]) do all[#all + 1] = rec.name end
-  end
-  y = place(buttonRow(parent, "All spells on", "Switch on", function() setLethal(all, true) end,
-    "Turns the lethal glow on for every spell listed here."), y)
-  y = place(buttonRow(parent, "All spells off", "Switch off", function() setLethal(all, false) end,
-    "Turns the lethal glow off for every spell listed here."), y)
-  for _, class in ipairs(ns.LETHAL_CLASSES) do
-    local list = ns.LETHAL[class]
-    if #list > 0 then
-      local keys = {}
-      for _, rec in ipairs(list) do keys[#keys + 1] = rec.name end
-      y = section(parent, y, classLabel(class) .. string.format("  (%d)", #list))
-      y = place(buttonRow(parent, "This class", "All on / all off", function()
-        setLethal(keys, anyLethalOff(keys))
-      end, "Switches every spell of the class on, or all of them off when none is off."), y)
-      for _, rec in ipairs(list) do y = place(recordRow(parent, rec), y) end
-    end
-  end
-  -- Priced spells the list does not know (a wording the generator did not see), found on the bars at run time.
-  local other = {}
-  for key in pairs(type(db().lethalOther) == "table" and db().lethalOther or {}) do other[#other + 1] = key end
-  table.sort(other)
-  if #other > 0 then
-    y = section(parent, y, "OTHER SPELLS FOUND ON YOUR BARS")
-    y = noteRow(parent, y, "Spells the client's own text lets the estimate price although the list above does not "
-      .. "have them. They glow too, and have a switch here the same way.")
-    for _, key in ipairs(other) do
-      -- keys are "~<spell id>" (older saves: "~<client spell name>")
-      local id = tonumber(key:sub(2))
-      local label = (id and ns.SpellName and ns.SpellName(id)) or key:sub(2)
-      y = place(lethalRow(parent, key, label, function()
-        return label, BIT.L("Found on your action bars at run time; its damage is priced from the client's text.")
-      end), y)
-    end
-  end
-  return y
-end
-
 ---------------------------------------------------------------------------------------------
--- The preview pane: one mock button per kind, glowing with its own color
+-- Live preview pane (mounted in Settings Dock)
 ---------------------------------------------------------------------------------------------
-
-local sampleButtons = {}
 
 local SAMPLES = {
-  { group = "hp", icon = 5308, fallback = "Interface\\Icons\\INV_Sword_48", label = "Execute-type" },
-  { group = "heal", icon = 1277370, fallback = "Interface\\Icons\\Spell_Holy_PowerWordShield", label = "Heal" },
-  { group = "reactive", icon = 7384, fallback = "Interface\\Icons\\Ability_MeleeDamage", label = "Reactive" },
-  { group = "dispel", icon = 527, fallback = "Interface\\Icons\\Spell_Holy_DispelMagic", label = "Dispel" },
-  { group = "kill", icon = 133, fallback = "Interface\\Icons\\Spell_Fire_FlameBolt", label = "Lethal" },
+  { group = "hp",       icon = 5308,    fallback = "Interface\\Icons\\INV_Sword_48",               label = "Execute-type" },
+  { group = "heal",     icon = 1277370, fallback = "Interface\\Icons\\Spell_Holy_PowerWordShield", label = "Heal" },
+  { group = "reactive", icon = 7384,    fallback = "Interface\\Icons\\Ability_MeleeDamage",        label = "Reactive" },
+  { group = "dispel",   icon = 527,     fallback = "Interface\\Icons\\Spell_Holy_DispelMagic",     label = "Dispel" },
+  { group = "kill",     icon = 133,     fallback = "Interface\\Icons\\Spell_Fire_FlameBolt",       label = "Lethal" },
 }
 
 local function iconFor(sample)
@@ -322,33 +89,26 @@ local function iconFor(sample)
   return sample.fallback
 end
 
-local function refreshSample()
-  for _, s in ipairs(sampleButtons) do
-    ns.SampleGlow(s.frame, s.group, s.on, nil)
-  end
-end
-ns.RefreshSample = refreshSample
-
 local function buildPreview(pane)
-  BIT.UI.Backdrop(pane, 0.09)
-
-  local title = BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
+  BIT.UI.PreviewHeader(pane, "Live preview", SIDE)
   local cardW = PREVIEW_WIDTH - 2 * SIDE
   local scene = BIT.UI.Preview.Scene(pane, cardW, 236)
   scene:SetPoint("TOP", pane, "TOP", 0, -44)
 
-  wipe(sampleButtons)
+  BIT.ClearArray(sampleButtons)
   local rows = isRetail() and { { 1, 3 }, { 4, 5 } } or { { 1, 2, 3 }, { 4, 5 } }
   for r, indices in ipairs(rows) do
     local slot = cardW / #indices
     local y = -28 - (r - 1) * 104
     for col, i in ipairs(indices) do
       local sample = SAMPLES[i]
-      local f = CreateFrame("Frame", nil, scene, "BackdropTemplate")
+      local f = CreateFrame("Frame", nil, scene, BackdropTemplateMixin and "BackdropTemplate" or nil)
       f:SetSize(44, 44)
       f:SetPoint("TOP", scene, "TOPLEFT", slot * (col - 0.5), y)
-      f:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-      f:SetBackdropBorderColor(0, 0, 0, 1)
+      if type(f.SetBackdrop) == "function" then
+        f:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        f:SetBackdropBorderColor(0, 0, 0, 1)
+      end
       local icon = f:CreateTexture(nil, "ARTWORK")
       icon:SetPoint("TOPLEFT", 1, -1)
       icon:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -361,7 +121,6 @@ local function buildPreview(pane)
     end
   end
 
-  -- SIMULATE: test the real action bar glow directly from the preview pane, matching the other modules.
   local sim = CreateFrame("Frame", nil, pane)
   sim:SetPoint("TOPLEFT", scene, "BOTTOMLEFT", 0, -14)
   sim:SetPoint("RIGHT", pane, "RIGHT", -SIDE, 0)
@@ -371,14 +130,13 @@ local function buildPreview(pane)
   simHead:SetText(BIT.L("SIMULATE"))
   local hc = BIT.UI.COLOR.heading
   simHead:SetTextColor(hc[1], hc[2], hc[3])
-  local simBtn = BIT.UI.Button(sim, BIT.L("Glow 6 s"), 100, function() ns.Test(6) end)
+  local simBtn = BIT.UI.Button(sim, BIT.L("Glow 6 s"), 100, function() if ns.Test then ns.Test(6) end end)
   simBtn:SetHeight(20)
   simBtn:SetPoint("RIGHT", sim, "RIGHT", 0, 0)
   simBtn:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(BIT.L("Simulate on my bars"), 1, 0.82, 0)
-    GameTooltip:AddLine(BIT.L("Every button that holds one of the spells glows for six seconds, whatever your target is, so the "
-      .. "look can be judged without waiting for a low-health enemy."), 1, 1, 1, true)
+    GameTooltip:AddLine(BIT.L("Every button that holds one of the spells glows for six seconds, whatever your target is, so the look can be judged without waiting for a low-health enemy."), 1, 1, 1, true)
     GameTooltip:Show()
   end)
   simBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -389,13 +147,10 @@ local function buildPreview(pane)
   simRule:SetPoint("LEFT", simHead, "RIGHT", 8, 0)
   simRule:SetPoint("RIGHT", simBtn, "LEFT", -8, 0)
 
-  local hint = BIT.UI.PreviewHint(pane, "The five buttons show the style, color, size and opacity as set. The glow on your action "
-    .. "bars appears only while the spell's condition holds. \"Simulate on my bars\" shows it on the real buttons.", SIDE)
+  BIT.UI.PreviewHint(pane, "The five buttons show the style, color, size and opacity as set. The glow on your action bars appears only while the spell's condition holds. \"Simulate on my bars\" shows it on the real buttons.", SIDE)
 
-  pane.title = title
-  pane.hint = hint
-  pane.Refresh = refreshSample
   refreshSample()
+  return { refresh = refreshSample, onShow = refreshSample }
 end
 
 local function renderPreview(sample, style)
@@ -404,88 +159,13 @@ local function renderPreview(sample, style)
 end
 
 ---------------------------------------------------------------------------------------------
--- The tab
+-- Hub metadata + Declarative Page & Options
 ---------------------------------------------------------------------------------------------
 
 if BIT.RegisterTab then
   BIT.RegisterTab("TriggerGlow", {
     title = "Trigger glow",
-    summary = "A glow on the action bar button of a spell whose moment has come: Execute and Hammer of Wrath at "
-      .. "low target health, Divine Grace for a hurt friend, Overpower, Revenge and the other reactive spells "
-      .. "when the game says they can be cast, Dispel Magic and Cure Disease when the target has something to remove (experimental).",
-    width = WINDOW_WIDTH, height = WINDOW_HEIGHT,
-    build = function(parent)
-      if window == parent then return end
-      window = parent
-      controls = {}
-      BIT.UI.TabSummary(parent, BIT.L("Glows the button of a spell while it is the right moment to use it. The target's health "
-        .. "may be hidden in a fight; the client's own comparison is used then."))
-      local pane, area = BIT.UI.SplitPane(parent, PREVIEW_WIDTH, { paneBackdrop = false })
-      buildPreview(pane)
-      panel = pane
-      local column = BIT.UI.ScrollColumn(area)
-      column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-      column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-      local lethalColumn = BIT.UI.ScrollColumn(area)
-      lethalColumn:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-      lethalColumn:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-      tabKeys, tabKeySet = {}, {}
-      column:Fit((buildSettings(column.content) or 0) + 12)
-      local settingsKeys = tabKeys
-      tabKeys, tabKeySet = {}, {}
-      lethalColumn:Fit((buildLethal(lethalColumn.content) or 0) + 12)
-      local lethalKeys = tabKeys
-      tabKeys, tabKeySet = nil, nil
-      -- two pages in one tab: the settings, and the lethal spells by class (same native sub-tabs as every other module)
-      local pageButtons = {}
-      local currentPage = "settings"
-      local function showPage(which)
-        currentPage = which
-        column:SetShown(which == "settings")
-        lethalColumn:SetShown(which == "lethal")
-        for page, button in pairs(pageButtons) do
-          BIT.UI.TabSelected(button, page == which)
-        end
-      end
-      local nSpells = 0
-      for _, class in ipairs(ns.LETHAL_CLASSES) do nSpells = nSpells + #ns.LETHAL[class] end
-      local tx = 8
-      for i, page in ipairs({ "settings", "lethal" }) do
-        local button = CreateFrame("Button", nil, area, "PanelTopTabButtonTemplate")
-        button:SetText(i == 1 and BIT.L("Settings") or string.format(BIT.L("Lethal spells (%d)"), nSpells))
-        button.text = button:GetFontString()
-        button:SetSize(BIT.UI.TabWidth(button.text), 26)
-        button.text:SetPoint("CENTER")
-        BIT.UI.SkinTabButton(button, button.text)
-        button:SetPoint("TOPLEFT", area, "TOPLEFT", tx, -8)
-        tx = tx + button:GetWidth() + BIT.UI.TAB_GAP
-        button:SetScript("OnClick", function() showPage(page) end)
-        pageButtons[page] = button
-      end
-      showPage("settings")
-      local reset = BIT.Looks.ResetButton(area, function()
-        local keys = currentPage == "lethal" and lethalKeys or settingsKeys
-        for _, key in ipairs(keys) do
-          local default = ns._defaults()[key]
-          if type(default) == "table" then default = {} end
-          db()[key] = default
-        end
-        changed()
-      end)
-      reset:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -10, 10)
-      refreshControls()
-      refreshSample()
-      parent:HookScript("OnShow", function()
-        refreshControls()
-        refreshSample()
-      end)
-      if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
-        BIT.Presets.Subscribe(function()
-          refreshControls()
-          refreshSample()
-        end)
-      end
-    end,
+    summary = "A glow on the action bar button of a spell whose moment has come: Execute and Hammer of Wrath at low target health, Divine Grace for a hurt friend, Overpower, Revenge and the other reactive spells when the game says they can be cast, Dispel Magic and Cure Disease when the target has something to remove (experimental).",
     buildPreview = function(pane)
       local sample = CreateFrame("Frame", nil, pane)
       sample:SetSize(PREVIEW_WIDTH, 90)
@@ -498,12 +178,353 @@ if BIT.RegisterTab then
       return sample
     end,
     previewRender = renderPreview,
-    capabilities = { roles = { "text" }, shapes = false, geometry = false, border = false,
-      font = true, scale = false, opacity = true },
+    capabilities = { roles = { "text" }, shapes = false, geometry = false, border = false, font = true, scale = false, opacity = true },
   })
   BIT.tabWords.glow, BIT.tabWords.triggerglow = "TriggerGlow", "TriggerGlow"
 end
 
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+  BIT.Presets.Subscribe(function() refreshSample() end)
+end
+
 ns.openOptions = function()
   if BIT.OpenSettings then BIT.OpenSettings("TriggerGlow") end
+end
+
+if Reg then
+  local PID = "actionbars.glow"
+  local function getK(k) return function() return value(k) end end
+  local function setK(k) return function(v) db()[k] = v; changed() end end
+  local function grpOff(k) return function() return value(k) == false end end
+
+  local RESET_KEYS = {
+    "hp", "heal", "reactive", "dispel", "spells", "kill", "killBasis", "killSkipTrivial",
+    "executePct", "healPct", "needResources", "combatOnly", "style",
+    "hpColor", "healColor", "reactiveColor", "dispelColor", "killColor", "size", "opacity", "debug", "lethalOff",
+  }
+
+  local nTotalLethal = 0
+  for _, class in ipairs(ns.LETHAL_CLASSES or {}) do
+    nTotalLethal = nTotalLethal + #(ns.LETHAL[class] or {})
+  end
+
+  Reg.RegisterPage({
+    id = PID,
+    groupId = "actionbars",
+    title = "Trigger & Lethal Glows",
+    subtitle = "Glows action bar buttons for execute windows, reactive procs, dispels and lethal direct-damage spells.",
+    order = 2,
+    moduleName = "TriggerGlow",
+    legacyTabName = "TriggerGlow",
+    tabWords = { "glow", "triggerglow" },
+    previewBuilder = buildPreview,
+    testAction = {
+      label = "Glow 6 s",
+      tooltip = "Every button that holds one of the spells glows for six seconds, whatever your target is, so the look can be judged without waiting for a low-health enemy.",
+      run = function() if ns.Test then ns.Test(6) end end,
+    },
+    resetLabel = "Reset section",
+    onReset = function()
+      local defs = ns._defaults and ns._defaults() or {}
+      for _, k in ipairs(RESET_KEYS) do
+        local d = defs[k]
+        if type(d) == "table" then d = {} end
+        db()[k] = d
+      end
+      changed()
+    end,
+  })
+
+  -- Section 1: Trigger Groups & Windows
+  Reg.RegisterSection({
+    id = "groups", pageId = PID, title = "Trigger Groups & Thresholds", order = 1,
+    keywords = { "execute", "hammer of wrath", "heal", "reactive", "overpower", "revenge", "dispel", "lethal", "combat", "resources" },
+  })
+  Reg.RegisterOptions({
+    { id = "glow.hp", pageId = PID, sectionId = "groups", type = "checkbox", label = "Execute-type spells",
+      tooltip = "Execute and Hammer of Wrath glow while your target is at or below the share of health set below. A hidden health value in a fight is no problem: the client compares it itself.",
+      keywords = { "execute", "hammer of wrath", "kill shot", "hp", "window" }, get = getK("hp"), set = setK("hp") },
+    { id = "glow.executePct", pageId = PID, sectionId = "groups", type = "slider", indent = 1, label = "Execute window",
+      min = 5, max = 60, step = 1, suffix = "%", disabled = grpOff("hp"),
+      tooltip = "The glow starts when the enemy target is at or below this share of its health. 20% is what Execute and Hammer of Wrath allow.",
+      keywords = { "execute", "percent", "threshold", "20%" }, get = getK("executePct"), set = setK("executePct") },
+    { id = "glow.heal", pageId = PID, sectionId = "groups", type = "checkbox", label = "Heal for a low-health friend",
+      clientFilter = "forever", hidden = isRetail,
+      tooltip = "Divine Grace glows while your friendly target (not you) is below the share of health set below.",
+      keywords = { "divine grace", "friend", "heal" }, get = getK("heal"), set = setK("heal") },
+    { id = "glow.healPct", pageId = PID, sectionId = "groups", type = "slider", indent = 1, label = "Friend heal window",
+      clientFilter = "forever", hidden = isRetail, min = 10, max = 90, step = 1, suffix = "%", disabled = grpOff("heal"),
+      tooltip = "Divine Grace glows while a friendly target is below this share of its health (the spell itself needs 50%).",
+      keywords = { "divine grace", "heal", "percent", "threshold" }, get = getK("healPct"), set = setK("healPct") },
+    { id = "glow.reactive", pageId = PID, sectionId = "groups", type = "checkbox", label = "Reactive spells",
+      tooltip = "Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush glow while the game says they can be cast.",
+      keywords = { "reactive", "overpower", "revenge", "mongoose bite", "counterattack", "victory rush" },
+      get = getK("reactive"), set = setK("reactive") },
+    { id = "glow.dispel", pageId = PID, sectionId = "groups", type = "checkbox", label = "Dispel and cure spells",
+      tooltip = "Dispel Magic, Purge, Cure Disease, Purify, Cleanse, Cure Poison and Remove Curse glow while your target has an effect the spell can remove (a friend's debuff, or an enemy's Magic buff for Dispel Magic and Purge). The game's own aura list does the matching, so it works in a fight, where addons cannot read auras. It is always a pulsing border, whatever the style below says.",
+      keywords = { "dispel", "cure", "purge", "cleanse", "remove curse", "decurse" },
+      get = getK("dispel"), set = setK("dispel") },
+    { id = "glow.kill", pageId = PID, sectionId = "groups", type = "checkbox", label = "Glow when a spell would kill",
+      tooltip = "Any spell on your bars whose direct damage is priced (the same estimate as the kill icon on the target frame, so CastPrediction must be on) glows while the target's health is at or below that damage. The comparison is made by the client, which hides the health from addons. Shadow Word: Death and every other damage spell get it this way.",
+      keywords = { "lethal", "kill", "shadow word death", "direct damage" }, get = getK("kill"), set = setK("kill") },
+    { id = "glow.killBasis", pageId = PID, sectionId = "groups", type = "dropdown", indent = 1, label = "Damage counted",
+      disabled = grpOff("kill"), options = BASES,
+      tooltip = "The low end is what the spell is certain to deal, so a glow never lies; the middle glows a little earlier.",
+      keywords = { "lethal", "min", "average", "range" }, get = getK("killBasis"), set = setK("killBasis") },
+    { id = "glow.killSkipTrivial", pageId = PID, sectionId = "groups", type = "checkbox", indent = 1, label = "Only once the target is hurt",
+      disabled = grpOff("kill"),
+      tooltip = "The client hides the target's health and maximum health, so a weak enemy that any spell kills outright cannot be told from the percent alone. With this on, no glow while the target is at full health (on a weak enemy it glows from the first hit); off, a spell that kills glows even on a fresh target.",
+      keywords = { "trivial", "hurt", "full health", "critter" }, get = getK("killSkipTrivial"), set = setK("killSkipTrivial") },
+    { id = "glow.needResources", pageId = PID, sectionId = "groups", type = "checkbox", label = "Only when it can be cast",
+      tooltip = "Also ask the game whether the spell is castable now, so a glow means enough rage or mana as well. Off, the glow shows as soon as the target is in the window, so you can save the rage for it.",
+      keywords = { "resources", "mana", "rage", "castable" }, get = getK("needResources"), set = setK("needResources") },
+    { id = "glow.combatOnly", pageId = PID, sectionId = "groups", type = "checkbox", label = "Only in combat",
+      tooltip = "No glow while you are out of combat.",
+      keywords = { "combat", "only in combat" }, get = getK("combatOnly"), set = setK("combatOnly") },
+  })
+
+  -- Section 2: Glow Appearance
+  Reg.RegisterSection({
+    id = "glow_style", pageId = PID, title = "Glow Style & Colors", order = 2,
+    keywords = { "glow", "style", "blizzard", "border", "color", "size", "opacity" },
+  })
+  Reg.RegisterOptions({
+    { id = "glow.style", pageId = PID, sectionId = "glow_style", type = "dropdown", label = "Style", options = STYLES,
+      tooltip = "Blizzard proc glow is the animation the game draws for a proc. The pulsing border is a plain frame, for a client or a bar addon where the proc animation does not show.",
+      keywords = { "style", "blizzard", "proc", "border", "pulsing" }, get = getK("style"), set = setK("style") },
+    { id = "glow.hpColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Execute-type color",
+      options = colorList, disabled = grpOff("hp"),
+      tooltip = "Tints the glow of Execute and Hammer of Wrath. Blizzard gold is the animation as the game draws it; other colors tint that gold.",
+      keywords = { "color", "execute" }, get = getK("hpColor"), set = setK("hpColor") },
+    { id = "glow.healColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Heal color",
+      clientFilter = "forever", hidden = isRetail, options = colorList, disabled = grpOff("heal"),
+      tooltip = "Tints the glow of Divine Grace.", keywords = { "color", "heal" }, get = getK("healColor"), set = setK("healColor") },
+    { id = "glow.reactiveColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Reactive color",
+      options = colorList, disabled = grpOff("reactive"),
+      tooltip = "Tints the glow of Overpower, Revenge, Mongoose Bite, Counterattack and Victory Rush.",
+      keywords = { "color", "reactive" }, get = getK("reactiveColor"), set = setK("reactiveColor") },
+    { id = "glow.dispelColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Dispel color",
+      options = colorList, disabled = grpOff("dispel"),
+      tooltip = "Tints the glow of the dispel and cure spells.", keywords = { "color", "dispel" },
+      get = getK("dispelColor"), set = setK("dispelColor") },
+    { id = "glow.killColor", pageId = PID, sectionId = "glow_style", type = "color", label = "Lethal damage color",
+      options = colorList, disabled = grpOff("kill"),
+      tooltip = "Tints the glow of a spell that would kill the target. On a spell that also has its own window (Execute) that spell's color is used.",
+      keywords = { "color", "lethal", "kill" }, get = getK("killColor"), set = setK("killColor") },
+    { id = "glow.size", pageId = PID, sectionId = "glow_style", type = "slider", label = "Glow size",
+      min = 100, max = 250, step = 5, suffix = "%",
+      tooltip = "How big the glow is against the button. Blizzard's proc glow is 140%.",
+      keywords = { "size", "scale", "glow" }, get = getK("size"), set = setK("size") },
+    { id = "glow.opacity", pageId = PID, sectionId = "glow_style", type = "slider", label = "Opacity",
+      min = 10, max = 100, step = 5, suffix = "%", keywords = { "opacity", "alpha" },
+      get = getK("opacity"), set = setK("opacity") },
+  })
+
+  -- Section 3: Individual Trigger Rules (collapsible grid2)
+  Reg.RegisterSection({
+    id = "rules", pageId = PID, title = "Individual Trigger Rules", order = 3,
+    collapsible = true, collapsedByDefault = true, layout = "grid2",
+    keywords = { "rules", "execute", "hammer of wrath", "overpower", "revenge", "dispel", "purge", "cleanse", "remove curse" },
+  })
+  do
+    local ruleOpts = {}
+    for i, rule in ipairs(ns.RULES or {}) do
+      local r = rule
+      ruleOpts[#ruleOpts + 1] = {
+        id = "glow.rule." .. r.key,
+        pageId = PID,
+        sectionId = "rules",
+        order = i,
+        type = "checkbox",
+        label = r.label,
+        tooltip = r.note,
+        keywords = { "rule", "spell", r.key, r.label, r.group or "" },
+        disabled = r.group and grpOff(r.group) or nil,
+        get = function()
+          local sp = db().spells
+          return type(sp) ~= "table" or sp[r.key] ~= false
+        end,
+        set = function(v)
+          if type(db().spells) ~= "table" then db().spells = {} end
+          db().spells[r.key] = v and true or false
+          changed()
+        end,
+      }
+    end
+    Reg.RegisterOptions(ruleOpts)
+  end
+
+  -- Section 4: Lethal Direct-Damage Spells (class-filtered by default + [Show all classes])
+  Reg.RegisterSection({
+    id = "lethal_spells",
+    pageId = PID,
+    title = string.format(BIT.L("Lethal spells (%d)"), nTotalLethal),
+    literalTitle = true,
+    order = 4,
+    collapsible = true,
+    collapsedByDefault = true,
+    note = "Every spell the estimate can price as direct damage, filtered to your class by default. Tick Show all classes to edit other classes. Weapon attacks and finishers are not listed here.",
+    keywords = { "lethal", "spells", "class", "kill", "direct damage", "all classes" },
+    dynamicOptions = function()
+      local out = {}
+      local pClass = BIT.PlayerClass and BIT.PlayerClass() or nil
+      local allKeys = {}
+      for _, class in ipairs(ns.LETHAL_CLASSES or {}) do
+        for _, rec in ipairs(ns.LETHAL[class] or {}) do allKeys[#allKeys + 1] = rec.name end
+      end
+
+      out[#out + 1] = {
+        id = "glow.lethal.showAllClasses",
+        order = 1,
+        type = "checkbox",
+        label = "Show all classes",
+        tooltip = "Shows lethal spells for all 9 classes instead of filtering to your current character's class.",
+        keywords = { "show all classes", "class filter", "lethal", "alts" },
+        get = function() return showAllLethalClasses end,
+        set = function(v) showAllLethalClasses = v and true or false end,
+        onAfterChange = function()
+          if BIT.RelayoutSettings then BIT.RelayoutSettings() end
+        end,
+      }
+      out[#out + 1] = {
+        id = "glow.lethal.allOn",
+        order = 2,
+        type = "button",
+        label = "All spells on",
+        buttonText = "Switch on",
+        tooltip = "Turns the lethal glow on for every spell listed here.",
+        keywords = { "all spells on", "lethal" },
+        onClick = function() setLethal(allKeys, true) end,
+      }
+      out[#out + 1] = {
+        id = "glow.lethal.allOff",
+        order = 3,
+        type = "button",
+        label = "All spells off",
+        buttonText = "Switch off",
+        tooltip = "Turns the lethal glow off for every spell listed here.",
+        keywords = { "all spells off", "lethal" },
+        onClick = function() setLethal(allKeys, false) end,
+      }
+
+      local idx = 10
+      local matchedAnyClass = false
+      for _, class in ipairs(ns.LETHAL_CLASSES or {}) do
+        if showAllLethalClasses or not pClass or class == pClass then
+          local list = ns.LETHAL[class] or {}
+          if #list > 0 then
+            matchedAnyClass = true
+            local classKeys = {}
+            for _, rec in ipairs(list) do classKeys[#classKeys + 1] = rec.name end
+            idx = idx + 1
+            out[#out + 1] = {
+              id = "glow.lethal.classToggle." .. class,
+              order = idx,
+              type = "button",
+              label = classLabel(class) .. string.format("  (%d)", #list),
+              literal = true,
+              buttonText = "All on / all off",
+              tooltip = "Switches every spell of the class on, or all of them off when none is off.",
+              keywords = { "class", class, "lethal", "toggle" },
+              onClick = function() setLethal(classKeys, anyLethalOff(classKeys)) end,
+            }
+            for _, rec in ipairs(list) do
+              local r = rec
+              local shown = (ns.SpellName and ns.SpellName(r.ids[1])) or r.name
+              idx = idx + 1
+              out[#out + 1] = {
+                id = "glow.lethal.spell." .. r.name,
+                order = idx,
+                type = "checkbox",
+                indent = 1,
+                label = shown,
+                literal = true,
+                getTooltip = function()
+                  return shown, string.format(BIT.L("Glows while the target's health is at or below the damage of this spell. %d ranks (spell ids %d to %d) share this switch. English name: %s."),
+                    #r.ids, r.ids[1], r.ids[#r.ids], r.name)
+                end,
+                keywords = { "lethal", r.name, shown, class },
+                get = function() return ns.LethalAllowed(r.name) end,
+                set = function(v) setLethal({ r.name }, v) end,
+              }
+            end
+          end
+        end
+      end
+
+      if not matchedAnyClass and pClass then
+        idx = idx + 1
+        out[#out + 1] = {
+          id = "glow.lethal.noStaticClass",
+          order = idx,
+          type = "note",
+          label = "No static Forever spells are listed for this class; priced spells found on your action bars appear below. Tick Show all classes to browse other classes.",
+        }
+      end
+
+      -- Runtime-discovered priced spells on the player's bars
+      local other = {}
+      local lo = db().lethalOther
+      if type(lo) == "table" then
+        for key in pairs(lo) do other[#other + 1] = key end
+      end
+      table.sort(other)
+      if #other > 0 then
+        idx = idx + 1
+        out[#out + 1] = {
+          id = "glow.lethal.otherHeader",
+          order = idx,
+          type = "note",
+          label = "OTHER SPELLS FOUND ON YOUR BARS",
+        }
+        for _, key in ipairs(other) do
+          local k = key
+          local id = tonumber(k:sub(2))
+          local lbl = (id and ns.SpellName and ns.SpellName(id)) or k:sub(2)
+          idx = idx + 1
+          out[#out + 1] = {
+            id = "glow.lethal.other." .. k,
+            order = idx,
+            type = "checkbox",
+            indent = 1,
+            label = lbl,
+            literal = true,
+            getTooltip = function()
+              return lbl, BIT.L("Found on your action bars at run time; its damage is priced from the client's text.")
+            end,
+            keywords = { "lethal", "bar spell", lbl },
+            get = function() return ns.LethalAllowed(k) end,
+            set = function(v) setLethal({ k }, v) end,
+          }
+        end
+      end
+
+      return out
+    end,
+  })
+
+  -- Section 5: Advanced Diagnostics
+  Reg.RegisterSection({
+    id = "advanced", pageId = PID, title = "Advanced: Diagnostics", order = 5,
+    advanced = true,
+    note = "Needs no setup: put one of the spells on a bar. Shadow Word: Death has no health condition in this build, so it has no window. An experimental module; /upt glowprobe prints what it sees.",
+    keywords = { "probe", "glowprobe", "debug", "test" },
+  })
+  Reg.RegisterOptions({
+    { id = "glow.testBtn", pageId = PID, sectionId = "advanced", type = "button", label = "Simulate on my bars",
+      buttonText = "Glow 6 s",
+      tooltip = "Every button that holds one of the spells glows for six seconds, whatever your target is, so the look can be judged without waiting for a low-health enemy.",
+      keywords = { "simulate", "test", "glow 6 s", "glowtest" },
+      onClick = function() if ns.Test then ns.Test(6) end end },
+    { id = "glow.probeBtn", pageId = PID, sectionId = "advanced", type = "button", label = "What the game says",
+      buttonText = "Print",
+      tooltip = "Prints, for every button that holds one of the spells, what the client answers right now (castable, the health curve, the glow's state), and the same to /upt glowprobe.",
+      keywords = { "probe", "glowprobe", "print" },
+      onClick = function()
+        if ns.Probe then for _, line in ipairs(ns.Probe()) do print(line) end end
+      end },
+    { id = "glow.debug", pageId = PID, sectionId = "advanced", type = "checkbox", label = "Debug lines in chat",
+      tooltip = "Echo when a glow starts and stops, and what the module found on the bars. The last lines are kept in the saved settings either way.",
+      keywords = { "debug", "chat", "log" }, get = getK("debug"), set = setK("debug") },
+  })
 end

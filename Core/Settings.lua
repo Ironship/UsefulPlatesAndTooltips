@@ -1381,6 +1381,11 @@ function BIT.RefreshSettingsChrome()
   if BIT._refreshOverviewPage then BIT._refreshOverviewPage() end
 end
 
+function BIT.RelayoutSettings()
+  if not window or not window:IsShown() or not window.renderer then return end
+  window.renderer:Relayout()
+end
+
 function BIT.OpenSettings(nameOrPageId)
   if not window then createWindow() end
   if nameOrPageId then

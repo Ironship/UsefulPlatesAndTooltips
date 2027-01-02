@@ -1,46 +1,26 @@
--- UsefulPlatesAndTooltips module SpellDamageInfo: adapted from SpellDamageInfo/Options.lua at 8269edd.
--- Maintained directly in this module.
--- SpellDamageInfo: the settings window (/sdi) and its page in Options > AddOns.
--- Options window adapted from a standalone DoT addon by Joe Greive (MIT).
+-- UsefulPlatesAndTooltips module SpellDamageInfo: declarative settings (/upt sdi, /sdi) and live preview.
 -- Copyright (c) 2026 Ironship. MIT licence, see LICENSE.
 -- Portions Copyright (c) 2026 Joe Greive, used under the MIT licence; his notice is in LICENSE.
 --
--- Left: a live preview, three mock action buttons (frames of our own, never real action
--- buttons) whose numbers are drawn by Core.lua's own ns.ButtonText and ns.DrawNumber, so the
--- preview shows exactly what the bars show. Right: the settings. Every change goes through
--- ns.SetSetting, which refreshes the real buttons.
---
--- The controls are built from basic widgets (CheckButton, Slider, Button) rather than Blizzard
--- templates, so they do not depend on templates behaving the same on every client. Nothing here
--- touches a secure frame or calls a protected function, so the window works in combat too.
+-- Splits UX cleanly across Action Bars ("Button Numbers & Efficiency") and Tooltips ("Spell Tooltip Details")
+-- while reading and writing the exact same BIT.PortedDB("SpellDamageInfo") store.
 
 local _, BIT = ...
--- Inside UsefulPlatesAndTooltips its own namespace; loaded on its own, the addon's table as before.
 local ns = BIT.Module and BIT.Module("SpellDamageInfo") or BIT
+local Reg = BIT.SettingsRegistry
 local L, Estimate = ns.L, ns.Estimate
 
 local WHITE = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-local WINDOW_WIDTH, WINDOW_HEIGHT = 840, 560
-local HEADER_HEIGHT = 46
 local PREVIEW_WIDTH = 290
-local ROW_HEIGHT = BIT.Looks.ROW_HEIGHT
-local LAYOUT = BIT.Looks.LAYOUT -- one geometry for every module's rows (Core/LookRows.lua)
-local DISABLED_ALPHA = 0.35
-local MOCK_SIZE = 36     -- a Blizzard action button, so the number gets the size it gets on the bar
-local MOCK_SCALE = 1.5   -- the preview magnifies the whole button, number and all
+local MOCK_SIZE = 36
+local MOCK_SCALE = 1.5
 local SIZE_STEP = 5
 
--- The preview's sample spells, as the parser would read them, with 50 spell power in every
--- school: Immolate r8 (direct and over time, 2 sec cast, the client's shares for spell 25309), a
--- pet's Screech (damage and a reduction next to it) and Curse of Weakness (a reduction alone);
--- under them, with a 2.6 sec weapon that hits for 120 on average, Heroic Strike (a weapon hit plus
--- 157) and Forever's Rockbiter Weapon (554 attack power, shown as what it adds to each hit).
 local SAMPLE_POWER = { [2] = 50, [3] = 50, [4] = 50, [5] = 50, [6] = 50, [7] = 50 }
 local SAMPLE_WEAPON = { melee = 120, meleeSpeed = 2.6 }
 local PER_ROW = 4
--- A caption is no wider than its column: the columns are (PREVIEW_WIDTH + span) / (PER_ROW + 1)
--- apart, so a name wraps onto a second line rather than running into the next column's name.
 local CAPTION_WIDTH = (PREVIEW_WIDTH + MOCK_SIZE * MOCK_SCALE) / (PER_ROW + 1) - 4
+
 local SAMPLES = {
   { name = "OPT_SAMPLE_1", icon = "Interface\\Icons\\Spell_Fire_Immolation", hotkey = "1", castTime = 2,
     spellID = 25309, cost = 100, isSpell = true,
@@ -73,31 +53,12 @@ local SAMPLES = {
     view = { heal = { min = 600, max = 600 } } },
   { name = "OPT_SAMPLE_11", icon = "Interface\\Icons\\INV_Drink_07", hotkey = "-",
     view = { manaOverTime = { total = 835, duration = 24 } } },
-  -- a spell the parser cannot read: the average of its last casts (History.lua), marked with ~
   { name = "OPT_SAMPLE_12", icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt", hotkey = "=",
     cost = 100, isSpell = true,
     view = { history = { casts = 40 }, direct = { min = 412, max = 412, added = 0 }, castTime = 0 } },
 }
 
-local window
-local controls = {} -- every settings row, refreshed after each change
-local menu -- the shared choice list
-local localized = {} -- widget -> locale key; refresh text without rebuilding its frame
-
-local function localeKey(text)
-  for key, value in pairs(L) do
-    if value == text then return key end
-  end
-end
-
-local function localizedText(widget, key)
-  localized[widget] = key
-  widget:SetText(L[key])
-end
-
-local function choiceLabel(entry)
-  return entry.localeKey and L[entry.localeKey] or entry.label
-end
+local previewHost
 
 local function db() return ns.GetSettings() end
 
@@ -109,18 +70,6 @@ local function say(msg)
   end
 end
 
-local function findEntry(list, id)
-  for _, entry in ipairs(list) do
-    if entry.id == id then return entry end
-  end
-end
-
----------------------------------------------------------------------------------------------
--- Preview
----------------------------------------------------------------------------------------------
-
--- What the real bar would draw for a sample, under the current settings. On Retail the bars add
--- neither the estimate nor the weapon arithmetic (the descriptions hold the stats), so neither does this.
 local function sampleText(sample)
   local view
   local bakedIn = ns.DescriptionHasStats and ns.DescriptionHasStats() or (ns.IsRetail and ns.IsRetail())
@@ -136,13 +85,6 @@ local function sampleText(sample)
     if view then view.castTime = sample.castTime or 0 end
   end
   return ns.ButtonText(view, sample.reduction, sample.cost, sample.isSpell)
-end
-
-local function fitResetButton()
-  if not (window and window.reset) then return end
-  local fs = window.reset.GetFontString and window.reset:GetFontString()
-  local w = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-  if type(w) == "number" then window.reset:SetWidth(math.max(140, math.ceil(w) + 24)) end
 end
 
 local function fitCaption(caption)
@@ -162,44 +104,19 @@ local function fitCaption(caption)
   end
 end
 
-local function relayoutSettings()
-  if not (window and window.settingsArea and window.rowOrder) then return end
-  local area, y = window.settingsArea, 0
-  for _, entry in ipairs(window.rowOrder) do
-    local row = entry.row
-    if entry.gapBefore then y = y + entry.gapBefore end
-    if row.standard and BIT.UI and BIT.UI.FitRow then
-      BIT.UI.FitRow(row, ROW_HEIGHT)
-    end
-    row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", area, "TOPLEFT", 0, -2 - y)
-    if row.fullWidth then row:SetPoint("RIGHT", area, "RIGHT", -6, 0) end
-    y = y + (row.standard and row:GetHeight() or ROW_HEIGHT)
-  end
-  if window.settingsColumn then window.settingsColumn:Fit(y + 14) end
-end
-
 local function updatePreview()
-  if not window then return end
-  for widget, key in pairs(localized) do widget:SetText(L[key]) end
-  fitResetButton()
-  for _, mock in ipairs(window.mocks) do
+  if not previewHost then return end
+  if previewHost.title then previewHost.title:SetText(L.OPT_PREVIEW or BIT.L("Live preview")) end
+  if previewHost.hint then previewHost.hint:SetText(L.OPT_PREVIEW_HINT or "") end
+  if previewHost.offNote then previewHost.offNote:SetText(L.OPT_PREVIEW_OFF or "") end
+  for _, mock in ipairs(previewHost.mocks or {}) do
+    mock.caption:SetText(L[mock.sample.name] or mock.sample.name)
     fitCaption(mock.caption)
     local mainText, mainColor, sideText, sideColor, layout = sampleText(mock.sample)
     if db().button == "off" then mainText = nil end
     ns.DrawNumber(mock, mock.main, mock.side, mainText, mainColor, sideText, false, sideColor, layout)
   end
-  relayoutSettings()
-  window.offNote:SetShown(db().button == "off")
-end
-
-local function refreshControls()
-  for _, row in ipairs(controls) do row:Refresh() end
-end
-
-local function changed()
-  refreshControls()
-  updatePreview()
+  if previewHost.offNote then previewHost.offNote:SetShown(db().button == "off") end
 end
 
 local function set(key, value)
@@ -207,27 +124,27 @@ local function set(key, value)
     ns.SetSetting(key, value)
     ns.SetInterfaceAndRefreshL(value)
     say(L.OPT_LANG_CHANGED)
-    if BIT.SetLanguageFromSDI then BIT.SetLanguageFromSDI(value) end -- the rest of the addon follows (after /reload)
+    if BIT.SetLanguageFromSDI then BIT.SetLanguageFromSDI(value) end
   else
     ns.SetSetting(key, value)
   end
-  changed()
+  updatePreview()
 end
 
 local function mockButton(pane, sample, x, y)
-  local mock = CreateFrame("Frame", nil, pane, "BackdropTemplate")
+  local mock = CreateFrame("Frame", nil, pane, BackdropTemplateMixin and "BackdropTemplate" or nil)
   mock:SetSize(MOCK_SIZE, MOCK_SIZE)
   mock:SetScale(MOCK_SCALE)
-  -- offsets are in the mock's own (scaled) units
   mock:SetPoint("TOPLEFT", pane, "TOPLEFT", x / MOCK_SCALE, -y / MOCK_SCALE)
-  mock:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
-  mock:SetBackdropBorderColor(0, 0, 0, 1)
+  if type(mock.SetBackdrop) == "function" then
+    mock:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
+    mock:SetBackdropBorderColor(0, 0, 0, 1)
+  end
   local icon = mock:CreateTexture(nil, "BACKGROUND")
   icon:SetPoint("TOPLEFT", 1, -1)
   icon:SetPoint("BOTTOMRIGHT", -1, 1)
   icon:SetTexture(sample.icon)
   icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  -- the hotkey, where Blizzard puts it, so the number's place can be judged against it
   local hotkey = mock:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
   hotkey:SetPoint("TOPRIGHT", mock, "TOPRIGHT", -2, -2)
   hotkey:SetText(sample.hotkey)
@@ -239,7 +156,7 @@ local function mockButton(pane, sample, x, y)
   caption:SetPoint("TOP", mock, "BOTTOM", 0, -6)
   caption:SetWidth(CAPTION_WIDTH)
   caption:SetJustifyH("CENTER")
-  localizedText(caption, sample.name)
+  caption:SetText(L[sample.name] or sample.name)
   fitCaption(caption)
   mock.caption = caption
   return mock
@@ -247,297 +164,53 @@ end
 
 local function buildPreview(pane)
   local title = BIT.UI.PreviewHeader(pane, "Live preview", 12)
-  localizedText(title, "OPT_PREVIEW")
-
-  window.mocks = {}
+  local mocks = {}
   local span = MOCK_SIZE * MOCK_SCALE
   local gap = (PREVIEW_WIDTH - PER_ROW * span) / (PER_ROW + 1)
   for i, sample in ipairs(SAMPLES) do
     local row, col = math.floor((i - 1) / PER_ROW), (i - 1) % PER_ROW
     local inRow = math.min(PER_ROW, #SAMPLES - row * PER_ROW)
-    -- a shorter row is centred under the one above it
     local shift = (PER_ROW - inRow) * (span + gap) / 2
-    window.mocks[i] = mockButton(pane, sample, gap + shift + col * (span + gap), 44 + row * (span + 56))
+    mocks[i] = mockButton(pane, sample, gap + shift + col * (span + gap), 44 + row * (span + 56))
   end
 
   local hint, hintRule = BIT.UI.PreviewHint(pane, "", 12)
-  localizedText(hint, "OPT_PREVIEW_HINT")
+  local offNote = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  offNote:SetPoint("BOTTOMLEFT", hintRule, "TOPLEFT", 0, 12)
+  offNote:SetPoint("BOTTOMRIGHT", hintRule, "TOPRIGHT", 0, 12)
+  offNote:SetJustifyH("CENTER")
+  offNote:SetWordWrap(true)
+  offNote:Hide()
 
-  window.offNote = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  window.offNote:SetPoint("BOTTOMLEFT", hintRule, "TOPLEFT", 0, 12)
-  window.offNote:SetPoint("BOTTOMRIGHT", hintRule, "TOPRIGHT", 0, 12)
-  window.offNote:SetJustifyH("CENTER")
-  window.offNote:SetWordWrap(true)
-  localizedText(window.offNote, "OPT_PREVIEW_OFF")
-  window.offNote:Hide()
+  previewHost = { pane = pane, title = title, hint = hint, offNote = offNote, mocks = mocks }
+  updatePreview()
+  return {
+    refresh = updatePreview,
+    onShow = updatePreview,
+  }
 end
 
 ---------------------------------------------------------------------------------------------
--- Controls
+-- Public helpers, OFF-scene preview & Hub registration
 ---------------------------------------------------------------------------------------------
-
--- Every row is the shared one (Core/LookRows.lua); this module only adds its translations (the label, the tooltip and the
--- names in a drop-down follow the chosen language, also while the window is open).
-local function rowOpts(labelText, opts)
-  opts = opts or {}
-  local labelKey, tooltipKey = localeKey(labelText), opts.tooltip and localeKey(opts.tooltip)
-  return { tooltip = opts.tooltip, enabledIf = opts.enabledIf, layout = opts.layout, suffix = opts.suffix,
-    settings = db, register = function(row) controls[#controls + 1] = row end,
-    localize = function(fontString) localizedText(fontString, labelKey) end,
-    tooltipFor = opts.tooltip and function()
-      local body = L[tooltipKey] or opts.tooltip
-      if opts.retailNote then
-        if ns.IsRetail() then body = body .. " " .. L.OPT_RETAIL
-        elseif ns.DescriptionHasStats and ns.DescriptionHasStats() and L.OPT_FOREVER then
-          body = body .. " " .. L.OPT_FOREVER
-        end
-      end
-      return L[labelKey] or labelText, body
-    end or nil,
-    labelOf = choiceLabel }
-end
-
-local function makeRow(parent, labelText, opts)
-  return BIT.Looks.Rows.Row(parent, labelText, rowOpts(labelText, opts))
-end
-
-local function checkbox(parent, key, labelText, opts)
-  return BIT.Looks.Rows.Check(parent, labelText, function() return db()[key] end, function(value) set(key, value) end,
-    rowOpts(labelText, opts))
-end
-
--- /sdi size takes any whole number, so the slider shows it as it is.
-local function slider(parent, key, labelText, min, max, step, opts)
-  return BIT.Looks.Rows.Slider(parent, labelText, min, max, step, function() return db()[key] end, function(value) set(key, value) end,
-    rowOpts(labelText, opts))
-end
-
-local function closeMenu()
-  if BIT.Looks then BIT.Looks.ClosePickList() end
-end
-
-local function choice(parent, key, labelText, list, opts)
-  for _, entry in ipairs(list) do entry.localeKey = localeKey(entry.label) end
-  return BIT.Looks.Rows.Choice(parent, labelText, list, function() return db()[key] end, function(id) set(key, id) end,
-    rowOpts(labelText, opts))
-end
-
-local function pushButton(parent, text, width, onClick)
-  local button = BIT.UI.Button(parent, "", width, onClick)
-  localizedText(button, localeKey(text))
-  return button
-end
-
----------------------------------------------------------------------------------------------
--- Window
----------------------------------------------------------------------------------------------
-
-local function numbersShown(settings) return settings.button ~= "off" end
-
--- A small gold heading over a group of rows; its text follows the chosen language like the rows' labels.
-local function heading(parent, key)
-  local row = CreateFrame("Frame", nil, parent)
-  row:SetHeight(20)
-  row.fullWidth = true
-  row.label = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  row.label:SetPoint("LEFT", 6, 0)
-  local c = BIT.UI.COLOR.heading
-  row.label:SetTextColor(c[1], c[2], c[3])
-  localizedText(row.label, key)
-  local rule = row:CreateTexture(nil, "ARTWORK")
-  local d = BIT.UI.COLOR.divider
-  rule:SetColorTexture(d[1], d[2], d[3], d[4])
-  rule:SetHeight(1)
-  rule:SetPoint("LEFT", row.label, "RIGHT", 8, 0)
-  rule:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-  return row
-end
-
-local function buildSettings(area)
-  local rows, rowOrder, y, pendingGap = {}, {}, 0, nil
-  window.rowOrder = rowOrder
-  window.settingsArea = area
-  local function gap(n)
-    pendingGap = (pendingGap or 0) + n
-    y = y + n
-  end
-  local function place(key, row)
-    row:SetPoint("TOPLEFT", area, "TOPLEFT", 0, -2 - y)
-    if row.fullWidth then row:SetPoint("RIGHT", area, "RIGHT", -6, 0) end
-    y = y + (row.standard and row:GetHeight() or ROW_HEIGHT)
-    rows[key] = row
-    rowOrder[#rowOrder + 1] = { row = row, gapBefore = pendingGap }
-    pendingGap = nil
-  end
-  place("headNumbers", heading(area, "OPT_H_NUMBERS"))
-  place("button", choice(area, "button", L.OPT_BUTTON, {
-    { id = "total", label = L.OPT_BUTTON_TOTAL },
-    { id = "direct", label = L.OPT_BUTTON_DIRECT },
-    { id = "dps", label = L.OPT_BUTTON_DPS },
-    { id = "percost", label = L.OPT_BUTTON_COST },
-    { id = "off", label = L.OPT_BUTTON_OFF },
-  }, { tooltip = L.OPT_BUTTON_TIP }))
-  place("size", slider(area, "size", L.OPT_SIZE, ns.SIZE_MIN, ns.SIZE_MAX, SIZE_STEP,
-    { suffix = "%", tooltip = L.OPT_SIZE_TIP, enabledIf = numbersShown }))
-  place("position", choice(area, "position", L.OPT_POSITION, {
-    { id = "bottom", label = L.OPT_POS_BOTTOM },
-    { id = "center", label = L.OPT_POS_CENTER },
-    { id = "top", label = L.OPT_POS_TOP },
-  }, { tooltip = L.OPT_POSITION_TIP, enabledIf = numbersShown }))
-  place("sidePosition", choice(area, "sidePosition", L.OPT_SIDE, {
-    { id = "opposite", label = L.OPT_SIDE_OPPOSITE },
-    { id = "bottom", label = L.OPT_SIDE_BOTTOM },
-    { id = "top", label = L.OPT_SIDE_TOP },
-  }, { tooltip = L.OPT_SIDE_TIP, enabledIf = numbersShown }))
-  place("skipUtilityBars", checkbox(area, "skipUtilityBars", L.OPT_SKIP_BARS,
-    { tooltip = L.OPT_SKIP_BARS_TIP, enabledIf = numbersShown }))
-  gap(8)
-  place("headEstimate", heading(area, "OPT_H_ESTIMATE"))
-  -- On Retail and Forever the descriptions already hold the player's stats, so both estimates stand down.
-  local notBakedIn = function()
-    if ns.DescriptionHasStats then return not ns.DescriptionHasStats() end
-    return not ns.IsRetail()
-  end
-  place("estimate", checkbox(area, "estimate", L.OPT_ESTIMATE,
-    { tooltip = L.OPT_ESTIMATE_TIP, retailNote = true, enabledIf = notBakedIn }))
-  place("talents", checkbox(area, "talents", L.OPT_TALENTS,
-    { tooltip = L.OPT_TALENTS_TIP, retailNote = true, enabledIf = notBakedIn }))
-  place("weapon", checkbox(area, "weapon", L.OPT_WEAPON, { tooltip = L.OPT_WEAPON_TIP }))
-  place("reduction", checkbox(area, "reduction", L.OPT_REDUCTION, { tooltip = L.OPT_REDUCTION_TIP }))
-  gap(8)
-  place("headTooltip", heading(area, "OPT_H_TOOLTIP"))
-  place("tooltip", checkbox(area, "tooltip", L.OPT_TOOLTIP, { tooltip = L.OPT_TOOLTIP_TIP }))
-  place("showEfficiency", checkbox(area, "showEfficiency", L.OPT_EFFICIENCY,
-    { tooltip = L.OPT_EFFICIENCY_TIP, enabledIf = function() return db().tooltip end }))
-  gap(8)
-  -- which kinds of number the buttons show (the weapon and the red reduction numbers have their own boxes above)
-  place("headKinds", heading(area, "OPT_H_KINDS"))
-  place("showDamage", checkbox(area, "showDamage", L.OPT_SHOW_DAMAGE, { tooltip = L.OPT_SHOW_DAMAGE_TIP, enabledIf = numbersShown }))
-  place("showDot", checkbox(area, "showDot", L.OPT_SHOW_DOT, { tooltip = L.OPT_SHOW_DOT_TIP, enabledIf = numbersShown }))
-  place("showHeal", checkbox(area, "showHeal", L.OPT_SHOW_HEAL, { tooltip = L.OPT_SHOW_HEAL_TIP, enabledIf = numbersShown }))
-  place("showHot", checkbox(area, "showHot", L.OPT_SHOW_HOT, { tooltip = L.OPT_SHOW_HOT_TIP, enabledIf = numbersShown }))
-  place("showMana", checkbox(area, "showMana", L.OPT_SHOW_MANA, { tooltip = L.OPT_SHOW_MANA_TIP, enabledIf = numbersShown }))
-  place("showAbsorb", checkbox(area, "showAbsorb", L.OPT_SHOW_ABSORB, { tooltip = L.OPT_SHOW_ABSORB_TIP, enabledIf = numbersShown }))
-  gap(8)
-  place("headHistory", heading(area, "OPT_H_HISTORY"))
-  place("useHistory", checkbox(area, "useHistory", L.OPT_HISTORY, { tooltip = L.OPT_HISTORY_TIP }))
-  local forget = BIT.Looks.Rows.Button(area, L.OPT_HISTORY_ROW, L.OPT_HISTORY_CLEAR, function()
-    if ns.History then ns.History.Clear() end
-    ns.Refresh()
-    say(L.HISTORY_CLEARED)
-  end, rowOpts(L.OPT_HISTORY_ROW, { tooltip = L.OPT_HISTORY_CLEAR_TIP }))
-  localizedText(forget.widget, "OPT_HISTORY_CLEAR")
-  place("historyClear", forget)
-  gap(8)
-  place("interfaceLang", choice(area, "interfaceLang", L.OPT_LANGUAGE, {
-    { id = "auto", label = L.LANG_AUTO },
-    { id = "en", label = L.LANG_EN },
-    { id = "de", label = L.LANG_DE },
-    { id = "ru", label = L.LANG_RU },
-  }, { tooltip = L.OPT_LANGUAGE_TIP }))
-  return rows, y
-end
-
--- The preview and the settings, in window: the addon's own window, below its title bar, or
--- inside UsefulPlatesAndTooltips the tab it is built into.
-local function buildContent(top)
-  local pane, area = BIT.UI.SplitPane(window, PREVIEW_WIDTH, { top = top, divider = false })
-  buildPreview(pane)
-  local settingsTitle = BIT.UI.PreviewHeader(area, "Settings", 12)
-  localizedText(settingsTitle, "OPT_SETTINGS")
-  local column = BIT.UI.ScrollColumn(area)
-  column:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -40)
-  column:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -6, 40)
-  window.settingsColumn = column
-  local endY
-  window.rows, endY = buildSettings(column.content)
-  column:Fit(endY + 14)
-
-  window.reset = BIT.Looks.ResetButton(area, function()
-    ns.ResetSettings()
-    changed()
-    say(L.OPT_RESET_DONE)
-  end, 140)
-  localizedText(window.reset, localeKey(L.OPT_RESET))
-  fitResetButton()
-  window.reset:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -10, 10)
-
-  window:SetScript("OnShow", changed)
-  window:SetScript("OnHide", closeMenu)
-end
-
-local function createWindow()
-  window = BIT.UI.NativeWindow("SpellDamageInfoOptions", "SpellDamageInfo", WINDOW_WIDTH, WINDOW_HEIGHT)
-  window:SetPoint("CENTER")
-  if BIT.UI and BIT.UI.CloseOnEscape then BIT.UI.CloseOnEscape(window) end
-
-  buildContent(HEADER_HEIGHT)
-end
 
 function ns.OpenOptions()
-  if BIT.OpenSettings then BIT.OpenSettings("SpellDamageInfo") return end
-  if not window then createWindow() end
-  if window:IsShown() then
-    window:Hide()
-  else
-    window:SetFrameStrata("DIALOG")
-    window:Show()
-  end
+  if BIT.OpenSettings then BIT.OpenSettings("SpellDamageInfo") end
 end
 
--- /sdi changed something while the window is open.
 function ns.OptionsChanged()
-  if window and window:IsShown() then changed() end
+  updatePreview()
+  if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
 end
 
--- Options > AddOns > SpellDamageInfo: a short page with a button that opens the window.
--- Returns which registration was used: "settings", "interface" or nil.
 function ns.RegisterOptions()
-  local function openSettings()
-    -- The legacy InterfaceOptionsFrame may share our strata, so raise above it.
-    local legacy = InterfaceOptionsFrame and InterfaceOptionsFrame.IsShown and InterfaceOptionsFrame:IsShown()
-    if not (window and window:IsShown()) then ns.OpenOptions() end
-    if legacy and window then window:SetFrameStrata("FULLSCREEN_DIALOG") end
-  end
-  if type(BIT.UI.RegisterSettingsLauncher) == "function"
-      and BIT.UI.RegisterSettingsLauncher("SpellDamageInfo", L.OPT_PANEL_TEXT, openSettings) then return "settings" end
-  local panel = CreateFrame("Frame")
-  local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 16, -16)
-  title:SetText("SpellDamageInfo")
-  title:SetTextColor(BIT.UI.COLOR.heading[1], BIT.UI.COLOR.heading[2], BIT.UI.COLOR.heading[3])
-  local text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
-  text:SetText(L.OPT_PANEL_TEXT)
-  local open = pushButton(panel, "Open settings", 180, openSettings)
-  open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -14)
-  ns._optionsPanel, ns._optionsOpenButton = panel, open
-
-  if type(Settings) == "table" and type(Settings.RegisterCanvasLayoutCategory) == "function"
-    and type(Settings.RegisterAddOnCategory) == "function" then
-    local category = Settings.RegisterCanvasLayoutCategory(panel, "SpellDamageInfo")
-    Settings.RegisterAddOnCategory(category)
-    return "settings"
-  elseif type(InterfaceOptions_AddCategory) == "function" then
-    panel.name = "SpellDamageInfo"
-    InterfaceOptions_AddCategory(panel)
-    return "interface"
+  if type(BIT.UI.RegisterSettingsLauncher) == "function" then
+    return BIT.UI.RegisterSettingsLauncher("SpellDamageInfo", L.OPT_PANEL_TEXT, ns.OpenOptions) and "settings" or nil
   end
   return nil
 end
 
-local loader = CreateFrame("Frame")
-if not BIT.RegisterTab then loader:RegisterEvent("PLAYER_LOGIN") end
-loader:SetScript("OnEvent", function()
-  local ok, err = pcall(ns.RegisterOptions)
-  if not ok then say("Options > AddOns page not added (" .. tostring(err) .. "); /sdi still opens the settings.") end
-end)
-
--- BIT Minimal OFF-scene sample: static Immolate numbers (279 direct, 510
--- over 15 sec) as plain text, never live Estimate/DrawNumber output and
--- never real action buttons.
 local function buildSDIPreview(parent)
-  -- OFF previews can be opened before ADDON_LOADED wakes this module's locale.
   if not L.OVER then
     local saved = (type(BIT.PortedDB) == "function" and BIT.PortedDB("SpellDamageInfo"))
       or (type(UsefulPlatesAndTooltips_SpellDamageInfoDB) == "table" and UsefulPlatesAndTooltips_SpellDamageInfoDB)
@@ -548,7 +221,7 @@ local function buildSDIPreview(parent)
   scene:SetSize(560, 120)
   scene.title = scene:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   scene.title:SetPoint("TOPLEFT", 12, -4)
-  localizedText(scene.title, "OPT_OFF_SAMPLE")
+  scene.title:SetText(L.OPT_OFF_SAMPLE or "SpellDamageInfo sample")
   scene.main = scene:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   scene.main:SetPoint("TOPLEFT", 12, -30)
   scene.main:SetText("279")
@@ -561,13 +234,11 @@ local function buildSDIPreview(parent)
 end
 
 local function renderSDIPreview(scene, style)
-  scene.title:SetText(L.OPT_OFF_SAMPLE)
+  scene.title:SetText(L.OPT_OFF_SAMPLE or "SpellDamageInfo sample")
   scene.side:SetText(string.format(L.OVER, "510", "15"))
   BIT.Style.ApplyText(scene.title, style, "text")
   BIT.Style.ApplyText(scene.main, style, "text")
   BIT.Style.ApplyText(scene.side, style, "text")
-  -- Native-Y min/max reflow: the two rows derive their depths and the scene
-  -- its height from the shared font size; the window is never resized.
   local fontSize = style.fontSize or 12
   local mainDepth = 4 + fontSize + 8
   local sideDepth = mainDepth + fontSize + 4
@@ -582,22 +253,252 @@ if BIT.RegisterTab then
   BIT.RegisterTab("SpellDamageInfo", {
     title = "SpellDamageInfo",
     summary = "The damage and healing from each spell's description on your action buttons and in its tooltip.",
-    width = WINDOW_WIDTH, height = WINDOW_HEIGHT,
-    build = function(parent)
-      window = parent
-      BIT.UI.TabSummary(parent, BIT.L("The damage and healing from each spell's description on your action buttons and in its tooltip."))
-      buildContent(BIT.UI.TAB_TOP or 44)
-      changed()
-      if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
-        BIT.Presets.Subscribe(function()
-          if window then changed() end
-        end)
-      end
-    end,
     buildPreview = buildSDIPreview,
     previewRender = renderSDIPreview,
-    capabilities = { roles = { "text" }, shapes = false,
-      geometry = false, border = false, font = true, scale = false, opacity = true },
+    capabilities = { roles = { "text" }, shapes = false, geometry = false, border = false, font = true, scale = false, opacity = true },
   })
   BIT.tabWords.sdi = "SpellDamageInfo"
+end
+
+if BIT.Presets and type(BIT.Presets.Subscribe) == "function" then
+  BIT.Presets.Subscribe(function() updatePreview() end)
+end
+
+---------------------------------------------------------------------------------------------
+-- Declarative Pages: Action Bars (actionbars.numbers) + Spell Tooltips (tooltips.spells)
+---------------------------------------------------------------------------------------------
+
+if Reg then
+  local BAR_PAGE = "actionbars.numbers"
+  local TIP_PAGE = "tooltips.spells"
+
+  local function getK(k) return function() return db()[k] end end
+  local function setK(k) return function(v) set(k, v) end end
+  local function numbersOff() return db().button == "off" end
+  local function bakedIn()
+    if ns.DescriptionHasStats then return ns.DescriptionHasStats() and true or false end
+    return ns.IsRetail and ns.IsRetail() or false
+  end
+  local function sdiLabel(key, fallback)
+    return function() return L[key] or BIT.L(fallback) end
+  end
+  local function sdiTip(labelKey, tipKey, retailNote)
+    return function()
+      local body = L[tipKey] or ""
+      if retailNote then
+        if ns.IsRetail and ns.IsRetail() and L.OPT_RETAIL then
+          body = body .. " " .. L.OPT_RETAIL
+        elseif ns.DescriptionHasStats and ns.DescriptionHasStats() and L.OPT_FOREVER then
+          body = body .. " " .. L.OPT_FOREVER
+        end
+      end
+      return L[labelKey] or "", body
+    end
+  end
+  local function choiceLabel(entry)
+    return (entry.localeKey and L[entry.localeKey]) or entry.label
+  end
+
+  -- Page 3.1: Action Bars -> Button Numbers & Efficiency
+  Reg.RegisterPage({
+    id = BAR_PAGE,
+    groupId = "actionbars",
+    title = "Button Numbers & Efficiency",
+    subtitle = "Damage, healing and per-cost efficiency numbers directly on your action buttons.",
+    order = 1,
+    moduleName = "SpellDamageInfo",
+    legacyTabName = "SpellDamageInfo",
+    tabWords = { "sdi", "spelldamageinfo", "spells" },
+    previewBuilder = buildPreview,
+    resetLabel = "Reset section",
+    onReset = function()
+      ns.ResetSettings()
+      updatePreview()
+      say(L.OPT_RESET_DONE)
+    end,
+  })
+
+  Reg.RegisterSection({
+    id = "buttons", pageId = BAR_PAGE, title = "Numbers on Action Buttons", order = 1,
+    keywords = { "action bar", "button", "number", "scale", "position", "dps", "per cost", "dpm", "stance", "pet" },
+  })
+  Reg.RegisterOptions({
+    { id = "sdi.button", pageId = BAR_PAGE, sectionId = "buttons", type = "dropdown",
+      label = "Number on buttons", getLabel = sdiLabel("OPT_BUTTON", "Number on buttons"),
+      getTooltip = sdiTip("OPT_BUTTON", "OPT_BUTTON_TIP"),
+      labelOf = choiceLabel,
+      options = {
+        { id = "total",   label = "Total",                      localeKey = "OPT_BUTTON_TOTAL" },
+        { id = "direct",  label = "Direct only",                localeKey = "OPT_BUTTON_DIRECT" },
+        { id = "dps",     label = "Per second",                 localeKey = "OPT_BUTTON_DPS" },
+        { id = "percost", label = "Per cost (higher is better)", localeKey = "OPT_BUTTON_COST" },
+        { id = "off",     label = "Off",                        localeKey = "OPT_BUTTON_OFF" },
+      },
+      keywords = { "button", "number", "total", "direct", "dps", "per cost", "efficiency", "mana" },
+      get = getK("button"), set = setK("button") },
+    { id = "sdi.size", pageId = BAR_PAGE, sectionId = "buttons", type = "slider", indent = 1,
+      label = "Number scale", getLabel = sdiLabel("OPT_SIZE", "Number scale"),
+      getTooltip = sdiTip("OPT_SIZE", "OPT_SIZE_TIP"),
+      min = ns.SIZE_MIN or 50, max = ns.SIZE_MAX or 200, step = SIZE_STEP, suffix = "%",
+      disabled = numbersOff, keywords = { "scale", "size", "font", "button" },
+      get = getK("size"), set = setK("size") },
+    { id = "sdi.position", pageId = BAR_PAGE, sectionId = "buttons", type = "dropdown", indent = 1,
+      label = "Number position", getLabel = sdiLabel("OPT_POSITION", "Number position"),
+      getTooltip = sdiTip("OPT_POSITION", "OPT_POSITION_TIP"),
+      labelOf = choiceLabel,
+      options = {
+        { id = "bottom", label = "Bottom", localeKey = "OPT_POS_BOTTOM" },
+        { id = "center", label = "Center", localeKey = "OPT_POS_CENTER" },
+        { id = "top",    label = "Top",    localeKey = "OPT_POS_TOP" },
+      },
+      disabled = numbersOff, keywords = { "position", "top", "center", "bottom" },
+      get = getK("position"), set = setK("position") },
+    { id = "sdi.sidePosition", pageId = BAR_PAGE, sectionId = "buttons", type = "dropdown", indent = 1,
+      label = "Second line", getLabel = sdiLabel("OPT_SIDE", "Second line"),
+      getTooltip = sdiTip("OPT_SIDE", "OPT_SIDE_TIP"),
+      labelOf = choiceLabel,
+      options = {
+        { id = "opposite", label = "Opposite the number", localeKey = "OPT_SIDE_OPPOSITE" },
+        { id = "bottom",   label = "Bottom",              localeKey = "OPT_SIDE_BOTTOM" },
+        { id = "top",      label = "Top",                 localeKey = "OPT_SIDE_TOP" },
+      },
+      disabled = numbersOff, keywords = { "second line", "side", "dot", "hot" },
+      get = getK("sidePosition"), set = setK("sidePosition") },
+    { id = "sdi.skipUtilityBars", pageId = BAR_PAGE, sectionId = "buttons", type = "checkbox", indent = 1,
+      label = "Skip stance bar and pet bar", getLabel = sdiLabel("OPT_SKIP_BARS", "Skip stance bar and pet bar"),
+      getTooltip = sdiTip("OPT_SKIP_BARS", "OPT_SKIP_BARS_TIP"),
+      disabled = numbersOff, keywords = { "stance", "pet bar", "shapeshift", "utility" },
+      get = getK("skipUtilityBars"), set = setK("skipUtilityBars") },
+  })
+
+  Reg.RegisterSection({
+    id = "kinds", pageId = BAR_PAGE, title = "What to Show on Buttons", order = 2, layout = "grid2",
+    keywords = { "damage", "dot", "heal", "hot", "mana", "shield", "absorb", "filter" },
+  })
+  Reg.RegisterOptions({
+    { id = "sdi.showDamage", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show damage", getLabel = sdiLabel("OPT_SHOW_DAMAGE", "Show damage"),
+      getTooltip = sdiTip("OPT_SHOW_DAMAGE", "OPT_SHOW_DAMAGE_TIP"),
+      disabled = numbersOff, keywords = { "damage", "direct" }, get = getK("showDamage"), set = setK("showDamage") },
+    { id = "sdi.showDot", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show damage over time", getLabel = sdiLabel("OPT_SHOW_DOT", "Show damage over time"),
+      getTooltip = sdiTip("OPT_SHOW_DOT", "OPT_SHOW_DOT_TIP"),
+      disabled = numbersOff, keywords = { "dot", "over time" }, get = getK("showDot"), set = setK("showDot") },
+    { id = "sdi.showHeal", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show healing", getLabel = sdiLabel("OPT_SHOW_HEAL", "Show healing"),
+      getTooltip = sdiTip("OPT_SHOW_HEAL", "OPT_SHOW_HEAL_TIP"),
+      disabled = numbersOff, keywords = { "heal", "healing" }, get = getK("showHeal"), set = setK("showHeal") },
+    { id = "sdi.showHot", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show healing over time", getLabel = sdiLabel("OPT_SHOW_HOT", "Show healing over time"),
+      getTooltip = sdiTip("OPT_SHOW_HOT", "OPT_SHOW_HOT_TIP"),
+      disabled = numbersOff, keywords = { "hot", "healing over time" }, get = getK("showHot"), set = setK("showHot") },
+    { id = "sdi.showMana", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show mana", getLabel = sdiLabel("OPT_SHOW_MANA", "Show mana"),
+      getTooltip = sdiTip("OPT_SHOW_MANA", "OPT_SHOW_MANA_TIP"),
+      disabled = numbersOff, keywords = { "mana", "drink", "life tap" }, get = getK("showMana"), set = setK("showMana") },
+    { id = "sdi.showAbsorb", pageId = BAR_PAGE, sectionId = "kinds", type = "checkbox",
+      label = "Show shields", getLabel = sdiLabel("OPT_SHOW_ABSORB", "Show shields"),
+      getTooltip = sdiTip("OPT_SHOW_ABSORB", "OPT_SHOW_ABSORB_TIP"),
+      disabled = numbersOff, keywords = { "absorb", "shield" }, get = getK("showAbsorb"), set = setK("showAbsorb") },
+  })
+
+  Reg.RegisterSection({
+    id = "estimate", pageId = BAR_PAGE, title = "Calculations & Cast History", order = 3,
+    keywords = { "estimate", "spell power", "talents", "weapon", "attack power", "reduction", "history", "average" },
+  })
+  Reg.RegisterOptions({
+    { id = "sdi.weapon", pageId = BAR_PAGE, sectionId = "estimate", type = "checkbox",
+      label = "Weapon abilities and attack power", getLabel = sdiLabel("OPT_WEAPON", "Weapon abilities and attack power"),
+      getTooltip = sdiTip("OPT_WEAPON", "OPT_WEAPON_TIP"),
+      keywords = { "weapon", "attack power", "melee", "ranged" }, get = getK("weapon"), set = setK("weapon") },
+    { id = "sdi.reduction", pageId = BAR_PAGE, sectionId = "estimate", type = "checkbox",
+      label = "Enemy damage reductions in red", getLabel = sdiLabel("OPT_REDUCTION", "Enemy damage reductions in red"),
+      getTooltip = sdiTip("OPT_REDUCTION", "OPT_REDUCTION_TIP"),
+      keywords = { "reduction", "debuff", "curse of weakness", "screech", "red" }, get = getK("reduction"), set = setK("reduction") },
+    { id = "sdi.useHistory", pageId = BAR_PAGE, sectionId = "estimate", type = "checkbox",
+      label = "Average of recent casts", getLabel = sdiLabel("OPT_HISTORY", "Average of recent casts"),
+      getTooltip = sdiTip("OPT_HISTORY", "OPT_HISTORY_TIP"),
+      keywords = { "history", "average", "recent casts", "learned" }, get = getK("useHistory"), set = setK("useHistory") },
+    { id = "sdi.historyClear", pageId = BAR_PAGE, sectionId = "estimate", type = "button", indent = 1,
+      label = "Recorded casts", getLabel = sdiLabel("OPT_HISTORY_ROW", "Recorded casts"),
+      buttonText = function() return L.OPT_HISTORY_CLEAR or BIT.L("Forget all") end,
+      literalButton = true,
+      getTooltip = sdiTip("OPT_HISTORY_ROW", "OPT_HISTORY_CLEAR_TIP"),
+      keywords = { "clear history", "forget", "recorded casts" },
+      onClick = function()
+        if ns.History then ns.History.Clear() end
+        ns.Refresh()
+        say(L.HISTORY_CLEARED)
+      end },
+    { id = "sdi.estimate", pageId = BAR_PAGE, sectionId = "estimate", type = "checkbox",
+      label = "Spell power estimate", getLabel = sdiLabel("OPT_ESTIMATE", "Spell power estimate"),
+      getTooltip = sdiTip("OPT_ESTIMATE", "OPT_ESTIMATE_TIP", true),
+      disabled = bakedIn, keywords = { "spell power", "estimate", "classic era" },
+      get = getK("estimate"), set = setK("estimate") },
+    { id = "sdi.talents", pageId = BAR_PAGE, sectionId = "estimate", type = "checkbox",
+      label = "Include talents", getLabel = sdiLabel("OPT_TALENTS", "Include talents"),
+      getTooltip = sdiTip("OPT_TALENTS", "OPT_TALENTS_TIP", true),
+      disabled = bakedIn, keywords = { "talents", "estimate", "classic era" },
+      get = getK("talents"), set = setK("talents") },
+  })
+
+  Reg.RegisterSection({
+    id = "advanced", pageId = BAR_PAGE, title = "Advanced: Interface Language", order = 5,
+    advanced = true,
+    keywords = { "language", "locale", "english", "deutsch", "russian" },
+  })
+  Reg.RegisterOption({
+    id = "sdi.interfaceLang", pageId = BAR_PAGE, sectionId = "advanced", type = "dropdown",
+    label = "Language", getLabel = sdiLabel("OPT_LANGUAGE", "Language"),
+    getTooltip = sdiTip("OPT_LANGUAGE", "OPT_LANGUAGE_TIP"),
+    labelOf = choiceLabel,
+    options = {
+      { id = "auto", label = "Auto (game)", localeKey = "LANG_AUTO" },
+      { id = "en",   label = "English",     localeKey = "LANG_EN" },
+      { id = "de",   label = "Deutsch",     localeKey = "LANG_DE" },
+      { id = "ru",   label = "Русский",     localeKey = "LANG_RU" },
+    },
+    keywords = { "language", "locale", "sdi lang", "deutsch", "russian" },
+    get = getK("interfaceLang"), set = setK("interfaceLang"),
+  })
+
+  -- Page 4.3: Tooltips -> Spell Tooltip Details (shares SpellDamageInfo DB!)
+  Reg.RegisterPage({
+    id = TIP_PAGE,
+    groupId = "tooltips",
+    title = "Spell Tooltip Details",
+    subtitle = "Damage/healing breakdown and per-cost efficiency line added to spell tooltips.",
+    order = 3,
+    moduleName = "SpellDamageInfo",
+    tabWords = { "spelltooltip", "spelltooltips" },
+    resetLabel = "Reset section",
+    onReset = function()
+      set("tooltip", true)
+      set("showEfficiency", true)
+    end,
+  })
+
+  Reg.RegisterSection({
+    id = "spell_tooltip", pageId = TIP_PAGE, title = "Spell Tooltip Lines", order = 1,
+    note = "Backed by SpellDamageInfo. Weapon, reduction and cast-history toggles on Action Bars > Button Numbers & Efficiency apply to spell tooltips as well.",
+    keywords = { "spell tooltip", "tooltip", "efficiency", "per cost", "mana", "dpm", "breakdown" },
+  })
+  Reg.RegisterOptions({
+    { id = "sdi.tooltip", pageId = TIP_PAGE, sectionId = "spell_tooltip", type = "checkbox",
+      label = "Lines in the spell tooltip", getLabel = sdiLabel("OPT_TOOLTIP", "Lines in the spell tooltip"),
+      getTooltip = sdiTip("OPT_TOOLTIP", "OPT_TOOLTIP_TIP"),
+      keywords = { "spell tooltip", "tooltip", "lines", "damage", "healing" },
+      get = getK("tooltip"), set = setK("tooltip") },
+    { id = "sdi.showEfficiency", pageId = TIP_PAGE, sectionId = "spell_tooltip", type = "checkbox", indent = 1,
+      label = "Efficiency line (per cost)", getLabel = sdiLabel("OPT_EFFICIENCY", "Efficiency line (per cost)"),
+      getTooltip = sdiTip("OPT_EFFICIENCY", "OPT_EFFICIENCY_TIP"),
+      disabled = function() return not db().tooltip end,
+      keywords = { "efficiency", "per cost", "dpm", "mana", "energy", "rage", "tooltip" },
+      get = getK("showEfficiency"), set = setK("showEfficiency") },
+    { id = "sdi.openActionBars", pageId = TIP_PAGE, sectionId = "spell_tooltip", type = "button",
+      label = "Action bar numbers & calculations", buttonText = "Open Button Numbers",
+      tooltip = "Jump to Action Bars > Button Numbers & Efficiency to configure button overlays, weapon math and cast history.",
+      keywords = { "action bar", "button numbers", "history", "weapon" },
+      onClick = function() if BIT.OpenSettings then BIT.OpenSettings(BAR_PAGE) end end },
+  })
 end
