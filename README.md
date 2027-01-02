@@ -125,6 +125,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art** (with crisp wh
 ## Class-Specific Tools
 
 *   **Resource Tracker (`ResourceDing`):** Visual trackers and customizable sounds for Rogue & Druid Combo Points, Warlock Soul Shards (Stylized 2D crystals, 16-bit Pixel Art gems, or Classic diamonds), plus Retail Holy Power, Chi, Arcane Charges, and Essence.
+*   **Aggro Warning (`Aggro`, off by default):** A thin frame around enemy nameplates while you are in a group: yellow when you are about to pull a mob, red while it is on you. Tanks read it the other way round (red: you lost it). Optional warning sign and sound.
 *   **Range Indicator (`Range`):** In-range checkmark and out-of-range cross on nameplates/target frames, with optional action bar icon desaturation while out of range.
 *   **Hunter Range Finder (`HunterRangeFinder`):** Dedicated 7-segment Hunter distance ladder covering melee range, dead zone warnings, and ranged distance bands.
 
@@ -176,5 +177,5 @@ Certain modules use code from other fantastic projects and retain their original
 *   **ShieldsInfo:** Adapted from [Shield Aura Forever](https://github.com/JasonEcks/ShieldAuraForever) by JasonEcks and contributors. _See `Modules/ShieldsInfo/LICENSE-ShieldAuraForever.txt`._
 *   **SpellDamageInfo:** Options window adapted from _Does It Die_ by Joe Greive. _See `Modules/SpellDamageInfo/LICENSE-SpellDamageInfo.txt`._
 *   **StatsInfo:** Stat weights derived from [ForeverSim](https://github.com/laurencestokes/foreversim) (MIT), built on [WoWSims](https://github.com/wowsims/forever) and Elliot Wood's Forever sim. _See `Modules/StatsInfo/LICENSE-ForeverSim.txt`._
-*   **BarFX & Animations:** Visual FX patterns, critically damped spring, and optional liquid wave front adapted from [Smooth Animated Bars](https://www.curseforge.com/wow/addons/smooth-animated-bars) and _Smooth Experience Bar_ by Jordan (MIT). _See `Core/LICENSE-SmoothAnimatedBars.txt`._
+*   **BarFX & Animations:** Visual FX patterns, critically damped spring, and wave front adapted from, and the liquid bars (`Core/Liquid`, `Core/Textures/Liquid`) ported from [Smooth Animated Bars](https://www.curseforge.com/wow/addons/smooth-animated-bars) and _Smooth Experience Bar_ by Jordan (MIT). _See `Core/LICENSE-SmoothAnimatedBars.txt`._
 *   **Resource Tracker & Range Indicator:** Integrated from my legacy addons.

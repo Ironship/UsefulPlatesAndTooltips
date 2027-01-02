@@ -153,4 +153,6 @@ BIT.RegisterLocale("deDE", {
     "Ist das separate Addon IceHUD_DIDP_Bridge aktiviert, hält sich diese eingebaute Integration automatisch zurück, damit nie zwei Einblendungen auf derselben Leiste liegen.",
   ["Commands: /upt icehud opens this page, /upt icehud test shows sample overlays for 10 seconds, /upt icehud status prints the bar states in chat."] =
     "Befehle: /upt icehud öffnet diese Seite, /upt icehud test zeigt 10 Sekunden Beispiel-Einblendungen, /upt icehud status schreibt die Leistenzustände in den Chat.",
+  ["Applies Minimal, Classic or Juicy segment opacities and skull size."] = "Wendet Abschnittsdeckkraft und Totenkopfgröße von Minimal, Klassisch oder Saftig an.",
+  ["Shows the detected IceHUD bar modules and their current overlay status."] = "Zeigt die erkannten IceHUD-Leisten und den Zustand ihrer Überlagerungen.",
 })

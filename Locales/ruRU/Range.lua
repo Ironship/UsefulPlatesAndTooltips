@@ -68,4 +68,7 @@ BIT.RegisterLocale("ruRU", {
   ["Range sample (not your target)"] = "Пример дальности (не ваша цель)",
   ["In range - above nameplate"] = "В пределах дальности — над табличкой",
   ["Out of range - beside target frame"] = "Вне дальности — рядом с рамкой цели",
+  ["Sets checkmark, red X, action bar dimming and mark size."] = "Задаёт галочку, красный крест, затемнение панели и размер метки.",
+  ["Controlled by the Target Range Indicator module. Greys out action bar icons while your target is out of range."] = "Управляется модулем дальности до цели. Делает значки панелей серыми, пока цель вне досягаемости.",
+  ["Opens the Target Range Indicator page to configure nameplate checkmarks, red X marks and measuring spells."] = "Открывает страницу дальности до цели: галочка, красный крест и заклинания для измерения.",
 })

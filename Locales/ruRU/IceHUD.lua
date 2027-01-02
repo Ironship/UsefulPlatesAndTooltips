@@ -153,4 +153,6 @@ BIT.RegisterLocale("ruRU", {
     "Если включён отдельный аддон IceHUD_DIDP_Bridge, эта встроенная интеграция автоматически отключается, чтобы два наложения не рисовались на одной полосе.",
   ["Commands: /upt icehud opens this page, /upt icehud test shows sample overlays for 10 seconds, /upt icehud status prints the bar states in chat."] =
     "Команды: /upt icehud открывает эту страницу, /upt icehud test показывает пример наложений на 10 секунд, /upt icehud status выводит состояние полос в чат.",
+  ["Applies Minimal, Classic or Juicy segment opacities and skull size."] = "Применяет непрозрачность отрезков и размер черепа минималистичного, классического или яркого вида.",
+  ["Shows the detected IceHUD bar modules and their current overlay status."] = "Показывает найденные полосы IceHUD и состояние их наложений.",
 })

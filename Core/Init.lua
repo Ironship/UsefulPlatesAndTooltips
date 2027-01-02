@@ -413,8 +413,8 @@ end
 
 -- Value-by-value look-settings change check (zero allocations when unchanged).
 -- Returns nil if `tbl`'s `keys` (plus optional extra1/extra2) match `applied`, else a snapshot to pass next time.
-local function settingsChanged(applied, tbl, keys, extra1, extra2)
-  if applied and applied.extra1 == extra1 and applied.extra2 == extra2 then
+local function settingsChanged(applied, tbl, keys, extra1, extra2, extra3)
+  if applied and applied.extra1 == extra1 and applied.extra2 == extra2 and applied.extra3 == extra3 then
     local prev = applied.values
     local same = true
     for i = 1, #keys do
@@ -428,7 +428,7 @@ local function settingsChanged(applied, tbl, keys, extra1, extra2)
     local key = keys[i]
     values[key] = tbl[key]
   end
-  return { values = values, extra1 = extra1, extra2 = extra2 }
+  return { values = values, extra1 = extra1, extra2 = extra2, extra3 = extra3 }
 end
 
 -- The resource word for a power type: localized through L's POWER_* fields for the four
@@ -896,9 +896,15 @@ function BIT.Settings(name, defaults)
   return s
 end
 
+-- Modules that stay off until they are ticked (name -> true, set as the module's file loads).
+BIT.offByDefault = {}
+
 function BIT.IsSwitchedOn(name)
   local s = db().modules[name]
-  return not (type(s) == "table" and s.enabled == false)
+  local enabled
+  if type(s) == "table" then enabled = s.enabled end
+  if enabled == nil then return BIT.offByDefault[name] ~= true end
+  return enabled ~= false
 end
 
 function BIT.SetSwitchedOn(name, on)

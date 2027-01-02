@@ -214,4 +214,7 @@ BIT.RegisterLocale("ruRU", {
     "Пока вы произносите заклинание со временем сотворения, его примерная стоимость отмечается справа от оставшейся маны. Это уже потраченная мана, а не дополнительное списание.",
   ["When DoTs already finish the target and DoTs' kill icon is active, CastPrediction's kill icon automatically hides so the two never overlap."] =
     "Если ваши периодические эффекты уже добивают цель и значок убийства DoTs активен, значок убийства CastPrediction автоматически скрывается, чтобы они не перекрывали друг друга.",
+  ["Plays the selected sample spell: first a non-lethal hit (or ticking channel), then a lethal finish that shows the kill icon."] = "Проигрывает выбранное заклинание: сначала несмертельный удар (или тикающий поток), затем смертельный, показывающий значок убийства.",
+  ["Applies Minimal, Classic, Juicy, Glass or Neon cast/channel bar styling to both target frames and nameplates."] = "Применяет к полосам заклинаний и потоков на рамках цели и индикаторах стиль: минималистичный, классический, яркий, стекло или неон.",
+  ["Emits lightweight school particles (fire embers, frost crystals, shadow wisps, arcane sparks) on target, focus and nameplate cast markers."] = "Лёгкие частицы школы магии (искры огня, кристаллы льда, клочья тьмы, чародейские искры) на метках заклинаний цели, фокуса и индикаторов.",
 })

@@ -340,4 +340,12 @@ BIT.RegisterLocale("ruRU", {
   ["Destruction (DS/Ruin)"] = "Разрушение (DS/Ruin)",
   ["Arms"] = "Оружие",
   ["Fury"] = "Неистовство",
+  ["Hold Shift on an item tooltip for the full breakdown when compact mode is active."] = "Удерживайте Shift на подсказке предмета, чтобы в кратком режиме увидеть всё.",
+  ["Health, mana, armor, attack power, crit, hit and the rest, under each difference."] = "Здоровье, мана, броня, сила атаки, крит, меткость и прочее под каждой разницей.",
+  ["Shows ForeverSim stat weight percentage ratings per spec."] = "Показывает оценку в процентах по весам ForeverSim для каждой специализации.",
+  ["Spell hit counts up to 17%, melee and ranged hit up to 8% (dual-wield Rogues cap at 27%; Fury Warriors use a soft 8% / hard 27% cap), expertise up to 6.5%. Above a cap extra points lose value. Uses your current hit and expertise from the character sheet. Off: every point counts in full."] = "Меткость заклинаний учитывается до 17%, ближнего и дальнего боя до 8% (разбойники с двумя оружиями до 27%; воины неистовства мягко 8%, жёстко 27%), мастерство до 6,5%. Сверх предела очки ценятся меньше. Берутся ваши меткость и мастерство из окна персонажа. Выключено: каждое очко считается полностью.",
+  ["Also governs bag, loot, merchant and quest reward upgrade arrows and beneficiary spec icons."] = "Управляет также стрелками улучшений в сумках, добыче, у торговцев и в наградах заданий и значками подходящих специализаций.",
+  ["Records what StatsInfo can currently read about your character (/upt probe)."] = "Записывает, что StatsInfo сейчас может прочитать о вашем персонаже (/upt probe).",
+  ["Green up for an upgrade, red down only when every path is worse."] = "Зелёная вверх - улучшение, красная вниз - только если хуже по всем вариантам.",
+  ["Blizzard's bag buttons have an upgrade arrow of their own, in a place the game chose. Checked: an upgrade lights that one. Unchecked: this addon's arrow is drawn instead, in the corner chosen below. Other bag addons always get this addon's arrow."] = "У ячеек сумок Blizzard есть своя стрелка улучшения в месте, выбранном игрой. С галочкой горит она. Без неё аддон рисует свою стрелку в углу, выбранном ниже. Другие аддоны сумок всегда получают стрелку этого аддона.",
 })

@@ -103,6 +103,7 @@ settings.showKillSpellIcon = false
 settings = ns.ensureDB()
 assert(settings.showKillSpellIcon == false, "a manual choice after migration must survive reload")
 settings.showKillSpellIcon = true
+settings.showKillIcon = true -- off by default
 local bar, portrait = widget(UIParent), widget(UIParent)
 ns.setDisplayHost({ healthBar = bar, portrait = portrait, layerFrame = bar })
 local plate, plateBar = widget(UIParent), widget(UIParent)

@@ -2226,6 +2226,7 @@ function ns._fx.hideClip(st, bar, clip, holder, fillTexture, immediate, isPrevie
     clip:SetAlpha(1)
     bar:Hide()
     clip:Hide()
+    if BIT.LiquidFX then BIT.LiquidFX.Drop(holder) end
     if holder and holder.scrollFx then holder.scrollFx:SetEnabled(false) end
     if fillTexture and fillTexture._scrollMuted then
         fillTexture._scrollMuted = false
@@ -2236,7 +2237,52 @@ function ns._fx.hideClip(st, bar, clip, holder, fillTexture, immediate, isPrevie
     return false
 end
 
+-- The cast as a liquid of its school, its front on the health bar's moving edge. A finisher preview keeps its pattern:
+-- nothing is being cast yet. True when it is drawn.
+ns._fx.liquidOpts = {}
+function ns._fx.syncLiquid(holder, fillTexture, parentClip, layerHost, spanTex, maskBar, markerBar, state, on)
+    local LiquidFX = BIT.LiquidFX
+    if not LiquidFX then return false end
+    local vertical, reversed = false, true
+    if BIT.BarFX then vertical, reversed = BIT.BarFX.BarAxis(markerBar) end
+    if not on or not state or state.preview == true or vertical or not LiquidFX.On() then
+        LiquidFX.Drop(holder)
+        return false
+    end
+    local isPlate = maskBar == nil
+    local colorId = isPlate and settings.plateFillColor or settings.fillColor
+    local opacity = isPlate and settings.plateFillOpacity or settings.fillOpacity
+    local school = SCHOOL_MASKS[state.school] or number(state.school) or 0
+    local o = ns._fx.liquidOpts
+    local r, g, b, a = resolveFxColor(colorId, opacity, state)
+    local rgb = r and { r, g, b } or nil
+    if colorId ~= "school" then
+        o.theme = LiquidFX.Theme(school, rgb, false)
+    elseif ns._isLightningSpell(state) then
+        o.theme = LiquidFX.Theme(school, rgb, false, "netherstorm")
+    else
+        o.theme = LiquidFX.SchoolTheme(school, rgb, false)
+    end
+    o.parent, o.layer, o.level, o.size, o.span, o.mute = parentClip, layerHost, 1, markerBar, spanTex, fillTexture
+    o.front, o.alpha, o.maskBar, o.low = reversed and "RIGHT" or "LEFT", a or 0.75, maskBar, isPlate
+    return LiquidFX.Sync(holder, "cast", o)
+end
+
+-- A liquid has sparks of its own: of the particles it keeps the school's icon (skull, flame, snowflake).
+function ns._fx.iconsOnLiquid(holder, part, styleKey, spanTex)
+    if BIT.LiquidFX and BIT.LiquidFX.Has(holder) then
+        part:SetIcon(styleKey, spanTex)
+    else
+        part:ClearIcons()
+    end
+end
+
 function ns._fx.syncScroll(holder, fillTexture, parentClip, layerHost, spanTex, barHost, maskBar, markerBar, state, on)
+    if ns._fx.syncLiquid(holder, fillTexture, parentClip, layerHost, spanTex, maskBar, markerBar, state, on) then
+        fillTexture._scrollMuted = false -- the liquid keeps the flat fill hidden now
+        if holder.scrollFx then holder.scrollFx:SetEnabled(false) end
+        return
+    end
     local kind = (state and state.preview == true and "finisher")
         or (state and state.channel == true and "channel") or "cast"
     local texId = settings and settings[kind .. "Texture"]
@@ -2326,9 +2372,13 @@ local function playFlash()
         if now - ns._fx.lastFlashAt < 0.12 then return end
         ns._fx.lastFlashAt = now
         ns._fx.flushReveal(ns._fx.target, marker, markerClip, ns._barFX)
-        flashAnim:Stop()
-        flashAnim:Play()
         local bfx = ns._barFX
+        flashAnim:Stop()
+        if BIT.LiquidFX and BIT.LiquidFX.Has(bfx) then
+            BIT.LiquidFX.Splash(bfx, 0.8)
+        else
+            flashAnim:Play()
+        end
         if bfx then
             if bfx.particles and (bfx.particles.enabled or ns._displayShown) then
                 bfx.particles.oneShotUntil = math.max(bfx.particles.oneShotUntil or 0, 0.7)
@@ -2380,6 +2430,7 @@ function ns._syncBarFX(state)
     bfx.particles:SetHost(UIParent, marker, healthBar, visHost)
     bfx.particles:SetAnchor(span, dir)
     bfx.particles:SetStyle(styleKey, r, g, b, 1)
+    ns._fx.iconsOnLiquid(bfx, bfx.particles, styleKey, span)
     bfx.particles:SetEnabled(true)
 end
 
@@ -2751,6 +2802,7 @@ local function syncFocusCastFX(w, unit, bar, state)
         w.particlesFx:SetHost(UIParent, w.marker, bar, bar)
         w.particlesFx:SetAnchor(w.span, dir)
         w.particlesFx:SetStyle(styleKey, r, g, b, 1)
+        ns._fx.iconsOnLiquid(w, w.particlesFx, styleKey, w.span)
         w.particlesFx:SetEnabled(true)
     end
 end
@@ -3021,6 +3073,7 @@ function ns._syncPlateBarFX(w, state)
     w.particlesFx:SetHost(w.host, w.marker, w.healthBar, visHost)
     w.particlesFx:SetAnchor(w.span, dir)
     w.particlesFx:SetStyle(styleKey, r, g, b, 1)
+    ns._fx.iconsOnLiquid(w, w.particlesFx, styleKey, w.span)
     w.particlesFx:SetEnabled(true)
 end
 
@@ -3237,6 +3290,7 @@ function ns._fx.burstOtherSurfaces()
                 w.particlesFx:Burst(7, 1.15)
             end
             if w.scrollFx and w.scrollFx.enabled then w.scrollFx:AddEnergy(0.5) end
+            if BIT.LiquidFX then BIT.LiquidFX.Splash(w, 0.8) end
         end
     end
     for _, w in pairs(widgetsByPlate) do
@@ -3247,6 +3301,7 @@ function ns._fx.burstOtherSurfaces()
                 w.particlesFx:Burst(7, 1.15)
             end
             if w.scrollFx and w.scrollFx.enabled then w.scrollFx:AddEnergy(0.5) end
+            if BIT.LiquidFX then BIT.LiquidFX.Splash(w, 0.8) end
         end
     end
 end

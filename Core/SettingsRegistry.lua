@@ -366,13 +366,119 @@ local function isOptionHidden(opt)
   return false
 end
 
+-- Options a liquid stands in for (Core/SettingsEssentials.lua): dimmed while liquid animations are on.
+local liquidReplaces = {}
+function Reg.SetLiquidReplaces(ids)
+  for i = 1, #ids do liquidReplaces[ids[i]] = true end
+end
+
+local function isLiquidInstead(opt)
+  return liquidReplaces[opt.id] == true and BIT.LiquidFX ~= nil and BIT.LiquidFX.On()
+end
+
 local function isOptionDisabled(opt)
+  if isLiquidInstead(opt) then return true end
   if opt.moduleName and not Reg.IsModuleReady(opt.moduleName) then return true end
   if type(opt.disabled) == "function" then
     local ok, dis = pcall(opt.disabled)
     if ok and dis then return true end
   end
   return false
+end
+
+---------------------------------------------------------------------------------------------
+-- Short pages: the essentials of a big page first (Core/SettingsEssentials.lua), the rest on demand
+---------------------------------------------------------------------------------------------
+
+local essentialsByPage = {}
+local expandedPages = {} -- opened in full for this session only: a search result leads to an option not listed there
+
+-- cards: array of { title, layout?, flatOnly?, option ids... }. Ids of other pages' options work as well.
+-- { id, label } instead of an id gives the option a label that is clear without its section's title.
+-- flatOnly: set of ids left out while liquid animations are on.
+function Reg.SetEssentials(pageId, cards)
+  essentialsByPage[pageId] = cards
+end
+
+local function fullPages(create)
+  local saved = type(BIT.GlobalDB) == "function" and BIT.GlobalDB() or nil
+  if type(saved) ~= "table" then return nil end
+  if type(saved.settingsFullPages) ~= "table" then
+    if not create then return nil end
+    saved.settingsFullPages = {}
+  end
+  return saved.settingsFullPages
+end
+
+-- nil: the page has no short version. true: it is shown short.
+function Reg.IsShort(pageId)
+  if not essentialsByPage[pageId] then return nil end
+  if expandedPages[pageId] then return false end
+  local full = fullPages(false)
+  return not (full and full[pageId])
+end
+
+-- forNow: until the next reload only.
+function Reg.SetShort(pageId, short, forNow)
+  expandedPages[pageId] = (not short and forNow) and true or nil
+  if forNow then return end
+  local full = fullPages(not short)
+  if full then full[pageId] = not short and true or nil end
+end
+
+local function isEssential(pageId, optId)
+  for _, card in ipairs(essentialsByPage[pageId] or {}) do
+    for i = 1, #card do
+      local entry = card[i]
+      if (type(entry) == "table" and entry[1] or entry) == optId then return true end
+    end
+  end
+  return false
+end
+
+-- Opens the page in full when a jump leads to an option its short version does not show.
+function Reg.Reveal(opt)
+  if Reg.IsShort(opt.pageId) and (not isEssential(opt.pageId, opt.id) or isOptionDisabled(opt)) then
+    Reg.SetShort(opt.pageId, false, true)
+  end
+end
+
+-- The options a card of a short page shows right now.
+local function essentialOptions(card, out)
+  local without = card.flatOnly and BIT.LiquidFX and BIT.LiquidFX.On() and card.flatOnly or nil
+  for i = 1, #card do
+    local opt = card[i]
+    if type(opt) == "table" then
+      if not opt.option and optionById[opt[1]] then
+        opt.option = setmetatable({ label = opt[2] }, { __index = optionById[opt[1]] })
+      end
+      opt = opt.option
+    else
+      opt = optionById[opt]
+    end
+    if opt and not (without and without[opt.id]) and not isOptionHidden(opt) and not isOptionDisabled(opt) then
+      out[#out + 1] = opt
+    end
+  end
+  return out
+end
+
+-- Everything visible on a page, notes aside.
+function Reg.CountOptions(pageId)
+  local count = 0
+  for _, sec in ipairs(Reg.GetSections(pageId)) do
+    local hide = false
+    if type(sec.hidden) == "function" then
+      local ok, h = pcall(sec.hidden)
+      hide = ok and h and true or false
+    end
+    if not hide then
+      for _, opt in ipairs(Reg.GetSectionOptions(pageId, sec.id)) do
+        if opt.type ~= "note" and not isOptionHidden(opt) then count = count + 1 end
+      end
+    end
+  end
+  return count
 end
 
 ---------------------------------------------------------------------------------------------
@@ -507,6 +613,10 @@ local CARD_GAP = 10
 local function attachTooltip(frame, opt)
   frame:SetScript("OnEnter", function(self)
     local title, body = resolveTooltip(opt)
+    if isLiquidInstead(opt) then
+      local why = BIT.L("Liquid animations draw this themselves. Switch them off to use it.")
+      body = body and body ~= "" and (body .. "\n\n|cffffcb40" .. why .. "|r") or why
+    end
     if not body or body == "" then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(title or resolveLabel(opt), 1, 0.82, 0)
@@ -538,6 +648,8 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   local currentPageId = nil
   local currentQuery = ""
   local lastRenderWidth = 0
+  local shownEssentials = nil -- ids on the short page as drawn: it is drawn again when a click adds or removes some
+  local moreButton            -- under a short page: shows the rest
   local suppressResize = false
 
   function renderer:SetSuppressResize(on)
@@ -604,15 +716,23 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       c.frame:ClearAllPoints()
       activeCustoms[i] = nil
     end
+    if moreButton then moreButton:Hide() end
+    shownEssentials = nil
     BIT.ClearArray(activeRows)
     BIT.ClearMap(rowByOptId)
   end
 
+  -- A page with a short version reads as a table of contents in full: every section folds, the first one is open.
+  local function isCollapsible(pageId, sec)
+    return sec.advanced == true or sec.collapsible == true or essentialsByPage[pageId] ~= nil
+  end
+
   local function isAccordionOpen(pageId, sec)
     if not sec then return true end
-    if not sec.advanced and not sec.collapsible then return true end
+    if not isCollapsible(pageId, sec) then return true end
     local key = pageId .. ":" .. sec.id
     if accordionState[key] == nil then
+      if essentialsByPage[pageId] then return Reg.GetSections(pageId)[1] == sec end
       return not (sec.collapsedByDefault ~= false)
     end
     return accordionState[key] == true
@@ -620,6 +740,26 @@ function Reg.CreateRenderer(scrollCol, hostApi)
 
   function renderer:SetAccordionOpen(pageId, sectionId, open)
     accordionState[pageId .. ":" .. sectionId] = open and true or false
+  end
+
+  local function essentialIds(pageId)
+    local ids = {}
+    for _, card in ipairs(essentialsByPage[pageId] or {}) do
+      for _, opt in ipairs(essentialOptions(card, {})) do ids[#ids + 1] = opt.id end
+    end
+    return table.concat(ids, " ")
+  end
+
+  -- On a short page a switched-off parent takes its options along. Drawn on the next frame: the row that was clicked
+  -- is still running its handler.
+  local function syncEssentials()
+    local before, pageId = shownEssentials, currentPageId
+    if not before or essentialIds(pageId) == before then return end
+    C_Timer.After(0, function()
+      if shownEssentials ~= before or currentPageId ~= pageId then return end
+      renderer:RenderPage(pageId)
+      if hostApi and hostApi.onLayoutChanged then hostApi.onLayoutChanged() end
+    end)
   end
 
   local function afterUserChange(opt)
@@ -656,42 +796,29 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   end
 
   -- Widget factories -----------------------------------------------------------------------
-  local F = UI.FLAT
+  local F = UI.SURFACE
   local function newCard()
     local card = UI.HairlineCard(content, { bg = F.cardBg, border = F.border })
-    local headBg = card:CreateTexture(nil, "BACKGROUND")
-    headBg:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
-    headBg:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -1)
-    headBg:SetHeight(30)
-    headBg:SetColorTexture(F.cardHeadBg[1], F.cardHeadBg[2], F.cardHeadBg[3], 1)
-
     local headBtn = CreateFrame("Button", nil, card)
     headBtn:SetHeight(28)
     headBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -2)
     headBtn:SetPoint("RIGHT", card, "RIGHT", -CARD_PAD, 0)
-    UI.RoundHighlight(headBtn, { 1, 0.82, 0, 0.06 })
-    local chevron = UI.Chevron(headBtn, 11)
-    chevron:SetPoint("LEFT", 6, 0)
-    local title = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    UI.RowHighlight(headBtn)
+    local chevron = UI.Chevron(headBtn, 16)
+    chevron:SetPoint("LEFT", 4, 0)
+    local title = headBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
-    title:SetTextColor(0.95, 0.78, 0.29)
 
     local rule = card:CreateTexture(nil, "ARTWORK")
-    rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
+    rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], F.borderSoft[4])
     rule:SetHeight(1)
 
-    local badge = CreateFrame("Frame", nil, card, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    local badge = CreateFrame("Frame", nil, card)
     badge:SetHeight(18)
-    if type(badge.SetBackdrop) == "function" then
-      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-      badge:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-      badge:SetBackdropColor(1, 1, 1, 0.045)
-      badge:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
-    end
     badge.text = badge:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     badge.text:SetPoint("CENTER", 0, 0)
-    badge.text:SetTextColor(0.62, 0.67, 0.76)
+    badge.text:SetTextColor(0.6, 0.6, 0.6)
     badge:Hide()
 
     local actBtn = UI.FlatButton(card, "", 96, nil, { height = 20, kind = "ghost" })
@@ -700,11 +827,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     local note = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     note:SetJustifyH("LEFT")
     note:SetWordWrap(true)
-    note:SetTextColor(0.56, 0.61, 0.69)
+    note:SetTextColor(0.65, 0.65, 0.65)
     note:Hide()
 
-    card.headBg, card.headBtn, card.chevron, card.title, card.rule, card.badge, card.actBtn, card.note =
-      headBg, headBtn, chevron, title, rule, badge, actBtn, note
+    card.headBtn, card.chevron, card.title, card.rule, card.badge, card.actBtn, card.note =
+      headBtn, chevron, title, rule, badge, actBtn, note
     return card
   end
 
@@ -712,13 +839,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     local hover = row:CreateTexture(nil, "HIGHLIGHT")
     hover:SetAllPoints()
     hover:SetColorTexture(F.hoverRow[1], F.hoverRow[2], F.hoverRow[3], F.hoverRow[4])
-    local guide = row:CreateTexture(nil, "ARTWORK")
-    guide:SetWidth(2)
-    guide:SetPoint("TOPLEFT", 9, 0)
-    guide:SetPoint("BOTTOMLEFT", 9, 0)
-    guide:SetColorTexture(F.goldGuide[1], F.goldGuide[2], F.goldGuide[3], F.goldGuide[4])
-    guide:Hide()
-    row.guide = guide
   end
 
   local function newCheckbox()
@@ -727,7 +847,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     addRowChrome(row)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.91, 0.93, 0.96)
+    row.label:SetTextColor(1, 1, 1)
     local box = CreateFrame("CheckButton", nil, row)
     box:SetSize(22, 22)
     UI.SkinCheck(box)
@@ -751,7 +871,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     row.label:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     row.label:SetJustifyH("LEFT")
     row.label:SetWordWrap(true)
-    row.label:SetTextColor(0.89, 0.91, 0.95)
+    row.label:SetTextColor(1, 1, 1)
     row.widget = box
     box.settingsRow = row
     return row
@@ -763,18 +883,16 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     addRowChrome(row)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.91, 0.93, 0.96)
+    row.label:SetTextColor(1, 1, 1)
     local sl = CreateFrame("Slider", nil, row)
     sl:SetOrientation("HORIZONTAL")
     sl:SetHeight(16)
     sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    local thumb = sl:GetThumbTexture()
-    if thumb and thumb.SetSize then thumb:SetSize(14, 20) end
     UI.SkinSlider(sl, 5)
     local val = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     val:SetWidth(44)
     val:SetJustifyH("RIGHT")
-    val:SetTextColor(0.84, 0.87, 0.93)
+    val:SetTextColor(1, 1, 1)
     row.widget = sl
     row.valueText = val
     sl.settingsRow = row
@@ -787,28 +905,16 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     addRowChrome(row)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.91, 0.93, 0.96)
-    local btn = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    btn:SetHeight(22)
-    if type(btn.SetBackdrop) == "function" then
-      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-      btn:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-      btn:SetBackdropColor(0.11, 0.135, 0.18, 1)
-      btn:SetBackdropBorderColor(0.24, 0.28, 0.36, 1)
-    end
-    UI.RoundHighlight(btn, { 1, 1, 1, 0.06 })
+    row.label:SetTextColor(1, 1, 1)
+    local btn = CreateFrame("Button", nil, row)
+    btn:SetHeight(24)
+    UI.DropdownArt(btn)
     local swatch = btn:CreateTexture(nil, "ARTWORK")
-    swatch:SetPoint("LEFT", 7, 0)
+    swatch:SetPoint("LEFT", 8, 0)
     local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetJustifyH("LEFT")
     text:SetWordWrap(false)
-    local arrow = btn:CreateTexture(nil, "OVERLAY")
-    arrow:SetSize(9, 9)
-    arrow:SetPoint("RIGHT", -6, 0)
-    arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
-    if type(arrow.SetRotation) == "function" then arrow:SetRotation(-math.pi / 2) end
-    arrow:SetVertexColor(1, 0.82, 0.23, 0.9)
-    btn.label, btn.arrow, btn.swatch = text, arrow, swatch
+    btn.label, btn.swatch = text, swatch
     row.widget = btn
     btn.settingsRow = row
     return row
@@ -820,7 +926,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     addRowChrome(row)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.91, 0.93, 0.96)
+    row.label:SetTextColor(1, 1, 1)
     local btn = UI.FlatButton(row, "", 160, nil, { height = 22, kind = "subtle" })
     row.widget = btn
     btn.settingsRow = row
@@ -833,15 +939,10 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     addRowChrome(row)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.91, 0.93, 0.96)
-    local box = CreateFrame("EditBox", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    row.label:SetTextColor(1, 1, 1)
+    local box = CreateFrame("EditBox", nil, row)
     box:SetSize(160, 22)
-    if type(box.SetBackdrop) == "function" then
-      local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-      box:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-      box:SetBackdropColor(F.inputBg[1], F.inputBg[2], F.inputBg[3], 1)
-      box:SetBackdropBorderColor(0.22, 0.26, 0.34, 1)
-    end
+    UI.InputArt(box)
     box:SetFontObject("GameFontHighlightSmall")
     box:SetTextInsets(6, 6, 0, 0)
     box:SetAutoFocus(false)
@@ -860,7 +961,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     row.text:SetPoint("TOPLEFT", 6, 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(true)
-    row.text:SetTextColor(0.56, 0.61, 0.69)
+    row.text:SetTextColor(0.65, 0.65, 0.65)
     return row
   end
 
@@ -870,7 +971,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.label:SetPoint("TOPLEFT", 6, -4)
     row.label:SetJustifyH("LEFT")
-    row.label:SetTextColor(0.94, 0.95, 0.98)
+    row.label:SetTextColor(1, 1, 1)
     row.desc = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     row.desc:SetPoint("TOPLEFT", 6, -20)
     row.desc:SetJustifyH("LEFT")
@@ -1001,7 +1102,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row.label:SetPoint("LEFT", 6 + indent, 0)
       row.label:SetWidth(labelW)
       row.label:SetText(displayLabel())
-      if row.guide then row.guide:SetShown(isIndented) end
       row.widget:ClearAllPoints()
       row.widget:SetPoint("LEFT", row, "LEFT", controlX, 0)
       UI.FitRow(row, ROW_HEIGHT)
@@ -1033,7 +1133,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row.label:SetPoint("LEFT", 6 + indent, 0)
       row.label:SetWidth(labelW)
       row.label:SetText(displayLabel())
-      if row.guide then row.guide:SetShown(isIndented) end
       local sl = row.widget
       local valText = row.valueText
       sl:ClearAllPoints()
@@ -1100,7 +1199,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row.label:SetPoint("LEFT", 6 + indent, 0)
       row.label:SetWidth(labelW)
       row.label:SetText(displayLabel())
-      if row.guide then row.guide:SetShown(isIndented) end
       local btn = row.widget
       btn:ClearAllPoints()
       btn:SetPoint("LEFT", row, "LEFT", controlX, 0)
@@ -1199,7 +1297,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         end
         btn.label:ClearAllPoints()
         btn.label:SetPoint("LEFT", offset, 0)
-        btn.label:SetPoint("RIGHT", -20, 0)
+        btn.label:SetPoint("RIGHT", -26, 0)
         applyRowDim(self, btn, nil, isOptionDisabled(opt))
       end
       row:Refresh()
@@ -1218,7 +1316,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row.label:SetPoint("LEFT", 6 + indent, 0)
       row.label:SetWidth(labelW)
       row.label:SetText(displayLabel())
-      if row.guide then row.guide:SetShown(isIndented) end
       local btn = row.widget
       btn:ClearAllPoints()
       btn:SetPoint("LEFT", row, "LEFT", controlX, 0)
@@ -1252,7 +1349,6 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       row.label:SetPoint("LEFT", 6 + indent, 0)
       row.label:SetWidth(labelW)
       row.label:SetText(displayLabel())
-      if row.guide then row.guide:SetShown(isIndented) end
       local box = row.widget
       local sub = row.inlineBtn
       box:ClearAllPoints()
@@ -1367,7 +1463,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       card.headBtn.gamepadSkip = true
       card.headBtn:SetScript("OnClick", nil)
     end
-    card.title:SetText(opts and opts.rawHeader and titleText or titleText:upper())
+    card.title:SetText(opts and opts.rawHeader and titleText or titleText)
 
     local rightAnchor = card
     local rightEdgePad = 10
@@ -1432,8 +1528,8 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     local y = 32
     if open then
       card.rule:ClearAllPoints()
-      card.rule:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -31)
-      card.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -31)
+      card.rule:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -31)
+      card.rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -31)
       card.rule:Show()
       y = 38
       local noteText = opts and opts.note or nil
@@ -1462,6 +1558,80 @@ function Reg.CreateRenderer(scrollCol, hostApi)
     local w = type(scrollCol.scroll.GetWidth) == "function" and scrollCol.scroll:GetWidth() or 0
     if type(w) ~= "number" or w < 120 then w = 480 end
     return math.floor(w)
+  end
+
+  -- The rows of an open card, one below the other or its checkboxes in two columns. Returns the height so far.
+  local function layRows(card, list, layout, innerW, cy, y)
+    if layout ~= "grid2" then
+      for _, opt in ipairs(list) do
+        local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
+        cy = cy + h
+      end
+      return cy
+    end
+    local colGap = 14
+    local colW = math.floor((innerW - colGap) / 2)
+    local gridIdx = 0
+    local rowMaxH = 24
+    for _, opt in ipairs(list) do
+      if opt.type == "checkbox" then
+        local col = gridIdx % 2
+        if col == 0 and gridIdx > 0 then
+          cy = cy + rowMaxH + 4
+          rowMaxH = 24
+        end
+        local _, h = bindGridCheck(card, opt, col * (colW + colGap), colW, cy, y)
+        if h > rowMaxH then rowMaxH = h end
+        gridIdx = gridIdx + 1
+      else
+        if gridIdx > 0 then
+          cy = cy + rowMaxH + 6
+          gridIdx = 0
+          rowMaxH = 24
+        end
+        local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
+        cy = cy + h
+      end
+    end
+    if gridIdx > 0 then cy = cy + rowMaxH + 4 end
+    return cy
+  end
+
+  function renderer:SetShort(pageId, short)
+    Reg.SetShort(pageId, short)
+    self:RenderPage(pageId)
+    if type(scrollCol.scroll.SetVerticalScroll) == "function" then
+      scrollCol.scroll:SetVerticalScroll(0)
+      if type(scrollCol.scroll.syncScroll) == "function" then scrollCol.scroll.syncScroll() end
+    end
+    if hostApi and hostApi.onLayoutChanged then hostApi.onLayoutChanged() end
+    if hostApi and hostApi.onShortChanged then hostApi.onShortChanged() end
+  end
+
+  local function renderEssentials(pageId, cardW, innerW, y)
+    for _, def in ipairs(essentialsByPage[pageId]) do
+      local list = essentialOptions(def, {})
+      if #list > 0 then
+        local card = acquire("card", newCard)
+        card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
+        card:SetWidth(cardW)
+        local cy = setupCardHeader(card, BIT.L(def.title), innerW, nil)
+        cy = layRows(card, list, def.layout, innerW, cy, y)
+        card:SetHeight(cy + 8)
+        y = y + card:GetHeight() + CARD_GAP
+      end
+    end
+    shownEssentials = essentialIds(pageId)
+    if not moreButton then
+      moreButton = UI.FlatButton(content, "", 220, function() renderer:SetShort(currentPageId, false) end,
+        { height = 26, kind = "subtle" })
+    end
+    moreButton:SetText(string.format(BIT.L("Show all %d settings"), Reg.CountOptions(pageId)))
+    moreButton:Fit(180, 320)
+    moreButton:ClearAllPoints()
+    moreButton:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -(y + 2))
+    moreButton:Show()
+    return y + 34
   end
 
   -- Render one declarative page ------------------------------------------------------------
@@ -1528,6 +1698,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       return
     end
 
+    if Reg.IsShort(pageId) then
+      scrollCol:Fit(renderEssentials(pageId, cardW, innerW, y) + 12)
+      return
+    end
+
     local secs = Reg.GetSections(pageId)
     for _, sec in ipairs(secs) do
       local secHidden = false
@@ -1542,7 +1717,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
           if not isOptionHidden(opt) then visibleOpts[#visibleOpts + 1] = opt end
         end
         if #visibleOpts > 0 or (sec.note and sec.showWhenEmpty) then
-          local collapsible = (sec.advanced == true) or (sec.collapsible == true)
+          local collapsible = isCollapsible(pageId, sec)
           local open = isAccordionOpen(pageId, sec)
           local card = acquire("card", newCard)
           card:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -y)
@@ -1576,40 +1751,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
             end,
           })
 
-          if open then
-            if sec.layout == "grid2" then
-              local colGap = 14
-              local colW = math.floor((innerW - colGap) / 2)
-              local gridIdx = 0
-              local rowMaxH = 24
-              for _, opt in ipairs(visibleOpts) do
-                if opt.type == "checkbox" then
-                  local col = gridIdx % 2
-                  if col == 0 and gridIdx > 0 then
-                    cy = cy + rowMaxH + 4
-                    rowMaxH = 24
-                  end
-                  local _, h = bindGridCheck(card, opt, col * (colW + colGap), colW, cy, y)
-                  if h > rowMaxH then rowMaxH = h end
-                  gridIdx = gridIdx + 1
-                else
-                  if gridIdx > 0 then
-                    cy = cy + rowMaxH + 6
-                    gridIdx = 0
-                    rowMaxH = 24
-                  end
-                  local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
-                  cy = cy + h
-                end
-              end
-              if gridIdx > 0 then cy = cy + rowMaxH + 4 end
-            else
-              for _, opt in ipairs(visibleOpts) do
-                local _, h = bindOptionRow(card, opt, innerW, cy, y, false)
-                cy = cy + h
-              end
-            end
-          end
+          if open then cy = layRows(card, visibleOpts, sec.layout, innerW, cy, y) end
 
           card:SetHeight(open and (cy + 8) or 32)
           y = y + card:GetHeight() + CARD_GAP
@@ -1708,6 +1850,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       local r = activeRows[i]
       if r and type(r.Refresh) == "function" then pcall(r.Refresh, r) end
     end
+    syncEssentials()
   end
 
   function renderer:Relayout()

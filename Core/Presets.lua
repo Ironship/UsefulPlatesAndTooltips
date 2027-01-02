@@ -46,6 +46,7 @@ Presets.DEFS = {
         },
         artStyle = "classic",
         globalReducedMotion = true,
+        liquid = false,
         hunterStyle = { shape = "dots", thickness = 8, border = 0, gap = 5, length = 10, scale = 0.9, opacity = 0.85 },
         modules = {
             DoTInfo = {
@@ -116,6 +117,7 @@ Presets.DEFS = {
         },
         artStyle = "2d",
         globalReducedMotion = true,
+        liquid = false,
         hunterStyle = { shape = "segments", thickness = 8, border = 1, gap = 3, length = 14, scale = 1, opacity = 1 },
         modules = {
             DoTInfo = {
@@ -180,21 +182,22 @@ Presets.DEFS = {
     juicy = {
         id = "juicy",
         label = "Juicy",
-        tagline = "Animated particles, feedback & 2D icons",
+        tagline = "Living liquid bars, feedback & 2D icons",
         badge = "New!",
         bullets = (BIT.IsRetail and BIT.IsRetail()) and {
-            "Rich textured bars & school-themed particles on DoTs, Casts, Heals & Shields",
-            "Bleed crit gushes, 2D poison skulls, storm lightning & school cast sparks",
+            "DoTs, casts & heals flow as liquids: fire flickers, frost creeps, shadow smokes",
+            "Every tick rocks the bar; bleeds beat like a heart and gush on a crit",
             "Animated combo dots & warlock shard crystals under target nameplates",
             "Shield absorb sparks & glass shatter when shields break",
         } or {
-            "Rich textured bars & school-themed particles on DoTs, Casts, Heals & Shields",
-            "Bleed crit gushes, 2D poison skulls, storm lightning & school cast sparks",
+            "DoTs, casts & heals flow as liquids: fire flickers, frost creeps, shadow smokes",
+            "Every tick rocks the bar; bleeds beat like a heart and gush on a crit",
             "Animated combo dots, warlock shard crystals & Hunter range alerts",
             "Shield absorb sparks, glass shatter & Weakened Soul recovery for priests",
         },
         artStyle = "2d",
         globalReducedMotion = false,
+        liquid = true, -- Core/Liquid: DoTs, casts and heals as living liquids
         hunterStyle = { shape = "dots", thickness = 14, border = 2, gap = 3, length = 12, scale = 1, opacity = 1 },
         modules = {
             DoTInfo = {
@@ -370,6 +373,8 @@ local function refreshRunningModules()
     end
 end
 
+Presets.RefreshModules = refreshRunningModules
+
 local listeners = {}
 function Presets.Subscribe(fn)
     if type(fn) == "function" then listeners[#listeners + 1] = fn end
@@ -414,7 +419,7 @@ local function keysOfPresets()
 end
 
 local function captureLook(db)
-    local snap = { modules = {}, artStyle = db.artStyle, globalPreset = db.globalPreset }
+    local snap = { modules = {}, artStyle = db.artStyle, globalPreset = db.globalPreset, liquid = db.liquid }
     for modName, keys in pairs(keysOfPresets()) do
         if moduleAvailable(modName) then
             local store, values = storeForModule(modName), {}
@@ -478,6 +483,7 @@ function Presets.Restore()
     local snap = db.presetBackup
     db.presetBackup, db.presetApplied = nil, nil
     db.globalPreset = snap.globalPreset
+    db.liquid = snap.liquid
     restoreModules(snap)
     if BIT.Art and type(BIT.Art.Set) == "function" then
         db.artStyle = snap.artStyle
@@ -512,6 +518,7 @@ function Presets.Apply(id, opts)
     if type(db) == "table" then
         backupLook(db)
         db.globalPreset = id
+        db.liquid = def.liquid == true
     end
 
     -- Write per-module settings BEFORE Art.Set / Style.Set so their subscribers read the new preset values.
@@ -594,7 +601,6 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     local def = Presets.DEFS[id]
     local UI = BIT.UI
     local P = UI and UI.Preview
-    local F = UI and UI.FLAT
     local yOffset = opts.yOffset ~= nil and opts.yOffset or -68
     local isFlat = opts.flat == true
     local compact = opts.compact == true
@@ -605,40 +611,18 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     card._selected = false
     card._presetId = id
 
+    UI.Backdrop(card, 0.08, isFlat and 0.5 or 0.96, true)
     local function applyCardChrome(selected, hovered)
-        if isFlat and F and type(card.SetBackdropColor) == "function" then
-            if selected then
-                card:SetBackdropColor(0.145, 0.125, 0.078, 1)
-                card:SetBackdropBorderColor(0.84, 0.67, 0.22, 1)
-            elseif hovered then
-                card:SetBackdropColor(0.086, 0.106, 0.149, 1)
-                card:SetBackdropBorderColor(0.55, 0.48, 0.30, 1)
-            else
-                card:SetBackdropColor(0.063, 0.078, 0.110, 1)
-                card:SetBackdropBorderColor(F.border[1], F.border[2], F.border[3], 1)
-            end
-        elseif not isFlat then
-            if hovered and not selected and type(card.SetBackdropBorderColor) == "function" then
-                card:SetBackdropBorderColor(0.75, 0.72, 0.55, 0.9)
-            elseif not selected then
-                UI.Backdrop(card, 0.08, 0.96, true)
-            end
-        end
+        if type(card.SetBackdropBorderColor) ~= "function" then return end
+        if hovered and not selected then card:SetBackdropBorderColor(0.75, 0.72, 0.55, 1)
+        else card:SetBackdropBorderColor(0.5, 0.5, 0.5, 1) end
     end
-
-    if isFlat and type(card.SetBackdrop) == "function" then
-        card:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    else
-        UI.Backdrop(card, 0.08, 0.96, true)
-    end
-    applyCardChrome(false, false)
 
     local selBorder = CreateFrame("Frame", nil, card, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    selBorder:SetPoint("TOPLEFT", isFlat and 0 or -2, isFlat and 0 or 2)
-    selBorder:SetPoint("BOTTOMRIGHT", isFlat and 0 or 2, isFlat and 0 or -2)
+    selBorder:SetAllPoints()
     if type(selBorder.SetBackdrop) == "function" then
-        selBorder:SetBackdrop({ edgeFile = WHITE, edgeSize = isFlat and 1 or 2 })
-        selBorder:SetBackdropBorderColor(1, 0.82, 0.15, 0.95)
+        selBorder:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 16 })
+        selBorder:SetBackdropBorderColor(1, 0.82, 0, 1)
     end
     selBorder:Hide()
     card.selBorder = selBorder
@@ -646,7 +630,7 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     local title = card:CreateFontString(nil, "OVERLAY", compact and "GameFontNormal" or "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 12, compact and -8 or -10)
     title:SetText(BIT.L(def.label))
-    title:SetTextColor(1, 0.88, 0.42)
+    title:SetTextColor(1, 0.82, 0)
 
     local badge = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     badge:SetPoint("TOPRIGHT", -12, compact and -10 or -13)
@@ -669,7 +653,7 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     tagline:SetJustifyH("LEFT")
     tagline:SetWordWrap(false)
     tagline:SetText(BIT.L(def.tagline))
-    tagline:SetTextColor(compact and 0.66 or 0.82, compact and 0.71 or 0.84, compact and 0.79 or 0.88)
+    tagline:SetTextColor(0.8, 0.8, 0.8)
 
     -- Live preview scene: Enemy Target + Enemy Nameplate + Player HP/Mana at native 1.0 scale.
     local sceneW = math.max(200, cardW - 20)
@@ -726,6 +710,14 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
     end
 
     local animHandles = {}
+    local SHIELD_LIQUID = -1 -- no school: names the shield's liquid for Splash
+    -- Juicy's bars: the liquids themselves, where they can be drawn; the textures and particles below are the fallback.
+    local liquids = {}
+    local function addLiquid(parent, tex, size, maskBar, level, school, look, rgb, alpha)
+        liquids[#liquids + 1] = { parent = parent, layer = parent, span = tex, mute = tex, size = size, maskBar = maskBar,
+            level = level, tuck = level < 3, front = "RIGHT", alpha = alpha or 0.95, preview = true,
+            school = school, look = look, rgb = rgb }
+    end
     local animState = { t = 0, critTimer = 0, shieldPhase = 0 }
 
     -- 1) Enemy Target Frame (DoTs + Cast + Skull)
@@ -817,12 +809,17 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
             dotSkull:SetTexture(DOT_DIR .. "KillSkull2D")
             dotSkull:SetSize(42, 42)
             dotSkullPulse = true
+            addLiquid(dotWrap, bleedTex, tBar, tBar, 3, 1)
+            addLiquid(dotWrap, shadowTex, tBar, tBar, 2, 32)
+            addLiquid(castWrap, castTex, tBar, tBar, 1, 4)
 
             if BIT.BarFX then
                 -- Strictly separated preview FrameLevels (all strictly < raiseTexts at +12):
                 -- dotWrap (+3), castWrap (+3), bleedPart (+9), castPart (+10).
                 bleedPart = BIT.BarFX.AttachParticles(dotWrap, { anchorTex = dotWrap, direction = "right", style = "bleed", poolSize = 12, levelOffset = 6, preview = true })
                 castPart = BIT.BarFX.AttachParticles(castWrap, { anchorTex = castWrap, direction = "left", style = "fire", poolSize = 10, levelOffset = 7, preview = true })
+                bleedPart.cardIcons = { { "bleed", bleedTex }, { "shadow", shadowTex } }
+                castPart.cardIcons = { { "fire", castTex } }
                 animHandles[#animHandles + 1] = bleedPart
                 animHandles[#animHandles + 1] = castPart
             end
@@ -895,9 +892,13 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
             npCastTex:SetVertexColor(1.0, 0.50, 0.10, 0.84)
             npSkull:SetTexture(DOT_DIR .. "KillSkull2D")
             npSkull:SetSize(22, 22)
+            addLiquid(npDotWrap, npBleed, npBar, nil, 3, 1)
+            addLiquid(npDotWrap, npShadow, npBar, nil, 2, 32)
+            addLiquid(npCastWrap, npCastTex, npBar, nil, 1, 4)
             if BIT.BarFX then
                 -- Nameplate preview levels: npDotWrap (+2), npCastWrap (+2), npCastPart (+8).
                 local npCastPart = BIT.BarFX.AttachParticles(npCastWrap, { anchorTex = npCastWrap, direction = "left", style = "fire", poolSize = 6, levelOffset = 6, preview = true })
+                npCastPart.cardIcons = { { "bleed", npBleed }, { "shadow", npShadow }, { "fire", npCastTex } }
                 animHandles[#animHandles + 1] = npCastPart
             end
         end
@@ -964,10 +965,12 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
             setTex(healTex, FILL_DIR .. "Fill_fx_caustics", true)
             healTex:SetVertexColor(0.32, 0.98, 0.46, 0.68)
             healNum:Show()
+            addLiquid(healWrap, healTex, pBar, pBar, 3, 0, "nature", { 0.32, 0.98, 0.46 })
             shieldBar:SetStatusBarTexture(FILL_DIR .. "Fill_fx_cracks")
             local stex = shieldBar:GetStatusBarTexture()
             if stex then setTex(stex, FILL_DIR .. "Fill_fx_cracks", true) end
             shieldBar:SetStatusBarColor(0.48, 0.80, 1.0, 0.64)
+            addLiquid(shieldBar, stex, shieldBar, pBar, 1, SHIELD_LIQUID, "shield", { 0.48, 0.80, 1.0 }, 0.78)
             shieldNum:Show()
 
             if BIT.BarFX then
@@ -976,7 +979,9 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
                 local cls = BIT.PlayerClass and BIT.PlayerClass() or nil
                 healStyle = (cls == "DRUID" or cls == "SHAMAN") and "nature_heal" or "holy"
                 healPart = BIT.BarFX.AttachParticles(healWrap, { anchorTex = healTex, direction = "right", style = healStyle, poolSize = 10, levelOffset = 7, preview = true })
+                healPart.cardIcons = { { "heal", healTex } }
                 shieldPart = BIT.BarFX.AttachParticles(pBar, { anchorTex = stex, direction = "right", style = "shield", poolSize = 14, levelOffset = 8, preview = true })
+                shieldPart.cardIcons = { { "shield", stex } }
                 -- Weakened Soul is a priest's cue (when Power Word: Shield can go up again): shown to priests only.
                 if BIT.PlayerClass and BIT.PlayerClass() == "PRIEST" then
                     soulFx = BIT.BarFX.AttachWeakenedSoul(pBar, { preview = true, levelOffset = 10 })
@@ -1016,12 +1021,40 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
         applyCardChrome(on, false)
     end
 
+    -- On a liquid the particles are the schools' icons, as in play.
+    local function iconsOnly(part, liquid)
+        if not part then return end
+        local icons = liquid and part.cardIcons
+        if not icons then part:ClearIcons() return end
+        part:SetIcon(nil)
+        for _, icon in ipairs(icons) do part:AddIcon(icon[1], icon[2]) end
+    end
+
+    -- True when the liquids draw the bars.
+    local function syncLiquids(on)
+        local LiquidFX = BIT.LiquidFX
+        if not LiquidFX or #liquids == 0 then return false end
+        if not on or not LiquidFX.Can() then
+            LiquidFX.Drop(liquids)
+            return false
+        end
+        for i, o in ipairs(liquids) do
+            o.theme = o.theme or LiquidFX.Theme(o.school, o.rgb, false, o.look)
+            LiquidFX.Sync(liquids, i, o)
+        end
+        return LiquidFX.Has(liquids)
+    end
+
     -- Card live animation loop (runs ONLY while picker is visible)
     function card:SetAnimationsRunning(on)
+        animState.liquid = syncLiquids(on)
+        animState.sync = 0
         for i = 1, #animHandles do
             local h = animHandles[i]
+            iconsOnly(h, animState.liquid)
             if not on and type(h.Stop) == "function" then h:Stop() else h:SetEnabled(on) end
         end
+        iconsOnly(healPart, animState.liquid)
         if healPart and not on then
             if type(healPart.Stop) == "function" then healPart:Stop() else healPart:SetEnabled(false) end
         end
@@ -1061,6 +1094,14 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
             local sc = 1 + 0.08 * math.sin(animState.t * 4.2)
             npSkull:SetSize(base * sc, base * sc)
         end
+        if #liquids > 0 then
+            -- Again now and then: a card out of sight for a while loses its liquids, and reduced motion may change.
+            animState.sync = (animState.sync or 0) + dt
+            if animState.sync >= 0.5 then
+                animState.sync = 0
+                if syncLiquids(true) ~= animState.liquid then self:SetAnimationsRunning(true) end
+            end
+        end
         if id == "juicy" then
             -- A heal over time lands every 6 s: one burst, then particles rise for its few ticks and stop.
             if healPart then
@@ -1070,6 +1111,7 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
                     animState.hotOn = hotOn
                     healPart:SetEnabled(hotOn)
                     if hotOn then
+                        if animState.liquid then BIT.LiquidFX.Splash(liquids, 0.5, false, 0) end
                         healPart:Burst(5, 0.9)
                     end
                 end
@@ -1078,7 +1120,12 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
             animState.critTimer = animState.critTimer + dt
             if animState.critTimer >= 3.2 then
                 animState.critTimer = 0
-                if bleedPart then bleedPart:TriggerCrit() end
+                if animState.liquid then
+                    BIT.LiquidFX.Splash(liquids, 0.6, true, 1)
+                    if bleedPart then bleedPart:IconBurst("bleed", 4) end
+                elseif bleedPart then
+                    bleedPart:TriggerCrit()
+                end
             end
             -- Periodic shield absorb hit -> shatter -> reform every 5.0s
             local sp = animState.t % 5.0
@@ -1087,12 +1134,14 @@ local function buildPresetCard(parent, id, xOffset, cardW, cardH, onSelect, onDo
                     animState.shieldPhase = 1
                     if shieldBar then shieldBar:Show(); shieldBar:SetValue(42) end
                     if shieldNum then shieldNum:SetText("420"); shieldNum:Show() end
+                    if animState.liquid and shieldPart then shieldPart:IconBurst("shield", 1) end
                 end
             elseif sp < 2.8 then
                 if animState.shieldPhase ~= 2 then
                     animState.shieldPhase = 2
                     if shieldBar then shieldBar:SetValue(22) end
                     if shieldNum then shieldNum:SetText("220"); shieldNum:Show() end
+                    if animState.liquid then BIT.LiquidFX.Splash(liquids, 0.7, false, SHIELD_LIQUID) end
                     if shieldPart then shieldPart:TriggerAbsorb() end
                 end
             elseif sp < 4.2 then
@@ -1141,12 +1190,12 @@ local function createPicker()
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    UI.Backdrop(f, 0.05, 0.97, true)
+    UI.DialogBackdrop(f)
 
     local heading = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 18, -14)
     heading:SetText(BIT.L("DoesItDiePlus — Choose Your Visual Preset"))
-    heading:SetTextColor(1, 0.86, 0.32)
+    heading:SetTextColor(1, 0.82, 0)
 
     local sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     sub:SetPoint("TOPLEFT", 18, -38)
@@ -1154,10 +1203,10 @@ local function createPicker()
     sub:SetJustifyH("LEFT")
     sub:SetText(BIT.L("Pick a consistent look across every module (DoTs, Casts, Heals, Shields, Glows & Tooltips). "
         .. "Your enabled modules and learned combat data stay untouched. Reopen anytime with /upt preset."))
-    sub:SetTextColor(0.80, 0.83, 0.88)
+    sub:SetTextColor(0.85, 0.85, 0.85)
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -4, -4)
+    close:SetPoint("TOPRIGHT", -6, -6)
     close:SetScript("OnClick", function()
         Presets.MarkSeen()
         f:Hide()

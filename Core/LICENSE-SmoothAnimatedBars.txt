@@ -4,6 +4,12 @@ mirroring (Core/TextOverlay.lua), the 1D spring-chain wave front
 Core/BarFX.lua and tools/make_fx_textures.py are adapted from
 Smooth Animated Bars (https://github.com/Jordanburch101/smooth-animated-bars).
 
+The liquid bars are ported from Smooth Animated Bars 1.20.0: the engine
+(Core/Liquid/Engine.lua, from Liquid.lua), the looks (Core/Liquid/Themes.lua,
+from Themes.lua and Marker.lua), the way they hang on a bar of secret length
+(Core/Liquid/Markers.lua, from Marker.lua), and all images in
+Core/Textures/Liquid, copied unchanged from its Media folder.
+
 The critically damped spring (BarFX.Spring), the hold-then-chase motion and the
 glass glint sweep (BarFX.CreateGlint) in Core/BarFX.lua are adapted from
 Smooth Experience Bar by the same author, published under the MIT License

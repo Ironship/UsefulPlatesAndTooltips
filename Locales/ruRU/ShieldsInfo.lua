@@ -75,4 +75,9 @@ BIT.RegisterLocale("ruRU", {
   ["Look presets"] = "Шаблоны оформления",
   ["Only the fill style and its opacity change; your frame switches stay."] =
     "Изменятся только стиль и непрозрачность заливки; настройки рамок сохранятся.",
+  ["Updates fill style, opacity, absorb number and shield animations; your frame switches stay."] = "Меняет заливку, непрозрачность, число поглощения и анимации щита; выбор рамок сохраняется.",
+  ["Flashes the rim with sparks when the shield absorbs a hit and shatters into glass shards when it breaks (player, target, focus, party and nameplates)."] = "Край вспыхивает искрами, когда щит поглощает удар, и разлетается осколками, когда щит пробит (игрок, цель, фокус, группа и индикаторы).",
+  ["Priests only: an ashen-to-gold 15-second recovery on your health bar after Power Word: Shield, flashing when you can be shielded again."] = "Только жрецы: 15 секунд восстановления от пепла к золоту на вашей полосе здоровья после Слова силы: Щит, со вспышкой, когда щит снова можно наложить.",
+  ["Shield fill style and animations are above. The shared appearance editor below overrides color, opacity, font family and outline; live shield number size uses the Number size slider above."] = "Заливка и анимации щита настраиваются выше. Общий редактор ниже меняет цвет, непрозрачность, шрифт и контур; размер числа задаёт ползунок выше.",
+  ["Per-module override for ShieldsInfo opacity, font, outline and palette roles."] = "Свои непрозрачность, шрифт, контур и цвета только для щитов.",
 })

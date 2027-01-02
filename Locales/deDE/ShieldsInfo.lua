@@ -75,4 +75,9 @@ BIT.RegisterLocale("deDE", {
   ["Look presets"] = "Stilvorlagen",
   ["Only the fill style and its opacity change; your frame switches stay."] =
     "Nur der Füllstil und seine Deckkraft ändern sich; Eure Fensterschalter bleiben erhalten.",
+  ["Updates fill style, opacity, absorb number and shield animations; your frame switches stay."] = "Setzt Füllung, Deckkraft, Absorptionszahl und Schildanimationen; deine Rahmenauswahl bleibt.",
+  ["Flashes the rim with sparks when the shield absorbs a hit and shatters into glass shards when it breaks (player, target, focus, party and nameplates)."] = "Der Rand blitzt mit Funken auf, wenn der Schild einen Treffer absorbiert, und zerspringt wie Glas, wenn er bricht (Spieler, Ziel, Fokus, Gruppe und Namensplaketten).",
+  ["Priests only: an ashen-to-gold 15-second recovery on your health bar after Power Word: Shield, flashing when you can be shielded again."] = "Nur Priester: eine Erholung von Asche zu Gold über 15 Sekunden auf deiner Gesundheitsleiste nach Machtwort: Schild, mit einem Aufblitzen, wenn du wieder geschützt werden kannst.",
+  ["Shield fill style and animations are above. The shared appearance editor below overrides color, opacity, font family and outline; live shield number size uses the Number size slider above."] = "Füllung und Animationen des Schildes stehen oben. Der gemeinsame Editor unten überschreibt Farbe, Deckkraft, Schriftart und Umriss; die Größe der Schildzahl kommt vom Regler oben.",
+  ["Per-module override for ShieldsInfo opacity, font, outline and palette roles."] = "Eigene Deckkraft, Schrift, Umriss und Farbrollen nur für Schilde.",
 })

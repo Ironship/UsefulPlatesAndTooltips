@@ -68,4 +68,7 @@ BIT.RegisterLocale("deDE", {
   ["Range sample (not your target)"] = "Reichweiten-Beispiel (nicht Euer Ziel)",
   ["In range - above nameplate"] = "In Reichweite - über der Namensplakette",
   ["Out of range - beside target frame"] = "Außer Reichweite - neben dem Zielfenster",
+  ["Sets checkmark, red X, action bar dimming and mark size."] = "Setzt Häkchen, rotes X, das Abdunkeln der Aktionsleiste und die Größe der Markierung.",
+  ["Controlled by the Target Range Indicator module. Greys out action bar icons while your target is out of range."] = "Gesteuert vom Modul Zielreichweite. Graut Symbole der Aktionsleiste aus, solange dein Ziel außer Reichweite ist.",
+  ["Opens the Target Range Indicator page to configure nameplate checkmarks, red X marks and measuring spells."] = "Öffnet die Seite der Zielreichweite mit Häkchen, rotem X und den messenden Zaubern.",
 })

@@ -32,7 +32,7 @@ local ART_PREVIEW_SLOTS = {
 
 local function buildQuickStyleCard(holder, innerW, ctx)
   local UI = BIT.UI
-  local F = UI.FLAT
+  local F = UI.SURFACE
   local Presets = BIT.Presets
   local order = (Presets and Presets.ORDER) or { "minimal", "classic", "juicy" }
   local cardGap = 10
@@ -42,7 +42,7 @@ local function buildQuickStyleCard(holder, innerW, ctx)
   local presetCards = {}
   local artButtons = {}
   local artIcons = {}
-  local motionPill
+  local motionPill, liquidPill
 
   local function paint()
     local activePreset = Presets and Presets.Get and Presets.Get() or "classic"
@@ -78,6 +78,7 @@ local function buildQuickStyleCard(holder, innerW, ctx)
     if motionPill then
       motionPill:SetChecked(type(BIT.GlobalReducedMotion) == "function" and BIT.GlobalReducedMotion() == true)
     end
+    if liquidPill then liquidPill:SetChecked(BIT.LiquidFX.Wanted()) end
   end
 
   local function applyPreset(id)
@@ -137,7 +138,7 @@ local function buildQuickStyleCard(holder, innerW, ctx)
   rule:SetHeight(1)
   rule:SetPoint("TOPLEFT", 0, -(cardH + 12))
   rule:SetPoint("TOPRIGHT", 0, -(cardH + 12))
-  rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
+  rule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], F.borderSoft[4])
 
   local bottomRow = CreateFrame("Frame", nil, holder)
   bottomRow:SetPoint("TOPLEFT", 0, -(cardH + 20))
@@ -185,9 +186,32 @@ local function buildQuickStyleCard(holder, innerW, ctx)
   motionLbl:SetPoint("RIGHT", motionPill, "LEFT", -8, 0)
   motionLbl:SetText(BIT.L("Global reduced motion (bar FX)"))
 
+  local totalH = cardH + 54
+  if BIT.LiquidFX then
+    -- A row of its own: the switch people look for when they want the bars to move.
+    local liquidRow = CreateFrame("Frame", nil, holder)
+    liquidRow:SetPoint("TOPLEFT", bottomRow, "BOTTOMLEFT", 0, -4)
+    liquidRow:SetPoint("TOPRIGHT", bottomRow, "BOTTOMRIGHT", 0, -4)
+    liquidRow:SetHeight(24)
+    liquidPill = UI.TogglePill(liquidRow, function(_, on)
+      BIT.LiquidFX.SetOn(on)
+      if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+    end)
+    liquidPill:SetPoint("LEFT", liquidRow, "LEFT", 2, 0)
+    local liquidLbl = liquidRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    liquidLbl:SetPoint("LEFT", liquidPill, "RIGHT", 8, 0)
+    liquidLbl:SetText(BIT.L("Liquid animations"))
+    local liquidTip = liquidRow:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    liquidTip:SetPoint("LEFT", liquidLbl, "RIGHT", 10, 0)
+    liquidTip:SetPoint("RIGHT", liquidRow, "RIGHT", -2, 0)
+    liquidTip:SetJustifyH("LEFT")
+    liquidTip:SetWordWrap(false)
+    liquidTip:SetText(BIT.L("DoTs, casts and heals flow as fire, frost, blood or shadow. Still while reduced motion is on."))
+    totalH = totalH + 28
+  end
+
   BIT._refreshOverviewStyle = paint
   paint()
-  local totalH = cardH + 54
   return totalH, function(w)
     if w and w > 240 then
       local nw = math.max(220, math.floor((w - 2 * cardGap) / 3))
@@ -204,8 +228,6 @@ end
 
 local function buildModuleMatrixCard(holder, innerW, ctx)
   local UI = BIT.UI
-  local F = UI.FLAT
-  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
   local modNames = type(BIT.HubModuleOrder) == "function" and BIT.HubModuleOrder() or {}
   local gapX, gapY = 10, 5
   local tileH = 36
@@ -213,7 +235,7 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
   local tileW = math.max(160, math.floor((innerW - gapX) / cols))
   local tiles = {}
 
-  -- Compact top action bar inside matrix card so all 11 modules + actions fit with zero scrolling!
+  -- Compact top action bar inside matrix card so all 12 modules + actions fit with zero scrolling!
   local btnEnableAll = UI.FlatButton(holder, BIT.L("Enable all"), 84, function()
     if profilePending() then return end
     for _, modName in ipairs(modNames) do
@@ -280,11 +302,7 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
     local f = CreateFrame("Frame", nil, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
     f:SetSize(tileW, tileH)
     f:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tileW + gapX), -(gridTop + row * (tileH + gapY)))
-    if type(f.SetBackdrop) == "function" then
-      f:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-      f:SetBackdropColor(0.066, 0.082, 0.114, 1)
-      f:SetBackdropBorderColor(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
-    end
+    UI.Backdrop(f, nil, 0.5)
 
     local pill = UI.TogglePill(f, function(_, v)
       BIT.SetSwitchedOn(modName, v)
@@ -292,7 +310,7 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
       refreshTiles()
       if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
     end)
-    pill:SetPoint("LEFT", 10, 0)
+    pill:SetPoint("LEFT", 7, 0)
 
     local openBtn = UI.FlatButton(f, BIT.L("Open") .. " >", 58, function()
       if ctx and ctx.openPage then ctx.openPage(page and page.id or modName) end
@@ -300,19 +318,19 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
     openBtn:Fit(54, 78)
     openBtn:SetPoint("RIGHT", -8, 0)
 
-    local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    title:SetPoint("TOPLEFT", pill, "TOPRIGHT", 10, 4)
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    title:SetPoint("TOPLEFT", pill, "TOPRIGHT", 5, 1)
     title:SetPoint("RIGHT", openBtn, "LEFT", -8, 0)
     title:SetJustifyH("LEFT")
     title:SetWordWrap(false)
     title:SetText(disp)
 
     local desc = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    desc:SetPoint("BOTTOMLEFT", pill, "BOTTOMRIGHT", 10, -4)
+    desc:SetPoint("BOTTOMLEFT", pill, "BOTTOMRIGHT", 5, -1)
     desc:SetPoint("RIGHT", openBtn, "LEFT", -8, 0)
     desc:SetJustifyH("LEFT")
     desc:SetWordWrap(false)
-    desc:SetTextColor(0.50, 0.54, 0.61)
+    desc:SetTextColor(0.6, 0.6, 0.6)
     desc:SetText(summary)
 
     tiles[i] = { frame = f, pill = pill, desc = desc, modName = modName, summary = summary }

@@ -133,4 +133,7 @@ BIT.RegisterLocale("ruRU", {
     "Выводить сообщения модуля во время считывания и отображения данных.",
   ["The number is the client's own incoming-heal projection (UnitGetIncomingHeals) - the same one Blizzard's raid frames use. This module only redraws direct heals; your own targeted HoTs are separate estimates from readable descriptions and spell power, independent of SpellDamageInfo's display settings. No crit guesses or addon messages. Hidden native values go unchanged to the bars. /upt healprobe prints what is readable."] =
     "Число — собственный прогноз входящего исцеления клиента (UnitGetIncomingHeals), тот же, что используют рамки рейда Blizzard. Модуль только отображает прямое исцеление; ваши периодические эффекты на цели оцениваются отдельно по доступным описаниям и силе заклинаний независимо от настроек отображения SpellDamageInfo. Критические удары не прогнозируются, сообщения аддонов не используются. Скрытые системные значения без изменений передаются полосам. Команда /upt healprobe выводит доступные данные.",
+  ["Applies Minimal, Classic or Juicy fill textures, opacities and heal animations while keeping your frame switches."] = "Применяет заливку, непрозрачность и анимации лечения минималистичного, классического или яркого вида; выбор рамок сохраняется.",
+  ["Heal particles"] = "Частицы лечения",
+  ["Emits golden sparks for Holy heals, leaves for Nature heals, pluses for bandages and motes while eating/drinking."] = "Золотые искры у лечения светом, листья у сил природы, плюсы у бинтов и огоньки при еде и питье.",
 })

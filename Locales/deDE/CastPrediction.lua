@@ -214,4 +214,7 @@ BIT.RegisterLocale("deDE", {
     "Während Ihr einen Zauber mit Zauberzeit wirkt, markiert ein Abschnitt rechts vom verbleibenden Mana seine geschätzten Kosten. Er zeigt bereits verbrauchtes Mana, keinen weiteren Abzug.",
   ["When DoTs already finish the target and DoTs' kill icon is active, CastPrediction's kill icon automatically hides so the two never overlap."] =
     "Wenn Eure DoTs das Ziel bereits töten und das Kill-Symbol von DoTs aktiv ist, blendet sich das Kill-Symbol von CastPrediction automatisch aus, damit beide sich nie überlagern.",
+  ["Plays the selected sample spell: first a non-lethal hit (or ticking channel), then a lethal finish that shows the kill icon."] = "Spielt den gewählten Beispielzauber: erst ein nicht tödlicher Treffer (oder ein tickender Kanal), dann ein tödlicher, der das Kill-Symbol zeigt.",
+  ["Applies Minimal, Classic, Juicy, Glass or Neon cast/channel bar styling to both target frames and nameplates."] = "Wendet den Stil Minimal, Klassisch, Saftig, Glas oder Neon auf Zauber- und Kanalleisten an Zielrahmen und Namensplaketten an.",
+  ["Emits lightweight school particles (fire embers, frost crystals, shadow wisps, arcane sparks) on target, focus and nameplate cast markers."] = "Leichte Partikel der Zauberschule (Funken, Frostkristalle, Schattenschwaden, arkane Blitze) an den Zaubermarkierungen von Ziel, Fokus und Namensplaketten.",
 })

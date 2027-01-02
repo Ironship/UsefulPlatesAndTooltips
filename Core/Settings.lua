@@ -15,14 +15,14 @@ local UI = BIT.UI
 local Reg = BIT.SettingsRegistry
 
 local CFG = {
-  WIN_WIDTH = 1120,
-  WIN_HEIGHT = 680,
-  MARGIN = 10,
+  WIN_WIDTH = 1146,
+  WIN_HEIGHT = 692,
+  MARGIN = 16,
   UTIL_TOP = 30,
   UTIL_HEIGHT = 38,
   BODY_TOP = 72,
-  SIDEBAR_W = 214,
-  PREVIEW_W = 292,
+  SIDEBAR_W = 220,
+  PREVIEW_W = 300,
   PREVIEW_HEAD_H = 28,
   HEADER_H = 62,
   GAP = 10,
@@ -40,10 +40,11 @@ local SHORT_LABEL = {
   HealPrediction = "Heals",
   HunterRangeFinder = "Hunter",
   TriggerGlow = "Glow",
+  Aggro = "Aggro",
 }
 
 local HUB_ORDER = {
-  "SpellDamageInfo", "CastPrediction", "DoTInfo", "HealPrediction", "ShieldsInfo", "IceHUD", "TriggerGlow",
+  "SpellDamageInfo", "CastPrediction", "DoTInfo", "HealPrediction", "ShieldsInfo", "Aggro", "IceHUD", "TriggerGlow",
   "StatsInfo", "ResourceDing", "Range", "HunterRangeFinder",
 }
 
@@ -285,9 +286,9 @@ local function fitBtn(btn, minW, maxW)
 end
 
 local function createWindow()
-  window = CreateFrame("Frame", "UsefulPlatesAndTooltipsSettings", UIParent, "ButtonFrameTemplate")
-  if type(ButtonFrameTemplate_HidePortrait) == "function" then ButtonFrameTemplate_HidePortrait(window) end
-  if type(window.Inset) == "table" then window.Inset:Hide() end
+  local ver = addonVersion()
+  local close
+  window, close = UI.ClassicWindow("UsefulPlatesAndTooltipsSettings", "DoesItDiePlus" .. (ver ~= "" and "  " .. ver or ""))
   window:Hide()
   window:SetSize(CFG.WIN_WIDTH, CFG.WIN_HEIGHT)
   window:SetFrameStrata("DIALOG")
@@ -303,18 +304,11 @@ local function createWindow()
   end)
   applyWindowPoint()
 
-  local ver = addonVersion()
-  window:SetTitle(ver ~= "" and ("DoesItDiePlus  |cff9e9684" .. ver .. "|r") or "DoesItDiePlus")
-  local close = window.CloseButton
-  if type(close) ~= "table" then
-    close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -6, -6)
-  end
   close:SetScript("OnClick", function() window:Hide() end)
 
-  -- Zone A: Clean Global Toolbar (completely below the native Blizzard title bar) ----------
-  local F = UI.FLAT
-  local topStrip = UI.HairlineCard(window, { bg = F.shellBg, border = F.borderSoft })
+  -- Zone A: Clean Global Toolbar (below the title plaque) ----------
+  local F = UI.SURFACE
+  local topStrip = CreateFrame("Frame", nil, window)
   topStrip:SetPoint("TOPLEFT", window, "TOPLEFT", CFG.MARGIN, -CFG.UTIL_TOP)
   topStrip:SetPoint("TOPRIGHT", window, "TOPRIGHT", -CFG.MARGIN, -CFG.UTIL_TOP)
   topStrip:SetHeight(CFG.UTIL_HEIGHT)
@@ -438,7 +432,7 @@ local function createWindow()
   -- Visual Preset button (hidden while language Reload UI banner shows)
   if BIT.Presets and type(BIT.Presets.OpenPicker) == "function" then
     local function presetText()
-      return string.format(BIT.L("Preset: %s"), "|cffffe27a" .. BIT.Presets.Label() .. "|r")
+      return string.format(BIT.L("Preset: %s"), "|cffffd100" .. BIT.Presets.Label() .. "|r")
     end
     local presetBtn = UI.FlatButton(topStrip, presetText(), 108, function() BIT.Presets.OpenPicker(false) end,
       { height = 24, kind = "subtle" })
@@ -469,16 +463,16 @@ local function createWindow()
   -- Compact Art Style switcher ("Art: 2D v")
   if BIT.Art and BIT.Looks and BIT.Looks.PickList then
     local function artText()
-      return string.format(BIT.L("Art: %s"), "|cffffe27a" .. artShortLabel() .. "|r")
+      return string.format(BIT.L("Art: %s"), "|cffffd100" .. artShortLabel() .. "|r")
     end
     local artBtn = UI.FlatButton(topStrip, artText(), 84, function(self)
       BIT.Looks.PickList(self, BIT.Art.List(), BIT.Art.Get(), function(id)
         BIT.Art.Set(id)
         self:SetLabel(artText())
-        self:Fit(78, 114)
+        self:Fit(78, 124)
       end)
     end, { height = 24, caret = true, kind = "subtle" })
-    artBtn:Fit(78, 114)
+    artBtn:Fit(78, 124)
     artBtn:HookScript("OnEnter", function(self)
       if not GameTooltip then return end
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -490,7 +484,7 @@ local function createWindow()
     window.artButton = artBtn
     window.refreshArtButton = function()
       artBtn:SetLabel(artText())
-      artBtn:Fit(78, 114)
+      artBtn:Fit(78, 124)
     end
     placeToolbarRight(artBtn, 6)
     BIT.Art.Subscribe(function()
@@ -523,8 +517,8 @@ local function createWindow()
       local suffix = BIT.Profiles.PendingReload() and " *" or ""
       local fmt = BIT.L("Profile: %s")
       local maxChars = 12
-      btn:SetLabel(string.format(fmt, "|cffffe27a" .. truncateUtf8(raw, maxChars) .. "|r") .. suffix)
-      btn:Fit(112, 162)
+      btn:SetLabel(string.format(fmt, "|cffffd100" .. truncateUtf8(raw, maxChars) .. "|r") .. suffix)
+      btn:Fit(112, 172)
     end
     local profileBtn = UI.FlatButton(topStrip, "", 132, function(self)
       if not (BIT.Looks and BIT.Looks.PickList) then
@@ -594,7 +588,7 @@ local function createWindow()
 
   -- Global Search Box flexing into all remaining left space of the single toolbar
   local searchBox = UI.SearchBox(topStrip, 360, {
-    height = 26,
+    height = 22,
     placeholder = "Search all settings...",
     debounce = 0.12,
     onSearch = function(q)
@@ -618,11 +612,11 @@ local function createWindow()
   window.sidebar = sidebar
 
   local sidebarFooter = CreateFrame("Frame", nil, sidebar)
-  sidebarFooter:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", 1, 1)
-  sidebarFooter:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -1, 1)
+  sidebarFooter:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", 5, 4)
+  sidebarFooter:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -5, 4)
   sidebarFooter:SetHeight(24)
   local footRule = sidebarFooter:CreateTexture(nil, "ARTWORK")
-  footRule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
+  footRule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], F.borderSoft[4])
   footRule:SetHeight(1)
   footRule:SetPoint("TOPLEFT", 0, 0)
   footRule:SetPoint("TOPRIGHT", 0, 0)
@@ -630,11 +624,11 @@ local function createWindow()
   footLeft:SetPoint("LEFT", 10, 0)
   local footRight = sidebarFooter:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   footRight:SetPoint("RIGHT", -10, 0)
-  footRight:SetTextColor(F.greenKnob[1], F.greenKnob[2], F.greenKnob[3], 1)
+  footRight:SetTextColor(F.greenOn[1], F.greenOn[2], F.greenOn[3], 1)
 
   local sidebarScroll = UI.ScrollColumn(sidebar, { thin = true })
-  sidebarScroll:SetPoint("TOPLEFT", 2, -4)
-  sidebarScroll:SetPoint("BOTTOMRIGHT", -2, 26)
+  sidebarScroll:SetPoint("TOPLEFT", 5, -6)
+  sidebarScroll:SetPoint("BOTTOMRIGHT", -5, 30)
   local sidebarContent = sidebarScroll.content
 
   local function rebuildSidebar()
@@ -652,24 +646,23 @@ local function createWindow()
       if not btn then
         btn = CreateFrame("Button", nil, sidebarContent)
         btn:SetHeight(21)
-        UI.RoundHighlight(btn, { 1, 1, 1, 0.06 })
-        btn.selBg = btn:CreateTexture(nil, "BACKGROUND")
-        btn.selBg:SetAllPoints()
-        btn.selBg:SetColorTexture(1, 0.82, 0.14, 0.14)
+        -- The blue bar of the game's own option lists: on the row under the mouse, and kept on the open page.
+        for key, layer in pairs({ hover = "HIGHLIGHT", selBg = "BACKGROUND" }) do
+          local tex = btn:CreateTexture(nil, layer)
+          tex:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
+          tex:SetBlendMode("ADD")
+          tex:SetVertexColor(0.196, 0.388, 0.8)
+          tex:SetAllPoints()
+          btn[key] = tex
+        end
         btn.selBg:Hide()
-        btn.selBar = btn:CreateTexture(nil, "OVERLAY")
-        btn.selBar:SetWidth(3)
-        btn.selBar:SetPoint("TOPLEFT", 0, -2)
-        btn.selBar:SetPoint("BOTTOMLEFT", 0, 2)
-        btn.selBar:SetColorTexture(1, 0.82, 0.23, 1)
-        btn.selBar:Hide()
         btn.dot = UI.StatusDot(btn, 9)
         btn.dot:SetPoint("LEFT", 10, 0)
-        btn.chev = UI.Chevron(btn, 10)
-        btn.chev:SetPoint("LEFT", 6, 0)
+        btn.chev = UI.Chevron(btn, 14)
+        btn.chev:SetPoint("LEFT", 2, 0)
         btn.badge = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         btn.badge:SetPoint("RIGHT", -6, 0)
-        btn.badge:SetTextColor(0.55, 0.58, 0.50, 1)
+        btn.badge:SetTextColor(0.5, 0.5, 0.5, 1)
         btn.badge:Hide()
         btn.label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         btn.label:SetJustifyH("LEFT")
@@ -689,7 +682,6 @@ local function createWindow()
         gBtn:SetHeight(19)
         gBtn:SetPoint("TOPLEFT", sidebarContent, "TOPLEFT", 2, -y)
         gBtn.selBg:Hide()
-        gBtn.selBar:Hide()
         gBtn.dot:Hide()
         gBtn.badge:Hide()
         gBtn.chev:SetExpanded(not collapsed)
@@ -698,8 +690,8 @@ local function createWindow()
         gBtn.label:SetPoint("LEFT", 20, 0)
         gBtn.label:SetPoint("RIGHT", -4, 0)
         gBtn.label:SetFontObject("GameFontNormalSmall")
-        gBtn.label:SetTextColor(0.85, 0.70, 0.30)
-        gBtn.label:SetText(BIT.L(group.title):upper())
+        gBtn.label:SetTextColor(1, 0.82, 0)
+        gBtn.label:SetText(BIT.L(group.title))
         gBtn:SetScript("OnClick", function()
           groupCollapsed[group.id] = not collapsed
           rebuildSidebar()
@@ -716,7 +708,6 @@ local function createWindow()
             pBtn.chev:Hide()
             local isSel = (activeSearch == "" and currentPageId == p.id)
             pBtn.selBg:SetShown(isSel)
-            pBtn.selBar:SetShown(isSel)
 
             local st = statusDotState(p.moduleName)
             if st then
@@ -738,13 +729,13 @@ local function createWindow()
               or (p.literalTitle and (p.title or "") or BIT.L(p.title or ""))
             pBtn.label:SetText(title)
             if isSel then
-              pBtn.label:SetTextColor(1, 0.89, 0.49)
+              pBtn.label:SetTextColor(1, 1, 1)
             elseif irrelevant then
-              pBtn.label:SetTextColor(0.50, 0.52, 0.47)
+              pBtn.label:SetTextColor(0.5, 0.5, 0.5)
             elseif p.moduleName and not BIT.IsSwitchedOn(p.moduleName) then
-              pBtn.label:SetTextColor(0.52, 0.55, 0.61)
+              pBtn.label:SetTextColor(0.5, 0.5, 0.5)
             else
-              pBtn.label:SetTextColor(0.84, 0.87, 0.92)
+              pBtn.label:SetTextColor(0.9, 0.9, 0.9)
             end
 
             pBtn:SetScript("OnClick", function()
@@ -794,7 +785,7 @@ local function createWindow()
   mainPane:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -CFG.MARGIN, CFG.MARGIN)
   window.mainPane = mainPane
 
-  -- Sticky Page Header (Title + Enable Pill + ALWAYS-visible 1-line subtitle + right actions)
+  -- Sticky Page Header (Title + Enable box + ALWAYS-visible 1-line subtitle + right actions)
   local pageHeader = UI.HairlineCard(mainPane, { bg = F.headerBg, border = F.border })
   pageHeader:SetPoint("TOPLEFT", mainPane, "TOPLEFT", 0, 0)
   pageHeader:SetPoint("TOPRIGHT", mainPane, "TOPRIGHT", 0, 0)
@@ -813,9 +804,9 @@ local function createWindow()
   hdrSub:SetHeight(16)
   hdrSub:SetJustifyH("LEFT")
   hdrSub:SetWordWrap(false)
-  hdrSub:SetTextColor(0.60, 0.65, 0.73, 1)
+  hdrSub:SetTextColor(0.75, 0.75, 0.75, 1)
 
-  -- Compact inline Enable toggle pill right next to the page title on module pages
+  -- Enable check box right next to the page title on module pages
   local hdrEnable = UI.TogglePill(pageHeader, function(_, v)
     local page = currentPageId and Reg.GetPage(currentPageId) or nil
     local modName = page and page.moduleName
@@ -826,7 +817,7 @@ local function createWindow()
   end)
   hdrEnable:SetPoint("LEFT", hdrTitle, "RIGHT", 12, 0)
   hdrEnable.label = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  hdrEnable.label:SetPoint("LEFT", hdrEnable, "RIGHT", 6, 0)
+  hdrEnable.label:SetPoint("LEFT", hdrEnable, "RIGHT", 2, 0)
   hdrEnable:Hide()
   hdrEnable.label:Hide()
 
@@ -856,6 +847,15 @@ local function createWindow()
   hdrClearSearch:SetPoint("RIGHT", pageHeader, "RIGHT", -12, 0)
   hdrClearSearch:Hide()
 
+  -- Pages with a short version: all of their settings, or back to the essentials. Sits on the subtitle's line.
+  local hdrShort = UI.FlatButton(pageHeader, "", 120, function()
+    if currentPageId and window.renderer then
+      window.renderer:SetShort(currentPageId, not Reg.IsShort(currentPageId))
+    end
+  end, { height = 20, kind = "subtle" })
+  hdrShort:SetPoint("BOTTOMRIGHT", pageHeader, "BOTTOMRIGHT", -12, 6)
+  hdrShort:Hide()
+
   -- Workspace below Sticky Page Header: Scrollable Live Preview Dock (left) + Content Scroll (right)
   local workspace = CreateFrame("Frame", nil, mainPane)
   workspace:SetPoint("TOPLEFT", pageHeader, "BOTTOMLEFT", 0, -CFG.GAP)
@@ -870,28 +870,24 @@ local function createWindow()
   window.previewDock = previewDock
 
   local prevHead = CreateFrame("Frame", nil, previewDock)
-  prevHead:SetPoint("TOPLEFT", previewDock, "TOPLEFT", 1, -1)
-  prevHead:SetPoint("TOPRIGHT", previewDock, "TOPRIGHT", -1, -1)
+  prevHead:SetPoint("TOPLEFT", previewDock, "TOPLEFT", 5, -4)
+  prevHead:SetPoint("TOPRIGHT", previewDock, "TOPRIGHT", -5, -4)
   prevHead:SetHeight(CFG.PREVIEW_HEAD_H)
-  local prevHeadBg = prevHead:CreateTexture(nil, "BACKGROUND")
-  prevHeadBg:SetAllPoints()
-  prevHeadBg:SetColorTexture(F.cardHeadBg[1], F.cardHeadBg[2], F.cardHeadBg[3], 1)
   local prevHeadRule = prevHead:CreateTexture(nil, "ARTWORK")
   prevHeadRule:SetHeight(1)
   prevHeadRule:SetPoint("BOTTOMLEFT", 0, 0)
   prevHeadRule:SetPoint("BOTTOMRIGHT", 0, 0)
-  prevHeadRule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], 1)
-  local prevTitle = prevHead:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  prevTitle:SetPoint("LEFT", 12, 0)
-  prevTitle:SetTextColor(0.95, 0.78, 0.29)
-  prevTitle:SetText(BIT.L("Live Preview"):upper())
+  prevHeadRule:SetColorTexture(F.borderSoft[1], F.borderSoft[2], F.borderSoft[3], F.borderSoft[4])
+  local prevTitle = prevHead:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  prevTitle:SetPoint("LEFT", 8, 0)
+  prevTitle:SetText(BIT.L("Live Preview"))
   local prevTag = prevHead:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   prevTag:SetPoint("RIGHT", -10, 0)
   prevTag:SetText(BIT.L("Mock · silent"))
 
   local previewScroll = UI.ScrollColumn(previewDock, { thin = true })
-  previewScroll:SetPoint("TOPLEFT", previewDock, "TOPLEFT", 1, -(CFG.PREVIEW_HEAD_H + 1))
-  previewScroll:SetPoint("BOTTOMRIGHT", previewDock, "BOTTOMRIGHT", -1, 1)
+  previewScroll:SetPoint("TOPLEFT", previewDock, "TOPLEFT", 5, -(CFG.PREVIEW_HEAD_H + 5))
+  previewScroll:SetPoint("BOTTOMRIGHT", previewDock, "BOTTOMRIGHT", -5, 5)
   window.previewScroll = previewScroll
 
   local contentHolder = CreateFrame("Frame", nil, workspace)
@@ -912,6 +908,7 @@ local function createWindow()
     activeSearch = ""
     searchBox:ClearQuery()
     groupCollapsed[targetPage.groupId] = false
+    Reg.Reveal(opt)
     if opt.sectionId and renderer then
       renderer:SetAccordionOpen(opt.pageId, opt.sectionId, true)
     end
@@ -935,6 +932,9 @@ local function createWindow()
     end,
     onLayoutChanged = function()
       if BIT.GamePadUI then BIT.GamePadUI.Clear() end
+    end,
+    onShortChanged = function()
+      if window.refreshHeader then window.refreshHeader() end
     end,
   })
   window.renderer = renderer
@@ -961,6 +961,7 @@ local function createWindow()
       hdrReset:Hide()
       hdrTest:Hide()
       hdrPreset:Hide()
+      hdrShort:Hide()
       hdrClearSearch:Show()
       return
     end
@@ -1083,11 +1084,11 @@ local function createWindow()
         or (on and BIT.L("Enabled") or BIT.L("Switched off."))
       hdrEnable.label:SetText(statusLabel)
       if pending then
-        hdrEnable.label:SetTextColor(1.00, 0.82, 0.30)
+        hdrEnable.label:SetTextColor(1, 0.82, 0)
       elseif on then
-        hdrEnable.label:SetTextColor(0.56, 0.95, 0.64)
+        hdrEnable.label:SetTextColor(0.1, 1, 0.1)
       else
-        hdrEnable.label:SetTextColor(0.62, 0.65, 0.72)
+        hdrEnable.label:SetTextColor(0.5, 0.5, 0.5)
       end
       hdrEnable.label:Show()
     else
@@ -1103,7 +1104,17 @@ local function createWindow()
     -- Subtitle ALWAYS stays visible across both module and system pages!
     hdrSub:ClearAllPoints()
     hdrSub:SetPoint("TOPLEFT", 14, -38)
-    hdrSub:SetPoint("RIGHT", pageHeader, "RIGHT", -14, 0)
+    local short = nil
+    if not modName or Reg.IsModuleReady(modName) then short = Reg.IsShort(page.id) end
+    hdrShort:SetShown(short ~= nil)
+    if short ~= nil then
+      hdrShort:SetText(short and string.format(BIT.L("All settings (%d)"), Reg.CountOptions(page.id))
+        or BIT.L("Essentials only"))
+      hdrShort:Fit(96, 190)
+      hdrSub:SetPoint("RIGHT", hdrShort, "LEFT", -12, 0)
+    else
+      hdrSub:SetPoint("RIGHT", pageHeader, "RIGHT", -14, 0)
+    end
     hdrSub:SetText(page.subtitle and BIT.L(page.subtitle) or "")
     hdrSub:Show()
   end
@@ -1150,7 +1161,7 @@ local function createWindow()
         local holder = CreateFrame("Frame", nil, previewScroll.content)
         holder._inPreviewDock = true
         holder:SetPoint("TOPLEFT", previewScroll.content, "TOPLEFT", 0, 0)
-        holder:SetSize(CFG.PREVIEW_W - 2, 466)
+        holder:SetSize(CFG.PREVIEW_W - 10, 466)
         local ok, api = pcall(page.previewBuilder, holder, {
           refreshOptions = function()
             if renderer then renderer:RefreshValues() end
@@ -1285,8 +1296,8 @@ local function createWindow()
     })
 
     local hint = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    hint:SetPoint("BOTTOMLEFT", 12, 3)
-    hint:SetPoint("BOTTOMRIGHT", -12, 3)
+    hint:SetPoint("BOTTOMLEFT", 18, 14)
+    hint:SetPoint("BOTTOMRIGHT", -18, 14)
     hint:SetJustifyH("LEFT")
     local function refreshHints()
       local enabled = C_GamePad and C_GamePad.IsEnabled and C_GamePad.IsEnabled()

@@ -312,7 +312,8 @@ local function estimate(wantDesc)
             return nil
         end
         local eff = effectiveSpellID(ability.spellID)
-        local okD, raw = C_Spell and C_Spell.GetSpellDescription and pcall(C_Spell.GetSpellDescription, eff)
+        local okD, raw
+        if C_Spell and C_Spell.GetSpellDescription then okD, raw = pcall(C_Spell.GetSpellDescription, eff) end
         local desc = okD and raw or nil
         if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, eff) end
         local shown = desc == nil and "nil" or isSecret(desc) and "secret"

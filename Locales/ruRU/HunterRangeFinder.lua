@@ -76,4 +76,7 @@ BIT.RegisterLocale("ruRU", {
   ["MAX  35+ yd (seventh dot)"] = "MAX  35+ м (седьмая точка)",
   ["MELEE  Wing Clip's reach"] = "БЛИЖНИЙ БОЙ  дальность Подрезать крылья",
   ["DEAD  5-8 yd dead zone"] = "МЁРТВАЯ ЗОНА  5–8 м",
+  ["Sets rail shape, thickness, border, gap and scale without changing gameplay toggles."] = "Задаёт форму, толщину, край, промежуток и масштаб шкалы, не трогая игровые переключатели.",
+  ["The label above the rail (25-30 yd, MELEE, DEAD ZONE). Unchecked keeps only the coloured rail and the MELEE / Dead Zone icons."] = "Надпись над шкалой (25-30 м, ближний бой, мёртвая зона). Без галочки остаются только цветная шкала и значки ближнего боя и мёртвой зоны.",
+  ["Customize dot/segment shapes, thickness, border, colors, font, scale and opacity for the Hunter rail."] = "Форма, толщина, край, цвета, шрифт, масштаб и непрозрачность шкалы охотника.",
 })

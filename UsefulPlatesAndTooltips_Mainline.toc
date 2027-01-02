@@ -18,6 +18,7 @@ Locales\deDE\CastPrediction.lua
 Locales\deDE\DoTInfo.lua
 Locales\deDE\ResourceDing.lua
 Locales\deDE\Range.lua
+Locales\deDE\Aggro.lua
 Locales\deDE\ShieldsInfo.lua
 Locales\deDE\HealPrediction.lua
 Locales\deDE\TriggerGlow.lua
@@ -27,6 +28,7 @@ Locales\ruRU\CastPrediction.lua
 Locales\ruRU\DoTInfo.lua
 Locales\ruRU\ResourceDing.lua
 Locales\ruRU\Range.lua
+Locales\ruRU\Aggro.lua
 Locales\ruRU\ShieldsInfo.lua
 Locales\ruRU\HealPrediction.lua
 Locales\ruRU\TriggerGlow.lua
@@ -47,6 +49,9 @@ Core\LookRows.lua
 Core\Frames.lua
 Core\Preview.lua
 Core\BarFX.lua
+Core\Liquid\Engine.lua
+Core\Liquid\Themes.lua
+Core\Liquid\Markers.lua
 Core\Integrations\SmoothAnimatedBarsCompat.lua
 Core\TextOverlay.lua
 Core\Presets.lua
@@ -112,6 +117,10 @@ Modules\ResourceDing\Shards.lua
 Modules\ResourceDing\Mana.lua
 Modules\ResourceDing\Options.lua
 
+# Aggro: who the enemies on screen are after, as a frame around their nameplates
+Modules\Aggro\Aggro.lua
+Modules\Aggro\Options.lua
+
 Modules\Range\Range.lua
 Modules\Range\Options.lua
 
@@ -137,6 +146,7 @@ Modules\TriggerGlow\Options.lua
 
 # Overview, Profiles and Frames: tool pages before Debug
 Core\OverviewPage.lua
+Core\SettingsEssentials.lua
 Core\ProfilesPage.lua
 Core\FramesPage.lua
 # The diagnostic commands as buttons; last, so its tab is the last one

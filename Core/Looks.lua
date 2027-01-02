@@ -764,7 +764,7 @@ local function build()
     menu.floor = menu:CreateTexture(nil, "BACKGROUND", nil, 1)
     menu.floor:SetPoint("TOPLEFT", menu, "TOPLEFT", 3, -3)
     menu.floor:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -3, 3)
-    menu.floor:SetColorTexture(0.05, 0.05, 0.06, 1)
+    menu.floor:SetColorTexture(0.05, 0.05, 0.05, 1)
     menu.buttons = {}
     menu.offset = 0
     menu.focusIndex = nil
@@ -786,7 +786,7 @@ local function build()
     for i = 1, ROWS do
         local button = CreateFrame("Button", nil, menu)
         button:SetHeight(ROW_HEIGHT)
-        if BIT.UI and BIT.UI.RoundHighlight then BIT.UI.RoundHighlight(button) end
+        if BIT.UI and BIT.UI.RowHighlight then BIT.UI.RowHighlight(button) end
         button.focusTex = button:CreateTexture(nil, "BACKGROUND")
         button.focusTex:SetAllPoints()
         button.focusTex:SetColorTexture(1, 0.82, 0, 0.22)

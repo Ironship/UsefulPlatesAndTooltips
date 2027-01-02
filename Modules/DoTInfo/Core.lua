@@ -3203,6 +3203,53 @@ function ns._applyMarkerMask(bar)
     end
 end
 
+function ns._liquidOn()
+    return BIT.LiquidFX ~= nil and BIT.LiquidFX.On()
+end
+
+-- The liquid that flows for one DoT: its school's own, or in the colour the settings give it. mode: the DoT colours
+-- setting; rgb: the marker's single colour.
+function ns._liquidTheme(entry, mode, rgb, spill)
+    local LiquidFX = BIT.LiquidFX
+    local school = entry and entry.school or nil
+    if mode == "single" then return LiquidFX.Theme(school, rgb, spill) end
+    if mode == "rainbow" or entry.remote then return LiquidFX.Theme(school, ns.dotColor(entry, mode), spill) end
+    return LiquidFX.SchoolTheme(school, ns.dotColor(entry, mode), spill)
+end
+
+-- One liquid per DoT over the marker's segments (or one over the whole marker). True when it drew them.
+ns._liquidOpts = {}
+function ns._syncTargetLiquid(entries, total, markersOn, reverse)
+    local LiquidFX = BIT.LiquidFX
+    if not LiquidFX then return false end
+    if not markersOn or not healthBar or not entries or #entries == 0 or not total or total <= 0 or not LiquidFX.On() then
+        LiquidFX.Drop(fx)
+        return false
+    end
+    local o = ns._liquidOpts
+    o.parent, o.layer, o.size, o.maskBar = clipLayer, clipLayer, remainingBar, healthBar
+    o.front, o.alpha, o.spill = reverse and "LEFT" or "RIGHT", (db.fillOpacity or 100) / 100, 14
+    local single = db.dotColors == "single"
+    local count = single and 1 or math.min(#entries, CFG.MAX_SEGMENTS)
+    local rgb
+    if single then
+        local r, g, b = colorOf(db.fillColor, db.fillOpacity)
+        rgb = { r, g, b }
+    end
+    for i = 1, count do
+        local segment, entry = segments[i], entries[i]
+        o.span = single and span or segment.texture
+        o.mute = single and fillTex or segment.texture
+        o.tuck = i > 1
+        o.level = math.max(1, 4 - i) -- clipLayer +1..+3: each front laps over the liquid after it
+        o.school, o.theme = entry.school, ns._liquidTheme(entry, db.dotColors, rgb, true)
+        LiquidFX.Sync(fx, i, o)
+        segment.divider:Hide() -- the fronts tell the DoTs apart
+    end
+    LiquidFX.Keep(fx, count)
+    return LiquidFX.Has(fx)
+end
+
 -- Turns the marker, its segments and the marks on its leading edge around.
 function ns._applyMarkerDirection(reverse)
     local lead, trail = reverse and "LEFT" or "RIGHT", reverse and "RIGHT" or "LEFT"
@@ -3241,7 +3288,7 @@ local function applyAppearance()
     ns._daylightTint, ns._daylightSkull = daylightTint, daylightSkull
     local reverse = ns._markerReversed()
     if BIT.SettingsChanged then
-        local applied = BIT.SettingsChanged(appliedSignature, db, APPEARANCE_KEYS, reverse, daylightTint)
+        local applied = BIT.SettingsChanged(appliedSignature, db, APPEARANCE_KEYS, reverse, daylightTint, ns._liquidOn())
         if not applied then return end
         appliedSignature = applied
     end
@@ -3279,7 +3326,8 @@ local function applyAppearance()
         end
     end
     if perDot then fill = FILL_STYLES[1] end -- "none": the segments are the fill
-    local scrolling = fill.id == "stripes" and db.scrollStripes and healthBar ~= nil
+    local liquid = ns._liquidOn() -- it stands in for the fill and everything that moves on it
+    local scrolling = fill.id == "stripes" and db.scrollStripes and healthBar ~= nil and not liquid
     if scrolling then
         fillTex:Hide()
         fx.scrollingStripes:ClearAllPoints()
@@ -3359,11 +3407,11 @@ local function applyAppearance()
 
     -- Spark (outline color, brightened)
     fx.spark:SetVertexColor(math.min(1, r + 0.4), math.min(1, g + 0.4), math.min(1, b + 0.4), 1)
-    fx.spark:SetShown(db.showSpark)
+    fx.spark:SetShown(db.showSpark and not liquid)
 
     -- Shine sweep: starts just off the trailing edge of the bar, crosses it toward the leading edge, then waits.
     fx.shineSweep:Stop()
-    if db.showShine and healthBar then
+    if db.showShine and healthBar and not liquid then
         fx.shine:ClearAllPoints()
         if reverse then
             fx.shine:SetPoint("TOPLEFT", remainingBar, "TOPRIGHT")
@@ -3549,6 +3597,12 @@ local function breakdownText(entries)
 end
 
 local function playFlash()
+    if BIT.LiquidFX and BIT.LiquidFX.Has(fx) then
+        -- Added light over a liquid only washes it out: a DoT landing shakes it instead.
+        if db.flashOnApply then BIT.LiquidFX.Splash(fx, 0.6) end
+        if fx.particles and fx.particles.enabled then fx.particles:Burst(1) end
+        return
+    end
     if db.flashOnApply and db.showMarkers and db.targetMarkers ~= false and not ns._daylightTint and remainingBar:IsShown() then
         fx.flashAnim:Stop()
         fx.flashAnim:Play()
@@ -3575,6 +3629,13 @@ end
 function ns._onTargetCombatFX(isCrit, school)
     if ns._onPlateCombatFX then ns._onPlateCombatFX(isCrit, school) end
     if not db or not remainingBar:IsShown() then return end
+    if BIT.LiquidFX and BIT.LiquidFX.Has(fx) then
+        BIT.LiquidFX.Splash(fx, isCrit and 0.6 or 0.25, isCrit, db.dotColors ~= "single" and school or nil)
+        if fx.particles and fx.particles.enabled then
+            fx.particles:IconBurst(BIT.BarFX.SchoolKey(school, false), isCrit and 4 or 1)
+        end
+        return
+    end
     if fx.scroll and fx.scroll.enabled then
         fx.scroll:AddEnergy(isCrit and 0.9 or 0.6)
     end
@@ -3608,13 +3669,15 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
             BIT.TextOverlay.Release(healthBar, "dot")
         end
     end
+    local liquid = ns._syncTargetLiquid(entries, total, markersOn, reverse)
     if not BIT.BarFX then return end
+    local wantPart = markersOn and db.particlesFx == true
+    if liquid then markersOn = false end -- none of the effects made for a flat fill; of the particles, the icons
     local reduced = BIT.GlobalReducedMotion and BIT.GlobalReducedMotion()
     local scrollPath = markersOn and not reduced
         and BIT.BarFX.AttachScroll and ns._fxTexPath(db.fillTexture) or nil
     local wantWave = markersOn and not reduced and db.wavyFront == true
         and BIT.BarFX.AttachWaveFront ~= nil and total ~= nil and total > 0
-    local wantPart = markersOn and db.particlesFx == true
     if not scrollPath and not wantWave and not wantPart then
         if fx.scroll then fx.scroll:SetEnabled(false) end
         if fx.waveFront then fx.waveFront:SetEnabled(false) end
@@ -3699,6 +3762,11 @@ function ns._syncTargetBarFX(entries, total, maxHealth)
     fx.particles:SetHost(remainingBar, outlineLayer, healthBar)
     fx.particles:SetAnchor(span, dir)
     fx.particles:SetStyle(styleKey, pr, pg, pb, 1)
+    if liquid then
+        fx.particles:SetDotIcons(entries, segments, db.dotColors == "single" and span or nil)
+    else
+        fx.particles:ClearIcons()
+    end
     fx.particles:SetEnabled(true)
 end
 
@@ -3911,6 +3979,7 @@ local function hideMarkers()
     if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
     ns._dotTextHeld = false
     if fx.glint then fx.glint:Stop() end
+    if BIT.LiquidFX then BIT.LiquidFX.Drop(fx) end
     if fx.scroll then fx.scroll:SetEnabled(false) end
     if fx.waveFront then fx.waveFront:SetEnabled(false) end
     if fx.particles then
@@ -4685,6 +4754,7 @@ function ns.setDisplayHost(host)
     if BIT.TextOverlay and healthBar then BIT.TextOverlay.Release(healthBar, "dot") end
     ns._dotTextHeld = false
     if fx.glint then fx.glint:Stop() end
+    if BIT.LiquidFX then BIT.LiquidFX.Drop(fx) end
     if fx.scroll then fx.scroll:SetEnabled(false) end
     if fx.waveFront then fx.waveFront:SetEnabled(false) end
     if fx.particles then

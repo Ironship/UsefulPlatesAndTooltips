@@ -943,6 +943,24 @@ local function syncHealBandScroll(layer, healthBar, active, colorId, opacityPct,
     end
 end
 
+-- A band of incoming healing as a liquid in the band's colour. look: how it moves ("holy", "nature").
+local liquidOpts = {}
+local function syncHealBandLiquid(layer, healthBar, active, colorId, opacityPct, look, reversed)
+    local LiquidFX = BIT.LiquidFX
+    if not LiquidFX or not layer then return false end
+    local spanTex = active and layer.bar and layer.bar:GetStatusBarTexture() or nil
+    if not spanTex then
+        LiquidFX.Drop(layer)
+        return false
+    end
+    local r, g, b, a = colorOf(colorId, opacityPct)
+    local p = liquidOpts
+    p.parent, p.layer, p.level, p.size, p.span, p.mute = layer.clip, layer.bar, 1, layer.bar, spanTex, spanTex
+    p.front, p.alpha, p.maskBar = reversed and "LEFT" or "RIGHT", a, healthBar
+    p.theme = LiquidFX.Theme(nil, { r, g, b }, false, look)
+    return LiquidFX.Sync(layer, "heal", p)
+end
+
 function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainDirect)
     if not settings then return end
     local isPlate = o.isPlate == true and not o.sample
@@ -974,6 +992,16 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
     end
     if not BIT.BarFX then return end
     local canScroll = (isPrimary or o.sample) and not o.vertical and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
+    local canLiquid = canScroll and BIT.LiquidFX ~= nil and BIT.LiquidFX.On()
+    local look = styleKey == "nature_heal" and "nature" or "holy"
+    local reversed = o.reversed == true
+    local liquid = syncHealBandLiquid(o, healthBar, canLiquid and hasDirect, settings.fillColor, settings.fillOpacity, look, reversed)
+    liquid = syncHealBandLiquid(o.hot, healthBar, canLiquid and hasHot, settings.hotColor, settings.hotOpacity, look, reversed) or liquid
+    liquid = syncHealBandLiquid(o.others, healthBar, canLiquid and hasOthers, settings.otherColor, settings.otherOpacity, look, reversed) or liquid
+    if liquid then
+        canScroll = false
+        if hasHot and not o.fxHadHot and o.hot then BIT.LiquidFX.Splash(o.hot, 0.5) end
+    end
     local wantDirectScroll = canScroll and hasDirect and type(settings.fillTexture) == "string" and settings.fillTexture:sub(1, 3) == "fx_"
     local wantHotScroll = canScroll and hasHot and type(settings.hotTexture) == "string" and settings.hotTexture:sub(1, 3) == "fx_"
     syncHealBandScroll(o, healthBar, wantDirectScroll, settings.fillColor, settings.fillOpacity, settings.fillTexture, o.reversed == true)
@@ -1016,6 +1044,11 @@ function ns._syncHealBarFX(o, healthBar, hasDirect, hasHot, hasOthers, hasPlainD
         o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost)
         o.particlesFx:SetAnchor(fxTex, dir)
         o.particlesFx:SetStyle(styleKey, hr, hg, hb, 1)
+        if liquid and styleKey ~= "food" then -- healing throws pluses; a meal keeps its crumbs
+            o.particlesFx:SetIcon("heal", fxTex)
+        else
+            o.particlesFx:ClearIcons()
+        end
         o.particlesFx:SetEnabled(true)
         -- A heal over time just put on you: one burst as it lands, then the gentle trail while it ticks.
         if hasHot and not o.fxHadHot then o.particlesFx:Burst(5, 0.9) end

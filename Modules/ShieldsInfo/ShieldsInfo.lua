@@ -143,6 +143,7 @@ local function hideOverlay(overlay)
     pendingSmooth[overlay.healthBar] = nil
     if BIT.TextOverlay then BIT.TextOverlay.Release(overlay.healthBar, "shield") end
   end
+  if BIT.LiquidFX then BIT.LiquidFX.Drop(overlay) end
   local snapped = overlay.snap == true
   if overlay.scrollFx then overlay.scrollFx:SetEnabled(false) end
   if not overlay.shown then
@@ -700,6 +701,25 @@ local function resolveShieldScrollColor(entry)
   return sr, sg, sb, baseAlpha
 end
 
+-- The shield as a liquid: a glassy field in the absorb colour. It follows the fill's opacity, a step more solid: as thin
+-- as the flat fill it took on the health's green. The health under it stays readable. bar: the overlay's StatusBar. True when it is drawn.
+local liquidOpts = {}
+local function syncShieldLiquid(holder, bar, maskBar, active, reversed, low)
+  local LiquidFX = BIT.LiquidFX
+  if not LiquidFX then return false end
+  local fillTex = active and ask(bar.GetStatusBarTexture, bar) or nil
+  if not fillTex then
+    LiquidFX.Drop(holder)
+    return false
+  end
+  local r, g, b, a = resolveShieldScrollColor(nil)
+  local p = liquidOpts
+  p.parent, p.layer, p.level, p.size, p.span, p.mute = bar, bar, 1, bar, fillTex, fillTex
+  p.front, p.alpha, p.maskBar, p.low = reversed and "LEFT" or "RIGHT", a + (1 - a) * 0.4, maskBar, low
+  p.theme = LiquidFX.Theme(nil, { r, g, b }, false, "shield")
+  return LiquidFX.Sync(holder, "shield", p)
+end
+
 function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
   if not settings then return end
   local isPlate = o.plate == true
@@ -728,7 +748,10 @@ function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
   local visHost = isPlate and healthBar or nil
   local priority = isPlate and 1 or (isGroup and 2 or 3)
   local texId = settings.fillTexture or settings.texture
-  local wantScroll = isPrimary and o.shown and not o.edge and o.orientation ~= "VERTICAL"
+  -- Party and raid frames keep the flat fill, as they do for heals.
+  local liquid = syncShieldLiquid(o, o.bar, maskTarget,
+    (isPlate or isPrimary) and o.shown and not o.edge and o.orientation ~= "VERTICAL", o.reverse == true, isPlate)
+  local wantScroll = not liquid and isPrimary and o.shown and not o.edge and o.orientation ~= "VERTICAL"
     and type(texId) == "string" and texId:sub(1, 3) == "fx_"
     and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
     and fillTex ~= nil and type(BIT.BarFX.AttachScroll) == "function"
@@ -774,7 +797,9 @@ function M._syncShieldFX(o, unit, healthBar, freshlyShown, isSecretAbsorb)
     o.particlesFx:SetHost(partParent, partLayerHost, healthBar, visHost, maskTarget or false)
     o.particlesFx:SetAnchor(fillTex, dir)
     o.particlesFx:SetStyle("shield", nil, nil, nil, 1)
+    if liquid then o.particlesFx:SetIcon("shield", fillTex) else o.particlesFx:ClearIcons() end
     o.particlesFx:SetEnabled(true)
+    if liquid and freshlyShown then o.particlesFx:IconBurst("shield", 1) end
   elseif o.particlesFx then
     o.particlesFx:SetEnabled(false)
   end
@@ -1699,6 +1724,7 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
           if o.scrollFx and o.scrollFx.enabled then
             o.scrollFx:AddEnergy(0.7)
           end
+          if BIT.LiquidFX then BIT.LiquidFX.Splash(o, 0.7) end
         end
       end
     end
@@ -1956,6 +1982,6 @@ M._core = {
   SAMPLE_ABSORB = SAMPLE_ABSORB, SAMPLE_MAX = SAMPLE_MAX,
   buildShieldsPreview = buildShieldsPreview, chosenFill = chosenFill, clampAlpha = clampAlpha,
   paintNumber = paintNumber, renderShieldsPreview = renderShieldsPreview,
-  resolveShieldScrollColor = resolveShieldScrollColor,
+  resolveShieldScrollColor = resolveShieldScrollColor, syncShieldLiquid = syncShieldLiquid,
   restyleOverlays = restyleOverlays, styleOverlay = styleOverlay,
 }

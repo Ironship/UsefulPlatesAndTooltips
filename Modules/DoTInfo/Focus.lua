@@ -58,6 +58,20 @@ local function hide()
     end
 end
 
+function ns._focusParticles(w, bar, span)
+    local vert, rev = BIT.BarFX.BarAxis(w.marker)
+    local dir = BIT.BarFX.Direction(vert, rev)
+    if not w.particlesFx then
+        -- Sits at w.marker (+10) + 5 = +15, strictly above cueLayer (+14) and below iconWindow (+16).
+        w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = bar, visibilityHost = bar, anchorTex = span, direction = dir, poolSize = 10, levelOffset = 5, priority = 3 })
+    end
+    local part = w.particlesFx
+    if part.SetPriority then part:SetPriority(3) end
+    part:SetHost(w.marker, nil, bar, bar)
+    part:SetAnchor(span, dir)
+    return part
+end
+
 -- Lightweight BarFX on the focus frame (works on Blizzard, ElvUI, DaylightUI, HydraUI, EllesmereUI, X-Perl).
 local function syncFocusBarFX(w, bar, entries, total, maxHealth)
     if not ns.db or not w or not w.marker then return end
@@ -76,6 +90,28 @@ local function syncFocusBarFX(w, bar, entries, total, maxHealth)
         if w.focusScroll then w.focusScroll:SetEnabled(false) end
         if w.waveFront then w.waveFront:SetEnabled(false) end
         if w.particlesFx then w.particlesFx:SetEnabled(false) end
+        return
+    end
+    if ns.syncPlateLiquid and ns.syncPlateLiquid(w, entries, total, db, active, bar) then
+        -- None of the effects made for a flat fill; a landing DoT still splashes below.
+        active = false
+        local now, scale = total or 0, w.animScale
+        if db.flashOnApply ~= false and now > 0 and ((w._focusLastTotal or 0) <= 0
+            or (w._focusLastScale == scale and now > (w._focusLastTotal or 0) + 1.5)) then
+            BIT.LiquidFX.Splash(w, 0.6)
+            if w.particlesFx and w.particlesFx.enabled then w.particlesFx:Burst(1) end
+        end
+        if w.focusScroll then w.focusScroll:SetEnabled(false) end
+        if w.waveFront then w.waveFront:SetEnabled(false) end
+        w._focusLastTotal, w._focusLastScale = now, scale
+        if db.particlesFx == true then
+            local part = ns._focusParticles(w, bar, span)
+            part:SetStyle(BIT.BarFX.SchoolKey(entries[1].school, false), nil, nil, nil, 1)
+            part:SetDotIcons(entries, w.segments, db.plateDotColors == "single" and span or nil)
+            part:SetEnabled(true)
+        elseif w.particlesFx then
+            w.particlesFx:SetEnabled(false)
+        end
         return
     end
     local lead = entries and entries[1] or nil
@@ -151,18 +187,10 @@ local function syncFocusBarFX(w, bar, entries, total, maxHealth)
     end
     local wantPart = active and db.particlesFx == true
     if wantPart then
-        local vert, rev = BIT.BarFX.BarAxis(w.marker)
-        local dir = BIT.BarFX.Direction(vert, rev)
-        local styleKey = BIT.BarFX.SchoolKey(lead and lead.school or nil, false)
-        if not w.particlesFx then
-            -- Sits at w.marker (+10) + 5 = +15, strictly above cueLayer (+14) and below iconWindow (+16).
-            w.particlesFx = BIT.BarFX.AttachParticles(w.marker, { barHost = bar, visibilityHost = bar, anchorTex = span, direction = dir, poolSize = 10, levelOffset = 5, priority = 3 })
-        end
-        if w.particlesFx.SetPriority then w.particlesFx:SetPriority(3) end
-        w.particlesFx:SetHost(w.marker, nil, bar, bar)
-        w.particlesFx:SetAnchor(span, dir)
-        w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
-        w.particlesFx:SetEnabled(true)
+        local part = ns._focusParticles(w, bar, span)
+        part:SetStyle(BIT.BarFX.SchoolKey(lead and lead.school or nil, false), pr, pg, pb, 1)
+        part:ClearIcons()
+        part:SetEnabled(true)
     elseif w.particlesFx then
         w.particlesFx:SetEnabled(false)
     end
@@ -209,6 +237,14 @@ end
 
 function ns._onFocusCombatFX(isCrit, school)
     if not widgets or widgets.hidden or not BIT.BarFX then return end
+    if BIT.LiquidFX and BIT.LiquidFX.Has(widgets) then
+        BIT.LiquidFX.Splash(widgets, isCrit and 0.6 or 0.25, isCrit,
+            ns.db and ns.db.plateDotColors ~= "single" and school or nil)
+        if widgets.particlesFx and widgets.particlesFx.enabled then
+            widgets.particlesFx:IconBurst(BIT.BarFX.SchoolKey(school, false), isCrit and 4 or 1)
+        end
+        return
+    end
     if widgets.focusScroll and widgets.focusScroll.enabled then
         widgets.focusScroll:AddEnergy(isCrit and 0.9 or 0.6)
     end

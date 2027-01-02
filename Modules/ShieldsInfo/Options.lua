@@ -163,6 +163,7 @@ local function buildLivePreview(pane)
       BIT.TextOverlay.Release(scene._textBar, "shield_preview")
       scene._textBar = nil
     end
+    if BIT.LiquidFX then BIT.LiquidFX.Drop(scene) end
     if scene.scrollFx then scene.scrollFx:SetEnabled(false) end
     if scene.particlesFx then
       if scene.particlesFx.Stop then scene.particlesFx:Stop() else scene.particlesFx:SetEnabled(false) end
@@ -242,6 +243,7 @@ local function buildLivePreview(pane)
       if refreshPreview then refreshPreview() end
       if hits > simHits then
         simHits = hits
+        if BIT.LiquidFX then BIT.LiquidFX.Splash(scene, 0.7) end
         local st = s()
         local frameKey = preview.frame == "nameplate" and "nameplates" or preview.frame
         if st[frameKey] ~= false and scene.particlesFx and st.shieldFx then
@@ -316,7 +318,8 @@ local function buildLivePreview(pane)
         local fillTex = scene.overlay:GetStatusBarTexture()
         local texId = st.fillTexture or st.texture
         local maskTarget = m.id ~= "nameplate" and kit.bar or false
-        local wantScroll = hasAbsorb and type(texId) == "string" and texId:sub(1, 3) == "fx_"
+        local liquid = core.syncShieldLiquid(scene, scene.overlay, maskTarget or nil, hasAbsorb, false)
+        local wantScroll = hasAbsorb and not liquid and type(texId) == "string" and texId:sub(1, 3) == "fx_"
           and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
           and fillTex ~= nil and type(BIT.BarFX.AttachScroll) == "function"
         if wantScroll then
@@ -349,6 +352,7 @@ local function buildLivePreview(pane)
           end
           scene.particlesFx:SetHost(kit.bar, nil, kit.bar, nil, maskTarget)
           scene.particlesFx:SetAnchor(fillTex, "right")
+          if liquid then scene.particlesFx:SetIcon("shield", fillTex) else scene.particlesFx:ClearIcons() end
           scene.particlesFx:SetEnabled(hasAbsorb)
         elseif scene.particlesFx then
           scene.particlesFx:SetEnabled(false)
@@ -489,7 +493,7 @@ if Reg then
       get = function() return s().fillTexture end,
       set = function(id) M.settings.fillTexture = id; styleChanged() end },
     { id = "shields.overlayAlpha", pageId = PID, sectionId = "visuals", type = "slider", label = "Fill opacity",
-      min = ALPHA_MIN, max = ALPHA_MAX, step = 0.05, format = percentText,
+      min = ALPHA_MIN, max = ALPHA_MAX, step = 0.05, format = function(v) return percentText(v * 100) end,
       tooltip = "How solid the shield fill is. 100% is solid; lower lets the health bar under it show through.",
       keywords = { "opacity", "alpha", "transparency", "shield" },
       get = function() return clampAlpha(s().overlayAlpha) end,
@@ -505,7 +509,9 @@ if Reg then
       get = function() return s().shieldFx end,
       set = function(v) M.settings.shieldFx = v; changed(); applyLiveSwitch() end },
     { id = "shields.weakenedSoul", pageId = PID, sectionId = "visuals", type = "checkbox", label = "Weakened Soul 15s recovery (priests)",
-      disabled = function() return s().player == false end,
+      disabled = function()
+        return s().player == false or (BIT.PlayerClass and BIT.PlayerClass() ~= "PRIEST") or (BIT.IsRetail and BIT.IsRetail()) or false
+      end,
       tooltip = "Priests only: an ashen-to-gold 15-second recovery on your health bar after Power Word: Shield, flashing when you can be shielded again.",
       keywords = { "weakened soul", "priest", "power word shield", "pws", "recovery", "15s" },
       get = function() return s().weakenedSoul end,

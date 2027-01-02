@@ -582,6 +582,106 @@ def sprite_fire_flame_2d(x, y, w, h):
     return 0.0, 0.0, 0.0, 0.0
 
 
+def sprite_blood_drop_2d(x, y, w, h):
+    """Crisp stylized 2D blood drop icon (64x64): round belly, pointed tip, gloss spot, dark outline and red glow."""
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    cy, r, tip = 0.26, 0.46, -0.76
+    # The circle of the belly joined to the tip by its two tangents
+    dist = cy - tip
+    sin_a = r / dist
+    cos_a = math.sqrt(1.0 - sin_a * sin_a)
+    ax = abs(nx)
+    along = (ny - tip) * cos_a + ax * sin_a
+    side = ax * cos_a - (ny - tip) * sin_a
+    circle = math.hypot(nx, ny - cy) - r
+    if along < 0.0:
+        sdf = math.hypot(nx, ny - tip)
+    elif along < dist * cos_a:
+        sdf = side
+    else:
+        sdf = circle
+    body = 1.0 - smoothstep(-0.035, 0.04, sdf)
+    edge = (1.0 - smoothstep(0.0, 0.085, abs(sdf))) * 0.75
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(ax, abs(ny)))
+    glow = (1.0 - smoothstep(0.0, 0.30, max(0.0, sdf))) * 0.50 * border_fade
+    if body > 0.01:
+        light = clamp(0.5 - (ny - cy) * 0.55 - nx * 0.25)
+        gloss = 1.0 - smoothstep(0.55, 1.0, math.hypot((nx + 0.17) / 0.13, (ny - 0.14) / 0.22))
+        rim = (1.0 - smoothstep(0.0, 0.16, abs(math.hypot(nx, ny - cy) - 0.33))) * clamp((ny - cy) * 2.2) * 0.35
+        rr = clamp(0.70 + 0.30 * light + 0.3 * gloss)
+        gg = clamp(0.03 + 0.10 * light + 0.78 * gloss + 0.30 * rim)
+        bb = clamp(0.05 + 0.08 * light + 0.74 * gloss + 0.24 * rim)
+        return (rr * (1.0 - edge) + 0.20 * edge, gg * (1.0 - edge), bb * (1.0 - edge) + 0.02 * edge,
+                clamp(max(body, glow)))
+    if glow > 0.01:
+        return 1.0, 0.10, 0.10, glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def sprite_heal_plus_2d(x, y, w, h):
+    """Crisp stylized 2D green healing cross (64x64): rounded arms, light from above, dark outline and green glow."""
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    ax, ay = abs(nx), abs(ny)
+
+    def rounded(px, py, hx, hy, rad):
+        qx, qy = px - hx + rad, py - hy + rad
+        return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - rad
+
+    sdf = min(rounded(ax, ay, 0.68, 0.25, 0.09), rounded(ax, ay, 0.25, 0.68, 0.09))
+    body = 1.0 - smoothstep(-0.035, 0.04, sdf)
+    edge = (1.0 - smoothstep(0.0, 0.085, abs(sdf))) * 0.75
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(ax, ay))
+    glow = (1.0 - smoothstep(0.0, 0.30, max(0.0, sdf))) * 0.50 * border_fade
+    if body > 0.01:
+        light = clamp(0.5 - ny * 0.6)
+        core = 1.0 - smoothstep(0.0, 0.42, math.hypot(nx, ny))
+        rr = clamp(0.18 + 0.42 * light + 0.30 * core)
+        gg = clamp(0.80 + 0.20 * light)
+        bb = clamp(0.20 + 0.30 * light + 0.30 * core)
+        return (rr * (1.0 - edge) + 0.02 * edge, gg * (1.0 - edge) + 0.22 * edge, bb * (1.0 - edge) + 0.05 * edge,
+                clamp(max(body, glow)))
+    if glow > 0.01:
+        return 0.24, 1.0, 0.34, glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def sprite_shield_2d(x, y, w, h):
+    """Crisp stylized 2D shield icon (64x64): bright rim, two-tone blue face, dark outline and pale blue glow."""
+    nx = (x + 0.5) / w * 2.0 - 1.0
+    ny = (y + 0.5) / h * 2.0 - 1.0
+    ax = abs(nx)
+    half, shoulder, tip = 0.58, -0.05, 0.74
+    t = clamp((ny - shoulder) / (tip - shoulder))
+    slope = half * 1.9 * t ** 0.9 / (tip - shoulder)
+    side = (ax - half * (1.0 - t ** 1.9)) / math.sqrt(1.0 + slope * slope)
+    # The top edge peaks in the middle and at the corners
+    top = (-0.72 + 0.11 * math.sin(math.pi * min(1.0, ax / half))) - ny
+    sdf = math.hypot(nx, ny - tip) if ny > tip else max(side, top)
+    if side > 0.0 and top > 0.0:
+        sdf = math.hypot(side, top)
+    body = 1.0 - smoothstep(-0.035, 0.04, sdf)
+    edge = (1.0 - smoothstep(0.0, 0.085, abs(sdf))) * 0.75
+    border_fade = 1.0 - smoothstep(0.80, 0.98, max(ax, abs(ny)))
+    glow = (1.0 - smoothstep(0.0, 0.28, max(0.0, sdf))) * 0.50 * border_fade
+    if body > 0.01:
+        light = clamp(0.55 - ny * 0.45)
+        rim = smoothstep(-0.21, -0.17, sdf)
+        groove = (1.0 - smoothstep(0.0, 0.05, abs(sdf + 0.20))) * 0.45
+        left = 1.0 - smoothstep(-0.03, 0.03, nx)
+        face = (0.12 + 0.16 * light + 0.14 * left, 0.42 + 0.26 * light + 0.18 * left, 0.86 + 0.14 * light)
+        metal = (0.72 + 0.28 * light, 0.84 + 0.16 * light, 0.96 + 0.04 * light)
+        out = []
+        for f, m, dark in zip(face, metal, (0.02, 0.07, 0.22)):
+            c = clamp((f * (1.0 - rim) + m * rim) * (1.0 - groove))
+            out.append(c * (1.0 - edge) + dark * edge)
+        return out[0], out[1], out[2], clamp(max(body, glow))
+    if glow > 0.01:
+        return 0.42, 0.78, 1.0, glow
+    return 0.0, 0.0, 0.0, 0.0
+
+
 SPRITES = [
     ("Spark.tga", 32, 32, sprite_spark),
     ("Mote.tga", 32, 32, sprite_mote),
@@ -596,6 +696,9 @@ SPRITES = [
     ("ShadowSkull2D.tga", 64, 64, sprite_shadow_skull_2d),
     ("FrostFlake2D.tga", 64, 64, sprite_frost_flake_2d),
     ("FireFlame2D.tga", 64, 64, sprite_fire_flame_2d),
+    ("BloodDrop2D.tga", 64, 64, sprite_blood_drop_2d),
+    ("HealPlus2D.tga", 64, 64, sprite_heal_plus_2d),
+    ("Shield2D.tga", 64, 64, sprite_shield_2d),
 ]
 
 if __name__ == "__main__":

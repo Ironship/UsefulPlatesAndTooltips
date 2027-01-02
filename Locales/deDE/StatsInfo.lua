@@ -340,4 +340,12 @@ BIT.RegisterLocale("deDE", {
   ["Destruction (DS/Ruin)"] = "Zerstörung (DS/Ruin)",
   ["Arms"] = "Waffen",
   ["Fury"] = "Furor",
+  ["Hold Shift on an item tooltip for the full breakdown when compact mode is active."] = "Halte Umschalt auf einem Gegenstandstooltip für die volle Aufstellung, wenn der kompakte Modus aktiv ist.",
+  ["Health, mana, armor, attack power, crit, hit and the rest, under each difference."] = "Gesundheit, Mana, Rüstung, Angriffskraft, Krit, Treffer und der Rest, unter jedem Unterschied.",
+  ["Shows ForeverSim stat weight percentage ratings per spec."] = "Zeigt je Spezialisierung die Bewertung nach ForeverSim-Wertgewichten in Prozent.",
+  ["Spell hit counts up to 17%, melee and ranged hit up to 8% (dual-wield Rogues cap at 27%; Fury Warriors use a soft 8% / hard 27% cap), expertise up to 6.5%. Above a cap extra points lose value. Uses your current hit and expertise from the character sheet. Off: every point counts in full."] = "Zaubertreffer zählt bis 17%, Nah- und Fernkampftreffer bis 8% (Schurken mit zwei Waffen bis 27%; Furor-Krieger weich 8% / hart 27%), Waffenkunde bis 6,5%. Über einer Grenze verlieren Punkte an Wert. Nutzt Treffer und Waffenkunde aus deinem Charakterfenster. Aus: jeder Punkt zählt voll.",
+  ["Also governs bag, loot, merchant and quest reward upgrade arrows and beneficiary spec icons."] = "Gilt auch für die Upgrade-Pfeile in Taschen, bei Beute, Händlern und Questbelohnungen und für die Symbole der passenden Spezialisierungen.",
+  ["Records what StatsInfo can currently read about your character (/upt probe)."] = "Zeichnet auf, was StatsInfo gerade über deinen Charakter lesen kann (/upt probe).",
+  ["Green up for an upgrade, red down only when every path is worse."] = "Grün nach oben für ein Upgrade, rot nach unten nur, wenn jeder Weg schlechter ist.",
+  ["Blizzard's bag buttons have an upgrade arrow of their own, in a place the game chose. Checked: an upgrade lights that one. Unchecked: this addon's arrow is drawn instead, in the corner chosen below. Other bag addons always get this addon's arrow."] = "Blizzards Taschenfelder haben einen eigenen Upgrade-Pfeil an einer vom Spiel gewählten Stelle. Mit Haken leuchtet dieser. Ohne Haken zeichnet das Addon seinen Pfeil in der unten gewählten Ecke. Andere Taschenaddons bekommen immer den Pfeil dieses Addons.",
 })

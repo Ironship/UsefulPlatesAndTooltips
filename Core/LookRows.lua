@@ -112,19 +112,16 @@ Rows.Row = makeRow
 function Rows.Choice(parent, labelText, list, get, set, opts)
     opts = opts or {}
     local row = makeRow(parent, labelText, opts)
-    local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    button:SetSize(row.layout.control, 22)
+    local button = CreateFrame("Button", nil, row)
+    button:SetSize(row.layout.control, 24)
     button:SetPoint("LEFT", row, "LEFT", row.layout.label, 0)
-    if BIT.UI and BIT.UI.SkinButton then BIT.UI.SkinButton(button) end
+    BIT.UI.DropdownArt(button)
     local swatch = button:CreateTexture(nil, "ARTWORK")
     swatch:SetPoint("LEFT", 8, 0)
     local text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetJustifyH("LEFT")
     text:SetWordWrap(false)
-    local arrow = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    arrow:SetPoint("RIGHT", -8, 0)
-    arrow:SetText("v")
-    button.label, button.arrow, button.swatch = text, arrow, swatch
+    button.label, button.swatch = text, swatch
     local kind = list.kind
     local labelOf = opts.labelOf or function(entry) return entry.literal and entry.label or BIT.L(entry.label) end
     local function entryFor(value)
@@ -194,7 +191,7 @@ function Rows.Choice(parent, labelText, list, get, set, opts)
         end
         text:ClearAllPoints()
         text:SetPoint("LEFT", offset, 0)
-        text:SetPoint("RIGHT", -20, 0)
+        text:SetPoint("RIGHT", -26, 0)
         self:ApplyEnabled(button)
     end
     row.widget = button
@@ -217,8 +214,6 @@ function Rows.Slider(parent, labelText, min, max, step, get, set, opts)
     slider:SetValueStep(step)
     if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
     slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    local thumb = slider:GetThumbTexture()
-    if thumb and thumb.SetSize then thumb:SetSize(18, 24) end
     if BIT.UI and BIT.UI.SkinSlider then BIT.UI.SkinSlider(slider, 6) end
     local valueText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     valueText:SetPoint("LEFT", slider, "RIGHT", 8, 0)

@@ -13,8 +13,8 @@ A flat, zero-framework WoW addon made of independent modules loaded in TOC order
 
 | TOC | Client | Modules |
 |---|---|---|
-| `UsefulPlatesAndTooltips.toc` | WoW: Forever (`16001`) | All 10 modules (`SpellDamageInfo`, `CastPrediction`, `DoTInfo`, `StatsInfo`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `HunterRangeFinder`, `TriggerGlow`) |
-| `UsefulPlatesAndTooltips_Mainline.toc` | WoW: Retail (`120100+`) | 8 Retail-compatible modules (`SpellDamageInfo`, `CastPrediction`, `DoTInfo` + `Retail.lua`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `TriggerGlow`) |
+| `UsefulPlatesAndTooltips.toc` | WoW: Forever (`16001`) | All 12 modules (`Aggro`, `IceHUD`, `SpellDamageInfo`, `CastPrediction`, `DoTInfo`, `StatsInfo`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `HunterRangeFinder`, `TriggerGlow`) |
+| `UsefulPlatesAndTooltips_Mainline.toc` | WoW: Retail (`120100+`) | 10 Retail-compatible modules (`Aggro`, `IceHUD`, `SpellDamageInfo`, `CastPrediction`, `DoTInfo` + `Retail.lua`, `ResourceDing`, `Range`, `ShieldsInfo`, `HealPrediction`, `TriggerGlow`) |
 
 Any new file added to `Core/` or to a Retail-shared module **must** be added in matching load order to **both** TOCs.
 
@@ -44,7 +44,7 @@ Every module separates runtime logic from its `/upt` settings UI:
   - `DoTInfo`: `Locale*.lua`, `Core.lua`, `Modifiers.lua`, `KillCheck.lua`, `SwingIcon.lua`, `MeterLearning.lua`, `ProcDots.lua`, `DeathMark.lua`, `RogueEffects.lua`, `NativeAuraIDs.lua`, `RogueAuras.lua`, `Nameplates.lua`, `Focus.lua`, `Party.lua`, `Execute.lua`, `ParseCheck.lua`, `TickViewer.lua`, `Options.lua`, `API.lua`
   - `StatsInfo`: `Weights.lua`, `EffectData.lua`, `Effects.lua`, `StatsInfo.lua`, `Enchants.lua`, `Options.lua`, `BagMarkers.lua`, `WorldMarkers.lua`, `QuestMarkers.lua`
   - `HealPrediction`: `Core.lua`, `Hots.lua`, `Options.lua`, `API.lua`
-  - `Range`, `ShieldsInfo`, `HunterRangeFinder`: `<ModuleName>.lua` + `Options.lua`
+  - `Aggro` (off until ticked, `BIT.offByDefault`), `Range`, `ShieldsInfo`, `HunterRangeFinder`: `<ModuleName>.lua` + `Options.lua`
   - `TriggerGlow`: `Data.lua`, `Spells.lua`, `Core.lua`, `Options.lua`
 
 ## 5. SavedVariables & Profiles

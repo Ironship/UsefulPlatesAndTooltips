@@ -76,4 +76,7 @@ BIT.RegisterLocale("deDE", {
   ["MAX  35+ yd (seventh dot)"] = "MAX  35+ m (siebter Punkt)",
   ["MELEE  Wing Clip's reach"] = "NAHKAMPF  Wing Clip",
   ["DEAD  5-8 yd dead zone"] = "TOTZONE  5-8 m",
+  ["Sets rail shape, thickness, border, gap and scale without changing gameplay toggles."] = "Setzt Form, Dicke, Rand, Abstand und Größe der Schiene, ohne Spielschalter zu ändern.",
+  ["The label above the rail (25-30 yd, MELEE, DEAD ZONE). Unchecked keeps only the coloured rail and the MELEE / Dead Zone icons."] = "Die Beschriftung über der Schiene (25-30 m, NAHKAMPF, TOTE ZONE). Ohne Haken bleiben nur die farbige Schiene und die Symbole für Nahkampf und Tote Zone.",
+  ["Customize dot/segment shapes, thickness, border, colors, font, scale and opacity for the Hunter rail."] = "Form, Dicke, Rand, Farben, Schrift, Größe und Deckkraft der Jägerschiene anpassen.",
 })

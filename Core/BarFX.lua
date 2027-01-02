@@ -374,6 +374,26 @@ local SCHOOL_STYLES = {
     },
 }
 
+-- On a liquid (Core/Liquid) the emitter throws only the school's icon: the liquid has sparks and bubbles of its own.
+local ICON_STYLES = {
+    bleed = {
+        floatingIcon = "BloodDrop2D", iconSizeMin = 11, iconSizeMax = 15, iconVyMin = -11, iconVyMax = -5, iconGrav = -16,
+        iconFrom = { 1.00, 1.00, 1.00 }, iconTo = { 0.92, 0.72, 0.72 }, gush = true,
+    },
+    heal = {
+        floatingIcon = "HealPlus2D", iconSizeMin = 11, iconSizeMax = 15, iconVyMin = 12, iconVyMax = 19, iconGrav = 5,
+        iconFrom = { 1.00, 1.00, 1.00 }, iconTo = { 0.80, 1.00, 0.80 },
+    },
+    shield = { -- a resting shield is calm: one as it goes up, one for a hit it soaks
+        floatingIcon = "Shield2D", iconSizeMin = 13, iconSizeMax = 16, iconVyMin = 11, iconVyMax = 16, iconGrav = 4,
+        iconFrom = { 1.00, 1.00, 1.00 }, iconTo = { 0.78, 0.92, 1.00 }, onEvent = true,
+    },
+    poison = SCHOOL_STYLES.poison, shadow = SCHOOL_STYLES.shadow, fire = SCHOOL_STYLES.fire, frost = SCHOOL_STYLES.frost,
+}
+local ICON_EVERY = 2.0      -- seconds between two icons of one school
+local ICON_GAP = 0.7        -- and between any two, however many schools there are
+local ICON_TICK_GAP = 0.35  -- ticks closer than this share an icon
+
 local STRING_SCHOOL_MAP = {
     physical = "bleed", bleed = "bleed", physical_cast = "physical_cast",
     holy = "holy", radiant = "holy", divine = "holy", holystrike = "holy",
@@ -594,6 +614,65 @@ function ParticleMT:SetStyle(styleKey, r, g, b, alpha)
     trackAmbient(self)
 end
 
+-- Icons only. key: a school key, "heal" or "shield"; a school without an icon throws nothing. at: the texture they rise from.
+function ParticleMT:AddIcon(key, at)
+    if not ICON_STYLES[key] then return end
+    local n = self.iconCount + 1
+    self.iconCount = n
+    self.iconKeys[n], self.iconAt[n] = key, at
+    self.iconsOnEvent = ICON_STYLES[key].onEvent == true
+end
+
+function ParticleMT:SetIcon(key, at)
+    if not self.iconKeys then self.iconKeys, self.iconAt = {}, {} end
+    self.iconCount = 0
+    self:AddIcon(key, at)
+end
+
+-- One per DoT, each from its own stretch of the marker; span: they share one fill.
+function ParticleMT:SetDotIcons(entries, segments, span)
+    self:SetIcon(nil)
+    for i = 1, #entries do
+        local segment = segments[i]
+        if not span and not segment then break end
+        self:AddIcon(BarFX.SchoolKey(entries[i].school, false), span or segment.texture)
+    end
+end
+
+-- Back to the school's own particles.
+function ParticleMT:ClearIcons()
+    self.iconCount = nil
+end
+
+function ParticleMT:_spawnIcon(i, gush)
+    local st, at = ICON_STYLES[self.iconKeys[i]], self.iconAt[i] or self.anchorTex or self.barHost or self.host
+    local w, h, wRead, hRead = safeSize(at, 80, 16)
+    local p = self:_spawnFloatingIcon(w, h, st, wRead, hRead, at)
+    if gush then
+        p.vx, p.vy, p.g = randRange(-26, 26), randRange(26, 50), -115
+        p.life = randRange(0.8, 1.15)
+    end
+    self._iconAge = 0
+end
+
+-- A tick, a crit or a landing: icons of that school right away (nil: of whichever is next).
+function ParticleMT:IconBurst(key, count)
+    local n = self.iconCount or 0
+    if n == 0 or not (self.enabled or self.oneShotUntil > 0) then return end
+    count = count or 1
+    if count == 1 and (self._iconAge or 1) < ICON_TICK_GAP then return end
+    local pick
+    for k = 1, n do
+        local i = ((self._iconNext or 0) + k - 1) % n + 1
+        if key == nil or self.iconKeys[i] == key then pick = i break end
+    end
+    if not pick then return end
+    self._iconNext = pick
+    for _ = 1, count do self:_spawnIcon(pick, count > 1 and ICON_STYLES[self.iconKeys[pick]].gush) end
+    setShown(self.frame, true)
+    registerActive(self)
+end
+
 -- Hit energy (SAB's model): decays 0.8/s, capped at 1.5. Raises the idle emit rate and lifts particle colour.
 function ParticleMT:AddEnergy(x)
     if isSecret(x) or type(x) ~= "number" or x <= 0 then return end
@@ -632,6 +711,7 @@ function ParticleMT:_spawn(x, y, vx, vy, gravity, size, life, sprite, blend, fr,
     p.fr, p.fg, p.fb = fr, fg, fb
     p.tr, p.tg, p.tb = tr, tg, tb
     p._anchor, p._relPt, p._px, p._py = nil, nil, nil, nil
+    p.at = nil
     local tex = p.tex
     if p.sprite ~= sprite then
         p.sprite = sprite
@@ -689,7 +769,8 @@ local function clampedAxisBounds(anchor, barHost, dir)
 end
 
 -- Crisp 2D stylized floating school icon (poison/shadow skull, frost snowflake, fire flame; zero 3D PlayerModel).
-function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead)
+-- at: the texture it rises from instead of the emitter's anchor.
+function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead, at)
     local dir = self.direction
     local vert = dir == "top" or dir == "bottom"
     local vyMin = (st and st.iconVyMin) or 12
@@ -704,7 +785,7 @@ function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead)
         local rightEdge = dir ~= "left"
         local cLo, cHi
         if self.clampToBar then
-            cLo, cHi = clampedAxisBounds(self.anchorTex, self.barHost or self.host, dir)
+            cLo, cHi = clampedAxisBounds(at or self.anchorTex, self.barHost or self.host, dir)
         end
         if cLo then
             local lo = max(cLo, cHi - 36)
@@ -724,7 +805,7 @@ function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead)
     local stTo = st and (st.iconTo or st.skullTo)
     local spin = (st and st.iconSpin) or 0
     if spin ~= 0 then spin = (random(0, 1) == 0) and spin or -spin end
-    self:_spawn(
+    local p = self:_spawn(
         x, y,
         randRange(-3, 3), randRange(vyMin, vyMax), (st and st.iconGrav) or 2,
         randRange((st and st.iconSizeMin) or 14, (st and st.iconSizeMax) or 18),
@@ -734,6 +815,8 @@ function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead)
         stTo and stTo[1] or 0.52, stTo and stTo[2] or 1.00, stTo and stTo[3] or 0.34,
         spin, true
     )
+    p.at = at
+    return p
 end
 
 function ParticleMT:_spawnAmbient(st, w, h, fromEdge, wRead, hRead)
@@ -796,6 +879,7 @@ function ParticleMT:_spawnAmbient(st, w, h, fromEdge, wRead, hRead)
 end
 
 function ParticleMT:Burst(count, strength)
+    if self.iconCount then return self:IconBurst(nil, 1) end
     if not self.enabled and self.oneShotUntil <= 0 then return end
     local st = self.style or SCHOOL_STYLES.shadow
     local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
@@ -841,6 +925,7 @@ function ParticleMT:Burst(count, strength)
 end
 
 function ParticleMT:TriggerCrit()
+    if self.iconCount then return self:IconBurst(nil, 4) end
     local st = self.style or SCHOOL_STYLES.bleed
     local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
@@ -886,6 +971,7 @@ function ParticleMT:TriggerCrit()
 end
 
 function ParticleMT:TriggerAbsorb()
+    if self.iconCount then return self:IconBurst(nil, 1) end
     local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 120, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
     for _ = 1, 8 do
@@ -1041,7 +1127,17 @@ function ParticleMT:_step(dt)
     end
 
     -- Ambient emission & bleed rhythmic heartbeat (paused while over the global ambient budget)
-    if self.enabled and not self.budgetPaused then
+    if self.iconCount then
+        self._iconAge = (self._iconAge or 1) + dt
+        if self.enabled and not self.budgetPaused and self.iconCount > 0 and not self.iconsOnEvent then
+            self.skullAge = self.skullAge + dt
+            if self.skullAge >= max(ICON_GAP, ICON_EVERY / self.iconCount) then
+                self.skullAge = 0
+                self._iconNext = (self._iconNext or 0) % self.iconCount + 1
+                self:_spawnIcon(self._iconNext)
+            end
+        end
+    elseif self.enabled and not self.budgetPaused then
         self.emitAcc = self.emitAcc + dt * (st.rate or 2.8) * (1 + 1.5 * energy)
         while self.emitAcc >= 1 do
             self.emitAcc = self.emitAcc - 1
@@ -1172,7 +1268,7 @@ function ParticleMT:_step(dt)
                 if lift > 0 then
                     r, g, b = r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
                 end
-                local tgtAnchor = p.onBar and barAnchor or anchor
+                local tgtAnchor = p.onBar and barAnchor or p.at or anchor
                 local relPt = p.onBar and "CENTER" or edgePoint
                 local px = pixelMode and floor(p.x + 0.5) or (floor(p.x * 4 + 0.5) / 4)
                 local py = pixelMode and floor(p.y + 0.5) or (floor(p.y * 4 + 0.5) / 4)

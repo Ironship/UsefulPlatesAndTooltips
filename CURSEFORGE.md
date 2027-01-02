@@ -125,6 +125,7 @@ Switch live anytime between **Stylized 2D**, **16-bit Pixel Art**, and **Classic
 ## Class-Specific Tools
 
 *   **Resource Tracker (`ResourceDing`):** Visual trackers and customizable sounds for Rogue & Druid Combo Points, Warlock Soul Shards (Stylized 2D crystals, 16-bit Pixel Art gems, or Classic diamonds), plus Retail Holy Power, Chi, Arcane Charges, and Essence.
+*   **Aggro Warning (`Aggro`, off by default):** A thin frame around enemy nameplates while you are in a group: yellow when you are about to pull a mob, red while it is on you. Tanks read it the other way round (red: you lost it). Optional warning sign and sound.
 *   **Range Indicator (`Range`):** In-range checkmark and out-of-range cross on nameplates/target frames, with optional action bar icon desaturation while out of range.
 *   **Hunter Range Finder (`HunterRangeFinder`, Forever build):** Dedicated 7-segment Hunter distance ladder covering melee range, dead zone warnings, and ranged distance bands.
 

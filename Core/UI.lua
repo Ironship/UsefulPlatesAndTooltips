@@ -30,37 +30,25 @@ UI.COLOR = {
   divider = { 1, 0.82, 0, 0.18 },
 }
 
--- Flat slate design tokens matching the redesigned 3-zone Settings UI.
--- Pure WHITE8X8 surfaces & 1px hairlines (no thick UI-Tooltip-Border nesting).
-UI.FLAT = {
-  shellBg     = { 0.067, 0.082, 0.114, 0.98 }, -- #11151d toolbar / deep chrome
-  panelBg     = { 0.071, 0.086, 0.118, 0.97 }, -- #12161e sidebar / preview dock
-  cardBg      = { 0.082, 0.098, 0.133, 0.97 }, -- #151922 section card
-  cardHeadBg  = { 0.110, 0.133, 0.180, 1.00 }, -- #1c222e card header band
-  headerBg    = { 0.090, 0.110, 0.149, 0.98 }, -- #171c26 sticky page header
-  inputBg     = { 0.039, 0.051, 0.071, 0.98 }, -- #0a0d12 search & edit inputs
-  border      = { 0.165, 0.192, 0.251, 1.00 }, -- #2a3140 hairline border
-  borderSoft  = { 0.145, 0.173, 0.227, 1.00 }, -- #252c3a inner divider
-  borderFocus = { 0.722, 0.584, 0.208, 1.00 }, -- #b89535 active gold hairline
-  btnBg       = { 0.145, 0.169, 0.212, 1.00 }, -- subtle button
-  btnHover    = { 0.204, 0.235, 0.290, 1.00 },
-  btnEdge     = { 0.247, 0.278, 0.337, 1.00 },
-  btnText     = { 0.87, 0.89, 0.93, 1.00 },
-  activeBg    = { 0.235, 0.204, 0.125, 1.00 }, -- amber active pill button
-  activeEdge  = { 0.722, 0.584, 0.208, 1.00 },
-  activeText  = { 1.00, 0.89, 0.48, 1.00 },
-  dangerBg    = { 0.245, 0.098, 0.098, 1.00 },
-  dangerEdge  = { 0.486, 0.231, 0.231, 1.00 },
-  dangerText  = { 1.00, 0.61, 0.58, 1.00 },
-  primaryBg   = { 0.380, 0.098, 0.082, 1.00 }, -- WoW crimson primary CTA
-  primaryEdge = { 0.580, 0.455, 0.285, 1.00 },
-  primaryText = { 1.00, 0.82, 0.23, 1.00 },
-  mutedText   = { 0.56, 0.61, 0.69, 1.00 },
-  greenOn     = { 0.227, 0.741, 0.345, 1.00 },
-  greenKnob   = { 0.384, 0.890, 0.490, 1.00 },
-  goldGuide   = { 1.00, 0.82, 0.23, 0.24 },
-  hoverRow    = { 1.00, 1.00, 1.00, 0.035 },
+-- The settings' colours: the game's own black, grey, gold and white.
+UI.SURFACE = {
+  panelBg     = { 0.00, 0.00, 0.00, 0.45 }, -- sidebar, preview dock
+  cardBg      = { 0.10, 0.10, 0.10, 0.50 }, -- section box
+  headerBg    = { 0.00, 0.00, 0.00, 0.45 }, -- page header
+  border      = { 0.50, 0.50, 0.50, 1.00 }, -- tint of the tooltip border
+  borderSoft  = { 1.00, 0.82, 0.00, 0.18 }, -- divider inside a box
+  greenOn     = { 0.10, 1.00, 0.10, 1.00 },
+  hoverRow    = { 1.00, 1.00, 1.00, 0.05 },
 }
+
+-- Sliders are made without the backdrop template.
+local function canBackdrop(frame)
+  if type(frame.SetBackdrop) == "function" then return true end
+  if type(Mixin) ~= "function" or type(BackdropTemplateMixin) ~= "table" then return false end
+  Mixin(frame, BackdropTemplateMixin)
+  if type(frame.OnBackdropSizeChanged) == "function" then frame:HookScript("OnSizeChanged", frame.OnBackdropSizeChanged) end
+  return true
+end
 
 -- Black inset panels, matching the game's tooltip/settings furniture.
 function UI.Backdrop(frame, shade, alpha, thick)
@@ -74,6 +62,52 @@ function UI.Backdrop(frame, shade, alpha, thick)
   end
 end
 
+-- The game's dialog box: black marble in the thick silver border.
+function UI.DialogBackdrop(frame)
+  if type(frame) ~= "table" or type(frame.SetBackdrop) ~= "function" then return end
+  frame:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32,
+    edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+  frame:SetBackdropColor(1, 1, 1, 1)
+  frame:SetBackdropBorderColor(1, 1, 1, 1)
+end
+
+-- A movable window as the old Interface Options had it: the dialog box with its title on a plaque over the top edge.
+-- Its border takes 12 px on every side and the plaque the first 28 px of the middle.
+function UI.ClassicWindow(name, title)
+  local frame = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  UI.DialogBackdrop(frame)
+
+  local text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  text:SetPoint("TOP", 0, -2)
+  frame.titleText = text
+  local plaque = {}
+  if type(frame.CreateTexture) == "function" then
+    for i, spec in ipairs({ { 0.31, 0.67 }, { 0.21, 0.31 }, { 0.67, 0.77 } }) do
+      local tex = frame:CreateTexture(nil, "ARTWORK")
+      tex:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+      tex:SetTexCoord(spec[1], spec[2], 0, 0.63)
+      tex:SetSize(30, 40)
+      plaque[i] = tex
+    end
+    plaque[1]:SetPoint("TOP", 0, 12)
+    plaque[2]:SetPoint("RIGHT", plaque[1], "LEFT")
+    plaque[3]:SetPoint("LEFT", plaque[1], "RIGHT")
+  end
+  function frame:SetTitle(value)
+    text:SetText(value or "")
+    if not plaque[1] then return end
+    local w = text:GetStringWidth()
+    plaque[1]:SetWidth(math.max(80, (type(w) == "number" and math.ceil(w) or 120) + 10))
+  end
+  frame:SetTitle(title)
+
+  local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", -6, -6)
+  frame.CloseButton = close
+  return frame, close
+end
+
 -- Keep UIPanelButtonTemplate's native art and its own hover/pressed/disabled states.
 function UI.SkinButton(button, opts)
   if type(button) ~= "table" then return button end
@@ -83,10 +117,18 @@ function UI.SkinButton(button, opts)
   return button
 end
 
--- The track and thumb of a slider in the theme. The track is the rounded art stretched (a few
--- pixels tall, so its corners shrink with it; no slicing needed at this size).
+-- The game's own slider: the grooved track and the silver handle.
 function UI.SkinSlider(slider, thickness, vertical)
   if type(slider) ~= "table" then return slider end
+  if not vertical and canBackdrop(slider) then
+    slider:SetHeight(17)
+    slider:SetBackdrop({ bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+      edgeFile = "Interface\\Buttons\\UI-SliderBar-Border", tile = true, tileSize = 8, edgeSize = 8,
+      insets = { left = 3, right = 3, top = 6, bottom = 6 } })
+    local thumb = slider:GetThumbTexture()
+    if type(thumb) == "table" and thumb.SetSize then thumb:SetSize(32, 32) end
+    return slider
+  end
   local track = slider.skinTrack
   if type(track) ~= "table" then
     track = slider:CreateTexture(nil, "BACKGROUND")
@@ -123,19 +165,69 @@ function UI.SkinCheck(box)
   return box
 end
 
--- A rounded hover wash for custom menu rows and choice buttons.
-function UI.RoundHighlight(frame, color)
+-- The soft glow the game's drop-down menus and lists put on the row under the mouse.
+function UI.RowHighlight(frame)
   if type(frame) ~= "table" then return end
-  local c = color or { 1, 1, 1, 0.10 }
   local tex = frame:CreateTexture(nil, "HIGHLIGHT")
-  tex:SetTexture(UI.MEDIA.rounded)
-  if type(tex.SetTextureSliceMargins) == "function" and type(Enum) == "table" and Enum.UITextureSliceMode then
-    pcall(tex.SetTextureSliceMargins, tex, 5, 5, 5, 5)
-    pcall(tex.SetTextureSliceMode, tex, Enum.UITextureSliceMode.Stretched)
-  end
-  tex:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+  tex:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+  tex:SetBlendMode("ADD")
   tex:SetAllPoints()
   return tex
+end
+
+-- The game's drop-down box on a plain button: the framed field and the round gold arrow at its right end.
+function UI.DropdownArt(button)
+  local file = "Interface\\Glues\\CharacterCreate\\CharacterCreate-LabelFrame"
+  -- The field sits in the middle of 64 px tall art with 16 px of nothing at either end.
+  local left = button:CreateTexture(nil, "BACKGROUND")
+  left:SetTexture(file)
+  left:SetTexCoord(0, 0.1953125, 0, 1)
+  left:SetSize(25, 64)
+  left:SetPoint("LEFT", -16, -2)
+  local right = button:CreateTexture(nil, "BACKGROUND")
+  right:SetTexture(file)
+  right:SetTexCoord(0.8046875, 1, 0, 1)
+  right:SetSize(25, 64)
+  right:SetPoint("RIGHT", 16, -2)
+  local middle = button:CreateTexture(nil, "BACKGROUND")
+  middle:SetTexture(file)
+  middle:SetTexCoord(0.1953125, 0.8046875, 0, 1)
+  middle:SetHeight(64)
+  middle:SetPoint("LEFT", left, "RIGHT")
+  middle:SetPoint("RIGHT", right, "LEFT")
+
+  local arrow = button:CreateTexture(nil, "OVERLAY")
+  arrow:SetSize(24, 24)
+  arrow:SetPoint("RIGHT", 0, 0)
+  arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+  local glow = button:CreateTexture(nil, "HIGHLIGHT")
+  glow:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
+  glow:SetBlendMode("ADD")
+  glow:SetAllPoints(arrow)
+  button:HookScript("OnMouseDown", function() arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Down") end)
+  button:HookScript("OnMouseUp", function() arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up") end)
+  button.arrow = arrow
+  return arrow
+end
+
+-- The game's text field, in three pieces.
+function UI.InputArt(box)
+  local file = "Interface\\Common\\Common-Input-Border"
+  local function piece(l, r)
+    local tex = box:CreateTexture(nil, "BACKGROUND")
+    tex:SetTexture(file)
+    tex:SetTexCoord(l, r, 0, 0.625)
+    return tex
+  end
+  local left, middle, right = piece(0, 0.0625), piece(0.0625, 0.9375), piece(0.9375, 1)
+  left:SetWidth(8)
+  left:SetPoint("TOPLEFT")
+  left:SetPoint("BOTTOMLEFT")
+  right:SetWidth(8)
+  right:SetPoint("TOPRIGHT")
+  right:SetPoint("BOTTOMRIGHT")
+  middle:SetPoint("TOPLEFT", left, "TOPRIGHT")
+  middle:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
 end
 
 -- A rounded 1px or 2px outline on an existing frame (palette swatches, gamepad focus).
@@ -153,11 +245,11 @@ function UI.RoundBorder(frame, color, layer, thick)
   return tex
 end
 
--- One single-line text input style across every tab: dark tooltip backdrop, small highlight font.
+-- One single-line text input style across every tab: the game's text field, small highlight font.
 function UI.EditBox(parent, width, height)
-  local box = CreateFrame("EditBox", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  local box = CreateFrame("EditBox", nil, parent)
   box:SetSize(width or 160, height or 22)
-  UI.Backdrop(box, 0.13)
+  UI.InputArt(box)
   box:SetFontObject("GameFontHighlightSmall")
   box:SetTextInsets(6, 6, 0, 0)
   box:SetAutoFocus(false)
@@ -227,20 +319,17 @@ function UI.TabSummary(parent, text, rightAnchor)
   return note
 end
 
--- A drop-down button matching BIT.Looks.Rows.Choice: left-aligned highlight text and right-aligned gold "v".
+-- A drop-down button matching BIT.Looks.Rows.Choice.
 function UI.DropdownButton(parent, width, onClick)
-  local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  button:SetSize(width or 200, 22)
-  UI.SkinButton(button)
+  local button = CreateFrame("Button", nil, parent)
+  button:SetSize(width or 200, 24)
+  UI.DropdownArt(button)
   local label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   label:SetPoint("LEFT", 8, 0)
-  label:SetPoint("RIGHT", -20, 0)
+  label:SetPoint("RIGHT", -26, 0)
   label:SetJustifyH("LEFT")
   label:SetWordWrap(false)
-  local arrow = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  arrow:SetPoint("RIGHT", -8, 0)
-  arrow:SetText("v")
-  button.label, button.arrow = label, arrow
+  button.label = label
   function button:SetLabel(text) label:SetText(text or "") end
   if onClick then button:SetScript("OnClick", onClick) end
   return button
@@ -386,10 +475,10 @@ function UI.Confirm(title, message, acceptLabel, onAccept)
     box:SetFrameLevel(105)
     box:EnableMouse(true)
     box:SetClampedToScreen(true)
-    UI.Backdrop(box, 0.06, 0.98, true)
+    UI.DialogBackdrop(box)
 
     local heading = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", 18, -18)
     heading:SetPoint("RIGHT", -16, 0)
     heading:SetJustifyH("LEFT")
     heading:SetTextColor(UI.COLOR.heading[1], UI.COLOR.heading[2], UI.COLOR.heading[3])
@@ -398,12 +487,12 @@ function UI.Confirm(title, message, acceptLabel, onAccept)
     local d = UI.COLOR.divider
     rule:SetColorTexture(d[1], d[2], d[3], d[4])
     rule:SetHeight(1)
-    rule:SetPoint("TOPLEFT", 12, -34)
-    rule:SetPoint("TOPRIGHT", -12, -34)
+    rule:SetPoint("TOPLEFT", 14, -37)
+    rule:SetPoint("TOPRIGHT", -14, -37)
 
     local body = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    body:SetPoint("TOPLEFT", 16, -44)
-    body:SetWidth(348)
+    body:SetPoint("TOPLEFT", 18, -46)
+    body:SetWidth(344)
     body:SetJustifyH("LEFT")
     body:SetWordWrap(true)
 
@@ -415,7 +504,7 @@ function UI.Confirm(title, message, acceptLabel, onAccept)
     catcher:SetScript("OnClick", dismiss)
 
     local cancelBtn = UI.FitButton(box, CANCEL or BIT.L("Cancel"), 92, dismiss)
-    cancelBtn:SetPoint("BOTTOMRIGHT", -14, 14)
+    cancelBtn:SetPoint("BOTTOMRIGHT", -18, 18)
 
     local acceptBtn = UI.FitButton(box, OKAY or BIT.L("Confirm"), 100, function()
       local fn = box.pendingAccept
@@ -447,24 +536,16 @@ function UI.Confirm(title, message, acceptLabel, onAccept)
   local w = fs and type(fs.GetStringWidth) == "function" and fs:GetStringWidth() or 0
   dlg.acceptBtn:SetWidth(math.max(96, (type(w) == "number" and math.ceil(w) or 0) + 22))
   local bodyH = type(dlg.body.GetStringHeight) == "function" and dlg.body:GetStringHeight() or 36
-  dlg.box:SetHeight(math.max(126, 44 + (type(bodyH) == "number" and math.ceil(bodyH) or 36) + 52))
+  dlg.box:SetHeight(math.max(132, 46 + (type(bodyH) == "number" and math.ceil(bodyH) or 36) + 56))
   dlg.box.pendingAccept = onAccept
   dlg.catcher:Show()
   dlg.box:Show()
   return dlg.box
 end
 
--- Native WoW dialog chrome (ButtonFrameTemplate, no portrait/inset) with BackdropTemplate fallback.
+-- A plain window of the addon. Returns it, true (its title bar needs no room of its own below 32 px) and the close button.
 function UI.NativeWindow(name, title, width, height)
-  local okTpl, frame = pcall(CreateFrame, "Frame", name, UIParent, "ButtonFrameTemplate")
-  local nativeChrome = okTpl and type(frame) == "table"
-  if not nativeChrome then
-    frame = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    UI.Backdrop(frame, 0.06, 0.97)
-  else
-    if type(ButtonFrameTemplate_HidePortrait) == "function" then ButtonFrameTemplate_HidePortrait(frame) end
-    if type(frame.Inset) == "table" then frame.Inset:Hide() end
-  end
+  local frame, close = UI.ClassicWindow(name, title)
   frame:Hide()
   frame:SetSize(width, height)
   frame:SetFrameStrata("DIALOG")
@@ -475,24 +556,9 @@ function UI.NativeWindow(name, title, width, height)
   frame:RegisterForDrag("LeftButton")
   frame:SetScript("OnDragStart", frame.StartMoving)
   frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-  local close = frame.CloseButton
-  if nativeChrome and (type(frame.SetTitle) == "function" or type(frame.TitleText) == "table") then
-    if type(frame.SetTitle) == "function" then frame:SetTitle(title) else frame.TitleText:SetText(title) end
-  else
-    local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    heading:SetPoint("TOPLEFT", 16, -16)
-    heading:SetText(title)
-    heading:SetTextColor(UI.COLOR.heading[1], UI.COLOR.heading[2], UI.COLOR.heading[3])
-    frame.titleText = heading
-    if type(close) ~= "table" then
-      close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-      close:SetPoint("TOPRIGHT", -6, -10)
-      frame.CloseButton = close
-    end
-  end
   -- UIPanelCloseButton's template OnClick goes through HideUIPanel, which does nothing in combat.
-  if type(close) == "table" then close:SetScript("OnClick", function() frame:Hide() end) end
-  return frame, nativeChrome, close
+  close:SetScript("OnClick", function() frame:Hide() end)
+  return frame, true, close
 end
 
 -- Native list rows participate in SettingsPanel's gamepad focus; canvas controls do not.
@@ -611,15 +677,16 @@ end
 -- A vertically scrolling column. The holder is what a tab shows and hides; the rows go in
 -- holder.content, and holder:Fit(height) sets how tall they are. The slider and the wheel move
 -- the same offset, and the slider hides while everything fits.
--- opts.thin: sleek 6px scrollbar for docked side panels.
+-- opts.thin: a narrow scroll bar without arrows for docked side panels.
 function UI.ScrollColumn(parent, opts)
   opts = opts or {}
   local thin = opts.thin == true
-  local sbWidth = thin and 8 or SCROLL_BAR_WIDTH
+  local sbWidth = thin and 10 or SCROLL_BAR_WIDTH
+  local arrowH = thin and 0 or 16
   local holder = CreateFrame("Frame", nil, parent)
   local scroll = CreateFrame("ScrollFrame", nil, holder)
   scroll:SetPoint("TOPLEFT", 0, 0)
-  scroll:SetPoint("BOTTOMRIGHT", thin and -2 or (-sbWidth + 2), 0)
+  scroll:SetPoint("BOTTOMRIGHT", thin and -2 or (-sbWidth - 2), 0)
   scroll:EnableMouseWheel(true)
   local content = CreateFrame("Frame", nil, scroll)
   content:SetSize(1, 1)
@@ -627,21 +694,19 @@ function UI.ScrollColumn(parent, opts)
 
   local bar = CreateFrame("Slider", nil, holder)
   bar:SetOrientation("VERTICAL")
-  bar:SetWidth(thin and 6 or 12)
-  bar:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
-  bar:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+  bar:SetWidth(sbWidth)
+  bar:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, -arrowH)
+  bar:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, arrowH)
   bar:SetMinMaxValues(0, 1)
   bar:SetValue(1)
-  if thin then
-    bar:SetThumbTexture(BIT.WHITE or "Interface\\Buttons\\WHITE8X8")
-    local thumb = type(bar.GetThumbTexture) == "function" and bar:GetThumbTexture() or nil
-    if type(thumb) == "table" then
-      if thumb.SetSize then thumb:SetSize(4, 34) end
-      if thumb.SetVertexColor then thumb:SetVertexColor(0.55, 0.60, 0.68, 0.72) end
-    end
-  else
-    bar:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Vertical")
-    UI.SkinSlider(bar, 6, true)
+  local groove = bar:CreateTexture(nil, "BACKGROUND")
+  groove:SetAllPoints()
+  groove:SetColorTexture(0, 0, 0, 0.4)
+  bar:SetThumbTexture("Interface\\Buttons\\UI-ScrollBar-Knob")
+  local knob = type(bar.GetThumbTexture) == "function" and bar:GetThumbTexture() or nil
+  if type(knob) == "table" then
+    if knob.SetSize then knob:SetSize(thin and 12 or 18, thin and 18 or 24) end
+    if knob.SetTexCoord then knob:SetTexCoord(0.20, 0.80, 0.125, 0.875) end
   end
 
   local function offset()
@@ -657,7 +722,7 @@ function UI.ScrollColumn(parent, opts)
     bar:SetMinMaxValues(0, math.max(max, 0.001))
     bar:SetShown(max > 0)
     if thin then
-      scroll:SetPoint("BOTTOMRIGHT", max > 0 and -8 or 0, 0)
+      scroll:SetPoint("BOTTOMRIGHT", max > 0 and -11 or 0, 0)
     end
     if offset() > max then scroll:SetVerticalScroll(max) end
     bar:SetValue(max - math.min(offset(), max))
@@ -667,10 +732,28 @@ function UI.ScrollColumn(parent, opts)
     local w = type(scroll.GetWidth) == "function" and scroll:GetWidth() or 0
     if type(w) == "number" and w > 0 then content:SetWidth(w) end
   end
-  scroll:SetScript("OnMouseWheel", function(_, delta)
-    scroll:SetVerticalScroll(math.min(math.max(offset() - (delta or 0) * 24, 0), maxScroll()))
+  local function move(px)
+    scroll:SetVerticalScroll(math.min(math.max(offset() + px, 0), maxScroll()))
     sync()
-  end)
+  end
+  scroll:SetScript("OnMouseWheel", function(_, delta) move(-(delta or 0) * 24) end)
+  if not thin then
+    for _, dir in ipairs({ "Up", "Down" }) do
+      local arrow = CreateFrame("Button", nil, bar)
+      arrow.gamepadSkip = true
+      arrow:SetSize(18, 16)
+      if dir == "Up" then arrow:SetPoint("BOTTOM", bar, "TOP") else arrow:SetPoint("TOP", bar, "BOTTOM") end
+      local art = "Interface\\Buttons\\UI-ScrollBar-Scroll" .. dir .. "Button-"
+      arrow:SetNormalTexture(art .. "Up")
+      arrow:SetPushedTexture(art .. "Down")
+      arrow:SetHighlightTexture(art .. "Highlight", "ADD")
+      for _, get in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture" }) do
+        local tex = type(arrow[get]) == "function" and arrow[get](arrow) or nil
+        if type(tex) == "table" and tex.SetTexCoord then tex:SetTexCoord(0.20, 0.80, 0.25, 0.75) end
+      end
+      arrow:SetScript("OnClick", function() move(dir == "Up" and -60 or 60) end)
+    end
+  end
   scroll:SetScript("OnSizeChanged", function(_, width)
     if type(width) == "number" and width > 0 then content:SetWidth(width) else fitWidth() end
     sync()
@@ -835,26 +918,21 @@ function UI.StripEscapes(text)
   return BIT.Trim and BIT.Trim(s) or (s:match("^%s*(.-)%s*$") or "")
 end
 
--- Clean flat panel with 1px hairline border (avoids thick nested UI-Tooltip-Border frames).
+-- A box of the settings: dark, in the game's thin tooltip border.
 function UI.HairlineCard(parent, opts)
   opts = opts or {}
-  local F = UI.FLAT
-  local bg = opts.bg or F.cardBg
-  local edge = opts.border or F.border
-  local alpha = opts.alpha or bg[4] or 0.96
+  local bg, edge = opts.bg or UI.SURFACE.cardBg, opts.border or UI.SURFACE.border
   local card = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
   if type(card.SetBackdrop) == "function" then
-    local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-    card:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = opts.edgeSize or 1 })
-    card:SetBackdropColor(bg[1], bg[2], bg[3], alpha)
+    card:SetBackdrop({ bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
+      edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 14,
+      insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+    card:SetBackdropColor(bg[1], bg[2], bg[3], opts.alpha or bg[4] or 0.5)
     card:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
-  else
-    UI.Backdrop(card, 0.08, alpha)
   end
   return card
 end
 
--- Declarative settings card: sleek flat slate surface with crisp 1px hairline edge.
 function UI.Card(parent, alpha, opts)
   local o = opts and BIT.DeepCopy(opts) or {}
   if alpha ~= nil and o.alpha == nil then o.alpha = alpha end
@@ -881,148 +959,73 @@ function UI.StatusDot(parent, size)
   return tex
 end
 
--- Crisp Blizzard expand/collapse triangle arrow (rotates smoothly between collapsed and open).
+-- The plus and minus of the game's lists.
 function UI.Chevron(parent, size)
-  local sz = size or 12
   local tex = parent:CreateTexture(nil, "OVERLAY")
-  tex:SetSize(sz, sz)
-  tex:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+  tex:SetSize(size or 14, size or 14)
   function tex:SetExpanded(open)
-    if type(self.SetRotation) == "function" then
-      self:SetRotation(open and (-math.pi / 2) or 0)
-    end
-    if open then
-      self:SetVertexColor(1, 0.82, 0.23, 1)
-    else
-      self:SetVertexColor(0.68, 0.72, 0.80, 0.95)
-    end
+    self:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
   end
   tex:SetExpanded(true)
   return tex
 end
 
--- Flat modern button matching the redesigned Settings UI shell (subtle | active | ghost | danger | primary).
+-- The settings' button: the game's red one, or with opts.caret its drop-down box. :SetKind("active") keeps it lit.
 function UI.FlatButton(parent, text, width, onClick, opts)
   opts = opts or {}
-  local F = UI.FLAT
-  local btn = CreateFrame("Button", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  local caret = opts.caret == true
+  local btn = CreateFrame("Button", nil, parent, not caret and "UIPanelButtonTemplate" or nil)
   btn:SetSize(width or 92, opts.height or 22)
-  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-  if type(btn.SetBackdrop) == "function" then
-    btn:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
+  local label
+  if caret then
+    UI.DropdownArt(btn)
+    label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", 8, 0)
+    label:SetPoint("RIGHT", -26, 0)
+    label:SetJustifyH("LEFT")
+    label:SetWordWrap(false)
+    label:SetText(text or "")
+    function btn:SetText(t) label:SetText(t or "") end
+    function btn:GetText() return label:GetText() or "" end
+    function btn:GetFontString() return label end
+  else
+    btn:SetNormalFontObject("GameFontNormalSmall")
+    btn:SetHighlightFontObject("GameFontHighlightSmall")
+    btn:SetDisabledFontObject("GameFontDisableSmall")
+    btn:SetText(text or "")
+    label = type(btn.GetFontString) == "function" and btn:GetFontString() or nil
   end
-  local label = btn:CreateFontString(nil, "OVERLAY", opts.font or "GameFontHighlightSmall")
-  label:SetPoint("LEFT", opts.padLeft or 8, 0)
-  label:SetPoint("RIGHT", opts.caret and -18 or -(opts.padRight or 8), 0)
-  label:SetJustifyH(opts.caret and "LEFT" or "CENTER")
-  label:SetWordWrap(false)
-  label:SetText(text or "")
   btn.label = label
-  if opts.caret then
-    local arrow = btn:CreateTexture(nil, "OVERLAY")
-    arrow:SetSize(9, 9)
-    arrow:SetPoint("RIGHT", -6, 0)
-    arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
-    if type(arrow.SetRotation) == "function" then arrow:SetRotation(-math.pi / 2) end
-    arrow:SetVertexColor(1, 0.82, 0.23, 0.92)
-    btn.arrow = arrow
-  end
-  local curKind = opts.kind or "subtle"
-  local function applyTone(kind, hover)
-    local bg, edge, txt
-    if kind == "active" then
-      bg, edge, txt = F.activeBg, F.activeEdge, F.activeText
-    elseif kind == "danger" then
-      bg, edge, txt = F.dangerBg, F.dangerEdge, F.dangerText
-    elseif kind == "primary" then
-      bg, edge, txt = F.primaryBg, F.primaryEdge, F.primaryText
-    elseif kind == "ghost" then
-      bg = hover and { 1, 1, 1, 0.08 } or { 1, 1, 1, 0.04 }
-      edge = F.border
-      txt = hover and { 1, 1, 1, 1 } or { 0.78, 0.81, 0.87, 1 }
-    else
-      bg = hover and F.btnHover or F.btnBg
-      edge = hover and { 0.38, 0.42, 0.50, 1 } or F.btnEdge
-      txt = hover and { 1, 1, 1, 1 } or F.btnText
-    end
-    if type(btn.SetBackdropColor) == "function" then
-      local boost = (hover and kind ~= "ghost" and kind ~= "subtle") and 0.05 or 0
-      btn:SetBackdropColor(math.min(1, bg[1] + boost), math.min(1, bg[2] + boost), math.min(1, bg[3] + boost), bg[4] or 1)
-      btn:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
-    end
-    label:SetTextColor(txt[1], txt[2], txt[3], txt[4] or 1)
-  end
+  function btn:SetLabel(t) self:SetText(t or "") end
   function btn:SetKind(kind)
-    curKind = kind or "subtle"
-    applyTone(curKind, false)
+    if caret then return end
+    local on = kind == "active"
+    self:SetNormalFontObject(on and "GameFontHighlightSmall" or "GameFontNormalSmall")
+    if on and self.LockHighlight then self:LockHighlight()
+    elseif not on and self.UnlockHighlight then self:UnlockHighlight() end
   end
-  function btn:SetText(t) label:SetText(t or "") end
-  function btn:SetLabel(t) label:SetText(t or "") end
-  function btn:GetText() return label:GetText() or "" end
-  function btn:GetFontString() return label end
   function btn:Fit(minW, maxW)
-    local tw = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth() or 0
-    local pad = (opts.padLeft or 8) + (opts.caret and 22 or (opts.padRight or 8)) + 4
-    local w = math.max(minW or 54, (type(tw) == "number" and math.ceil(tw) or 0) + pad)
+    local fs = self:GetFontString()
+    local tw = fs and (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()) or 0
+    local w = math.max(minW or 54, (type(tw) == "number" and math.ceil(tw) or 0) + (caret and 38 or 24))
     if maxW and w > maxW then w = maxW end
     self:SetWidth(w)
     return self
   end
-  btn:SetScript("OnEnter", function() applyTone(curKind, true) end)
-  btn:SetScript("OnLeave", function() applyTone(curKind, false) end)
   if onClick then btn:SetScript("OnClick", onClick) end
-  applyTone(curKind, false)
+  btn:SetKind(opts.kind)
   return btn
 end
 
--- Compact pill toggle switch (34x18) for sticky headers and the Overview Module Matrix.
+-- An on/off switch without a label of its own (page headers, the Overview's module list): the game's check box.
 function UI.TogglePill(parent, onClick)
-  local F = UI.FLAT
-  local pill = CreateFrame("CheckButton", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-  pill:SetSize(34, 18)
-  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-  if type(pill.SetBackdrop) == "function" then
-    pill:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-  end
-  local knob = pill:CreateTexture(nil, "OVERLAY")
-  knob:SetSize(12, 12)
-  knob:SetTexture(UI.MEDIA.rounded)
-  pill.knob = knob
-  local function paint(on)
-    knob:ClearAllPoints()
-    if on then
-      if type(pill.SetBackdropColor) == "function" then
-        pill:SetBackdropColor(F.greenOn[1] * 0.42, F.greenOn[2] * 0.42, F.greenOn[3] * 0.42, 0.72)
-        pill:SetBackdropBorderColor(F.greenOn[1], F.greenOn[2], F.greenOn[3], 0.92)
-      end
-      knob:SetPoint("RIGHT", pill, "RIGHT", -3, 0)
-      knob:SetVertexColor(F.greenKnob[1], F.greenKnob[2], F.greenKnob[3], 1)
-    else
-      if type(pill.SetBackdropColor) == "function" then
-        pill:SetBackdropColor(0.12, 0.14, 0.18, 0.95)
-        pill:SetBackdropBorderColor(0.28, 0.32, 0.39, 1)
-      end
-      knob:SetPoint("LEFT", pill, "LEFT", 3, 0)
-      knob:SetVertexColor(0.55, 0.60, 0.68, 0.95)
-    end
-  end
-  local origSetChecked = pill.SetChecked
-  function pill:SetChecked(v)
-    local on = v and true or false
-    self._pillOn = on
-    if type(origSetChecked) == "function" then pcall(origSetChecked, self, on) end
-    paint(on)
-  end
-  function pill:GetChecked()
-    return self._pillOn == true
-  end
-  pill:SetScript("OnClick", function(self)
-    local nextOn = not self._pillOn
-    self:SetChecked(nextOn)
-    if type(onClick) == "function" then onClick(self, nextOn) end
+  local box = CreateFrame("CheckButton", nil, parent)
+  box:SetSize(24, 24)
+  UI.SkinCheck(box)
+  box:SetScript("OnClick", function(self)
+    if type(onClick) == "function" then onClick(self, self:GetChecked() and true or false) end
   end)
-  paint(false)
-  return pill
+  return box
 end
 
 -- Brief gold highlight border on a target row/card after jumping from Search Results.
@@ -1074,19 +1077,13 @@ function UI.FlashHighlight(target, duration)
   flashFrame:Show()
 end
 
--- Global search input with Blizzard magnifying-glass icon, Ctrl+F keycap hint, clear button & debounce.
+-- Global search input with Blizzard magnifying-glass icon, Ctrl+F hint, clear button & debounce.
 function UI.SearchBox(parent, width, opts)
   opts = opts or {}
-  local F = UI.FLAT
   local debounce = tonumber(opts.debounce) or 0.12
-  local box = CreateFrame("EditBox", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-  box:SetSize(width or 320, opts.height or 26)
-  local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
-  if type(box.SetBackdrop) == "function" then
-    box:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-    box:SetBackdropColor(F.inputBg[1], F.inputBg[2], F.inputBg[3], 0.98)
-    box:SetBackdropBorderColor(0.204, 0.239, 0.306, 1)
-  end
+  local box = CreateFrame("EditBox", nil, parent)
+  box:SetSize(width or 320, opts.height or 22)
+  UI.InputArt(box)
   box:SetFontObject("GameFontHighlightSmall")
   box:SetTextInsets(24, 52, 0, 0)
   box:SetAutoFocus(false)
@@ -1096,7 +1093,7 @@ function UI.SearchBox(parent, width, opts)
   glyph:SetSize(13, 13)
   glyph:SetPoint("LEFT", box, "LEFT", 7, 0)
   glyph:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
-  glyph:SetVertexColor(1, 0.82, 0.23, 0.9)
+  glyph:SetVertexColor(0.6, 0.6, 0.6, 1)
 
   local placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   placeholder:SetPoint("LEFT", box, "LEFT", 24, 0)
@@ -1105,14 +1102,9 @@ function UI.SearchBox(parent, width, opts)
   placeholder:SetWordWrap(false)
   placeholder:SetText(BIT.L(opts.placeholder or "Search all settings..."))
 
-  local keycap = CreateFrame("Frame", nil, box, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  local keycap = CreateFrame("Frame", nil, box)
   keycap:SetSize(40, 16)
   keycap:SetPoint("RIGHT", box, "RIGHT", -6, 0)
-  if type(keycap.SetBackdrop) == "function" then
-    keycap:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
-    keycap:SetBackdropColor(0.11, 0.13, 0.17, 1)
-    keycap:SetBackdropBorderColor(0.24, 0.28, 0.35, 1)
-  end
   keycap.text = keycap:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   keycap.text:SetPoint("CENTER", 0, 0)
   keycap.text:SetText("Ctrl+F")
@@ -1124,8 +1116,7 @@ function UI.SearchBox(parent, width, opts)
   clearBtn.icon:SetSize(14, 14)
   clearBtn.icon:SetPoint("CENTER", 0, 0)
   clearBtn.icon:SetTexture("Interface\\Buttons\\UI-StopButton")
-  clearBtn.icon:SetVertexColor(0.75, 0.78, 0.84, 0.9)
-  UI.RoundHighlight(clearBtn, { 1, 1, 1, 0.14 })
+  clearBtn.icon:SetVertexColor(0.8, 0.8, 0.8, 0.9)
   clearBtn:Hide()
 
   local pending = nil
@@ -1140,13 +1131,6 @@ function UI.SearchBox(parent, width, opts)
     clearBtn:SetShown(not empty)
     keycap:SetShown(empty and not focused)
     box:SetTextInsets(24, empty and 52 or 26, 0, 0)
-    if type(box.SetBackdropBorderColor) == "function" then
-      if focused or not empty then
-        box:SetBackdropBorderColor(F.borderFocus[1], F.borderFocus[2], F.borderFocus[3], 1)
-      else
-        box:SetBackdropBorderColor(0.204, 0.239, 0.306, 1)
-      end
-    end
   end
 
   local function emitNow()

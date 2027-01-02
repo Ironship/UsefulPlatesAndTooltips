@@ -98,4 +98,13 @@ BIT.RegisterLocale("ruRU", {
   -- команда /rding
   ["|cff66ccffResourceDing:|r enabled"] = "|cff66ccffResourceDing:|r включён",
   ["|cff66ccffResourceDing:|r disabled"] = "|cff66ccffResourceDing:|r выключен",
+  ["Plays the selected finisher sound once."] = "Один раз проигрывает выбранный звук завершающего приёма.",
+  ["Audio cue played when your finisher resource fills or a Soul Shard arrives."] = "Звук, когда ресурс для завершающего приёма полон или получен осколок души.",
+  ["Plays the selected sound immediately."] = "Сразу проигрывает выбранный звук.",
+  ["Your class resource as circles below the target's health bar. On Retail, warlocks use these when shard diamonds are off; on Forever, warlock Soul Shards are bag items and use the Soul Shards section."] = "Ресурс класса кружками под полосой здоровья цели. В Retail чернокнижники видят их, когда ромбы осколков выключены; в Forever осколки души - предметы, для них есть свой раздел.",
+  ["Pops and sparks on each new combo point, celebratory surge at full points, and levitating shimmering crystals on warlock Soul Shards."] = "Хлопок и искры на каждом новом очке серии, вспышка при полном наборе и парящие кристаллы у осколков души.",
+  ["How high the diamonds sit above the target's health bar. Positive is up, negative is under the bar; they move independently of the dots."] = "Высота ромбов над полосой здоровья цели. Плюс - выше, минус - под полосой; от кружков не зависит.",
+  ["Saved per class so Warlocks, Healers and Mages can each keep their own drinking cue."] = "Хранится для каждого класса: у чернокнижников, лекарей и магов свой сигнал о питье.",
+  ["Audio cue played when mana reaches the threshold."] = "Звук, когда мана достигает порога.",
+  ["Override combo dot colors and opacity for ResourceDing without changing global settings. Shard gems keep their purple art style; overflow text uses the client's small font."] = "Цвета и непрозрачность кружков только для этого модуля. Камни осколков остаются фиолетовыми; текст избытка - мелким шрифтом клиента.",
 })

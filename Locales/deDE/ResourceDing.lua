@@ -98,4 +98,13 @@ BIT.RegisterLocale("deDE", {
   -- the /rding command
   ["|cff66ccffResourceDing:|r enabled"] = "|cff66ccffResourceDing:|r aktiviert",
   ["|cff66ccffResourceDing:|r disabled"] = "|cff66ccffResourceDing:|r deaktiviert",
+  ["Plays the selected finisher sound once."] = "Spielt den gewählten Finisher-Ton einmal ab.",
+  ["Audio cue played when your finisher resource fills or a Soul Shard arrives."] = "Ton, wenn deine Finisher-Ressource voll ist oder ein Seelensplitter eintrifft.",
+  ["Plays the selected sound immediately."] = "Spielt den gewählten Ton sofort ab.",
+  ["Your class resource as circles below the target's health bar. On Retail, warlocks use these when shard diamonds are off; on Forever, warlock Soul Shards are bag items and use the Soul Shards section."] = "Deine Klassenressource als Kreise unter der Gesundheitsleiste des Ziels. Auf Retail nutzen Hexenmeister sie, wenn die Splitter-Rauten aus sind; auf Forever sind Seelensplitter Gegenstände und haben einen eigenen Abschnitt.",
+  ["Pops and sparks on each new combo point, celebratory surge at full points, and levitating shimmering crystals on warlock Soul Shards."] = "Aufploppen und Funken bei jedem neuen Combopunkt, ein Feuerwerk bei vollen Punkten und schwebende, schimmernde Kristalle bei Seelensplittern.",
+  ["How high the diamonds sit above the target's health bar. Positive is up, negative is under the bar; they move independently of the dots."] = "Wie hoch die Rauten über der Gesundheitsleiste des Ziels sitzen. Positiv ist oben, negativ unter der Leiste; sie bewegen sich unabhängig von den Punkten.",
+  ["Saved per class so Warlocks, Healers and Mages can each keep their own drinking cue."] = "Je Klasse gespeichert, damit Hexenmeister, Heiler und Magier ihren eigenen Hinweis zum Trinken behalten.",
+  ["Audio cue played when mana reaches the threshold."] = "Ton, wenn das Mana die Schwelle erreicht.",
+  ["Override combo dot colors and opacity for ResourceDing without changing global settings. Shard gems keep their purple art style; overflow text uses the client's small font."] = "Farben und Deckkraft der Combopunkte nur für dieses Modul ändern. Splitter behalten ihren violetten Stil; der Überlauftext nutzt die kleine Schrift des Clients.",
 })

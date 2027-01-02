@@ -471,7 +471,8 @@ local function applyStyle(w, db)
     end
 end
 
-local function disablePlateFX(w)
+local function disablePlateFX(w, keepLiquid)
+    if not keepLiquid and BIT.LiquidFX then BIT.LiquidFX.Drop(w) end
     if w.particlesFx then
         if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
     end
@@ -487,8 +488,46 @@ local function currentTargetPlate()
     return (ok and not isSecret(plate) and type(plate) == "table") and plate or nil
 end
 
+-- One liquid per DoT over the plate's segments, or one over the whole marker. bar: the focus frame's health bar, for
+-- its shape and room for particles; a nameplate's liquid stays inside its bar and gives way when many are up.
+-- True when it drew them.
+local liquidOpts = {}
+function ns.syncPlateLiquid(w, entries, total, db, active, bar)
+    local LiquidFX = BIT.LiquidFX
+    if not LiquidFX then return false end
+    if not active or not entries or #entries == 0 or not total or total <= 0 or not LiquidFX.On() then
+        LiquidFX.Drop(w)
+        return false
+    end
+    local o = liquidOpts
+    o.parent, o.layer, o.size, o.maskBar = w.clip, w.clip, w.marker, bar
+    o.front, o.alpha = w.reverse and "LEFT" or "RIGHT", (db.plateFillOpacity or 85) / 100
+    o.spill, o.low = bar and 14 or 0, bar == nil and not w.liquidFirst
+    local mode = db.plateDotColors
+    local single = mode == "single"
+    local count = single and 1 or math.min(#entries, MAX_SEGMENTS)
+    local top = bar and 2 or 7 -- levels free between the fill and the cue layer
+    local rgb
+    if single then
+        local r, g, b = ns.colorOf(db.plateFillColor, db.plateFillOpacity)
+        rgb = { r, g, b }
+    end
+    for i = 1, count do
+        local segment, entry = w.segments[i], entries[i]
+        o.span = single and w.span or segment.texture
+        o.mute = single and w.fill or segment.texture
+        o.tuck = i > 1
+        o.level = math.max(1, top + 1 - i)
+        o.school, o.theme = entry.school, ns._liquidTheme(entry, mode, rgb, bar ~= nil)
+        if LiquidFX.Sync(w, i, o) then segment.divider:Hide() end
+    end
+    LiquidFX.Keep(w, count)
+    return LiquidFX.Has(w)
+end
+
 -- A DoT landed: moving fills speed up and particles, where they are switched on, burst.
 local function stirPlateFX(w)
+    if BIT.LiquidFX then BIT.LiquidFX.Splash(w, 0.6) end
     if w.scrollFx and w.scrollFx.enabled then
         w.scrollFx:AddEnergy(0.7)
     end
@@ -499,6 +538,7 @@ end
 
 function ns.flashPlate(w, r, g, b)
     if not BIT.BarFX or not w or not w.clip or not w.span then return end
+    if BIT.LiquidFX and BIT.LiquidFX.Has(w) then return stirPlateFX(w) end -- a flash only washes a liquid out
     local layer = w.cueLayer or w.clip
     if BIT.BarFX.CreateSpanPunch then
         if not w.punch then
@@ -547,12 +587,14 @@ local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit
         end
     end
     if not BIT.BarFX or not db then return end
-    local scrollPath = showMarker and w.clip and BIT.BarFX.AttachScroll
+    w.liquidFirst = isTarget
+    local liquid = ns.syncPlateLiquid(w, entries, total, db, showMarker)
+    local scrollPath = showMarker and not liquid and w.clip and BIT.BarFX.AttachScroll
         and not (BIT.GlobalReducedMotion and BIT.GlobalReducedMotion())
         and fxTexPath(db.plateFillTexture) or nil
     local wantPart = showMarker and db.particlesFx == true
     if not wantPart and not scrollPath then
-        disablePlateFX(w)
+        disablePlateFX(w, liquid)
         return
     end
     w.fxUnit = unit
@@ -571,16 +613,16 @@ local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit
         end
         if count >= MAX_ANIMATED_PLATES then
             if isTarget and victim then
-                disablePlateFX(victim)
+                disablePlateFX(victim, true) -- its liquid is not ours to take
             else
-                disablePlateFX(w)
+                disablePlateFX(w, liquid)
                 return
             end
         end
     end
     local span = w.span or w.marker:GetStatusBarTexture()
     if not span then
-        disablePlateFX(w)
+        disablePlateFX(w, liquid)
         return
     end
     local lead = entries and entries[1] or nil
@@ -632,6 +674,11 @@ local function syncPlateBarFX(w, entries, total, maxHealth, db, showMarker, unit
         w.particlesFx:SetHost(w.marker, nil, w.healthBar, visHost)
         w.particlesFx:SetAnchor(span, dir)
         w.particlesFx:SetStyle(styleKey, pr, pg, pb, 1)
+        if liquid then
+            w.particlesFx:SetDotIcons(entries, w.segments, db.plateDotColors == "single" and span or nil)
+        else
+            w.particlesFx:ClearIcons()
+        end
         w.particlesFx:SetEnabled(true)
     elseif w.particlesFx then
         if w.particlesFx.Stop then w.particlesFx:Stop() else w.particlesFx:SetEnabled(false) end
@@ -708,8 +755,10 @@ local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly,
     w.marker:SetValue(w.animShown)
     local moving = w.animShown ~= w.animTarget or (w.animHold or 0) > 0
     -- Aura-gated segments (RogueAuras.lua): where each DoT segment sits, and which of them its aura-gated twin draws.
+    -- A liquid draws them all itself: the game's own twin is a flat texture that would lie over it.
     local gateApi = ns.RogueNative
     local items = gateApi and gateApi.Covers and (w.gateItems or {}) or nil
+    local liquid = items ~= nil and not daylightTint and not iconOnly and db.showMarkers and ns._liquidOn()
     if items then
         w.gateItems = items
         for _, item in pairs(items) do item.damage = 0 end
@@ -742,7 +791,8 @@ local function drawPlateBody(w, entries, total, maxHealth, health, db, iconOnly,
                 segment.planName = entry.name
                 -- An estimate made while casting has no aura yet (the twin is shown by the game only once the
                 -- DoT lands): keep drawing it.
-                covered = not entry.provisional and gateApi.Covers(w.plate, entry.name, w.reverse)
+                covered = not liquid and not entry.provisional and gateApi.Covers(w.plate, entry.name, w.reverse)
+                if liquid then item.damage, segment.planName = 0, nil end
             else
                 segment.planName = nil
             end
@@ -1041,8 +1091,13 @@ end
 ns.plateHealthBar = findHealthBar
 ns.platePreview = function() return previewState and previewPlate or nil end
 
-local function fireCombatOnPlate(w, isCrit, key)
+local function fireCombatOnPlate(w, isCrit, key, school)
     if not w or w.hidden then return end
+    if BIT.LiquidFX and BIT.LiquidFX.Has(w) then
+        BIT.LiquidFX.Splash(w, isCrit and 0.6 or 0.25, isCrit, ns.db and ns.db.plateDotColors ~= "single" and school or nil)
+        if w.particlesFx and w.particlesFx.enabled then w.particlesFx:IconBurst(key, isCrit and 3 or 1) end
+        return
+    end
     if w.scrollFx and w.scrollFx.enabled then
         w.scrollFx:AddEnergy(isCrit and 0.9 or 0.6)
     end
@@ -1068,11 +1123,11 @@ function ns._onPlateCombatFX(isCrit, school)
         local plate = currentTargetPlate()
         if plate then w = widgetsByPlate[plate] end
     end
-    fireCombatOnPlate(w, isCrit, key)
+    fireCombatOnPlate(w, isCrit, key, school)
     if not (previewPlate and previewState) and BIT.Plate and type(BIT.Plate.TargetDisplayHost) == "function" then
         local fixedHost = BIT.Plate.TargetDisplayHost()
         local fw = fixedHost and widgetsByPlate[fixedHost] or nil
-        if fw and fw ~= w then fireCombatOnPlate(fw, isCrit, key) end
+        if fw and fw ~= w then fireCombatOnPlate(fw, isCrit, key, school) end
     end
 end
 
@@ -1188,8 +1243,9 @@ function ns.refreshPlateForKey(key)
     end
     if not (ok and not isSecret(plate) and type(plate) == "table" and not forbidden) then return end
     local plateUnit = ns._plateTokenFor and ns._plateTokenFor(unit) or unit
-    local okE, exists = plateUnit and pcall(UnitExists, plateUnit)
-    if not plateUnit or not plateUnit:match("^nameplate%d+$") or not (okE and not isSecret(exists) and exists) then return end
+    if not plateUnit or not plateUnit:match("^nameplate%d+$") then return end
+    local okE, exists = pcall(UnitExists, plateUnit)
+    if not okE or isSecret(exists) or not exists then return end
     pcall(updatePlate, plateUnit, plate, db)
     local okTE, targetExists = pcall(UnitExists, "target")
     if type(Platynator) == "table" and okTE and not isSecret(targetExists) and targetExists then
