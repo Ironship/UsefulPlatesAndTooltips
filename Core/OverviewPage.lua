@@ -21,6 +21,7 @@ local function profilePending()
   return BIT.Profiles and type(BIT.Profiles.PendingReload) == "function" and BIT.Profiles.PendingReload() or false
 end
 
+local FILL_DIR = "Interface\\AddOns\\UsefulPlatesAndTooltips\\Core\\Textures\\Fill\\"
 local PRESET_CARDS = {
   {
     id = "minimal",
@@ -28,6 +29,7 @@ local PRESET_CARDS = {
     tag = "Calm",
     desc = "Flat translucent fills, no pulses, subtle kill icons, low distraction.",
     overlay = { 0.63, 0.31, 0.90, 0.45 },
+    tex = nil,
     edge = nil,
   },
   {
@@ -35,7 +37,8 @@ local PRESET_CARDS = {
     label = "Classic",
     tag = "Crisp",
     desc = "Striped fills, dashed outlines, Blizzard-style bars and readable labels.",
-    overlay = { 0.63, 0.25, 0.94, 0.85 },
+    overlay = { 0.78, 0.30, 1.00, 0.90 },
+    tex = FILL_DIR .. "Fill_stripes_wide",
     edge = { 1.00, 0.82, 0.23, 0.95 },
   },
   {
@@ -43,8 +46,10 @@ local PRESET_CARDS = {
     label = "Juicy",
     tag = "Expressive",
     desc = "Animated FX fills, school particles, sparks and expressive kill cues.",
-    overlay = { 0.95, 0.45, 0.16, 0.92 },
-    edge = { 1.00, 0.68, 0.16, 1.00 },
+    overlay = { 1.00, 0.48, 0.16, 0.95 },
+    tex = FILL_DIR .. "Fill_fx_nebula",
+    edge = { 1.00, 0.74, 0.20, 1.00 },
+    glow = true,
   },
 }
 
@@ -130,7 +135,21 @@ local function buildQuickStyleCard(holder, innerW, ctx)
     ov:SetHeight(8)
     ov:SetPoint("RIGHT", hp, "RIGHT", 0, 0)
     ov:SetWidth(math.floor((cardW - 22) * 0.30))
-    ov:SetColorTexture(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
+    if spec.tex then
+      ov:SetTexture(spec.tex)
+      ov:SetVertexColor(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
+    else
+      ov:SetColorTexture(spec.overlay[1], spec.overlay[2], spec.overlay[3], spec.overlay[4])
+    end
+
+    if spec.glow then
+      local gl = pf:CreateTexture(nil, "OVERLAY", nil, 1)
+      gl:SetSize(22, 16)
+      gl:SetPoint("LEFT", ov, "LEFT", -11, 0)
+      gl:SetTexture("Interface\\AddOns\\UsefulPlatesAndTooltips\\Core\\Textures\\FX\\Glow")
+      gl:SetBlendMode("ADD")
+      gl:SetVertexColor(1.0, 0.65, 0.20, 0.72)
+    end
 
     if spec.edge then
       local ed = pf:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -213,11 +232,43 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
   local F = UI.FLAT
   local white = BIT.WHITE or "Interface\\Buttons\\WHITE8X8"
   local modNames = type(BIT.HubModuleOrder) == "function" and BIT.HubModuleOrder() or {}
-  local gapX, gapY = 10, 7
-  local tileH = 44
+  local gapX, gapY = 10, 5
+  local tileH = 36
   local cols = 2
   local tileW = math.max(160, math.floor((innerW - gapX) / cols))
   local tiles = {}
+
+  -- Compact top action bar inside matrix card so all 11 modules + actions fit with zero scrolling!
+  local btnEnableAll = UI.FlatButton(holder, BIT.L("Enable all"), 84, function()
+    if profilePending() then return end
+    for _, modName in ipairs(modNames) do
+      BIT.SetSwitchedOn(modName, true)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, true) end
+    end
+    if BIT._refreshOverviewModules then BIT._refreshOverviewModules() end
+    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+  end, { height = 20, kind = "ghost" })
+  btnEnableAll:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+
+  local btnDisableAll = UI.FlatButton(holder, BIT.L("Disable all"), 84, function()
+    if profilePending() then return end
+    for _, modName in ipairs(modNames) do
+      BIT.SetSwitchedOn(modName, false)
+      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, false) end
+    end
+    if BIT._refreshOverviewModules then BIT._refreshOverviewModules() end
+    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
+  end, { height = 20, kind = "ghost" })
+  btnDisableAll:SetPoint("LEFT", btnEnableAll, "RIGHT", 6, 0)
+
+  local tipText = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  tipText:SetPoint("LEFT", btnDisableAll, "RIGHT", 12, 0)
+  tipText:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
+  tipText:SetJustifyH("LEFT")
+  tipText:SetWordWrap(false)
+  tipText:SetText(BIT.L("Toggle switches take full effect after /reload."))
+
+  local gridTop = 26
 
   local function refreshTiles()
     local locked = profilePending()
@@ -253,7 +304,7 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
     local row = math.floor((i - 1) / cols)
     local f = CreateFrame("Frame", nil, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
     f:SetSize(tileW, tileH)
-    f:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tileW + gapX), -row * (tileH + gapY))
+    f:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tileW + gapX), -(gridTop + row * (tileH + gapY)))
     if type(f.SetBackdrop) == "function" then
       f:SetBackdrop({ bgFile = white, edgeFile = white, edgeSize = 1 })
       f:SetBackdropColor(0.066, 0.082, 0.114, 1)
@@ -293,39 +344,9 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
   end
 
   local numRows = math.ceil(#modNames / cols)
-  local footY = numRows * (tileH + gapY) + 6
-  local btnEnableAll = UI.FlatButton(holder, BIT.L("Enable all"), 92, function()
-    if profilePending() then return end
-    for _, modName in ipairs(modNames) do
-      BIT.SetSwitchedOn(modName, true)
-      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, true) end
-    end
-    refreshTiles()
-    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-  end, { height = 22, kind = "ghost" })
-  btnEnableAll:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -footY)
-
-  local btnDisableAll = UI.FlatButton(holder, BIT.L("Disable all"), 92, function()
-    if profilePending() then return end
-    for _, modName in ipairs(modNames) do
-      BIT.SetSwitchedOn(modName, false)
-      if BIT.SyncModuleSwitch then BIT.SyncModuleSwitch(modName, false) end
-    end
-    refreshTiles()
-    if BIT.RefreshSettingsChrome then BIT.RefreshSettingsChrome() end
-  end, { height = 22, kind = "ghost" })
-  btnDisableAll:SetPoint("LEFT", btnEnableAll, "RIGHT", 6, 0)
-
-  local tipText = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  tipText:SetPoint("LEFT", btnDisableAll, "RIGHT", 12, 0)
-  tipText:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
-  tipText:SetJustifyH("LEFT")
-  tipText:SetWordWrap(false)
-  tipText:SetText(BIT.L("Toggle switches take full effect after /reload."))
-
   BIT._refreshOverviewModules = refreshTiles
   refreshTiles()
-  local totalH = footY + 26
+  local totalH = gridTop + numRows * (tileH + gapY) + 2
   return totalH, function(w)
     if w and w > 240 then
       local nw = math.max(160, math.floor((w - gapX) / cols))
@@ -334,7 +355,7 @@ local function buildModuleMatrixCard(holder, innerW, ctx)
         local row = math.floor((i - 1) / cols)
         t.frame:SetWidth(nw)
         t.frame:ClearAllPoints()
-        t.frame:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (nw + gapX), -row * (tileH + gapY))
+        t.frame:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (nw + gapX), -(gridTop + row * (tileH + gapY)))
       end
     end
     refreshTiles()

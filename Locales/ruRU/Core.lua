@@ -955,4 +955,6 @@ BIT.RegisterLocale("ruRU", {
     "Переключатели полностью вступают в силу после /reload.",
   ["All classes"] = "Все классы",
   ["Class: %s"] = "Класс: %s",
+  ["Frames & Profiles"] = "Рамки и профили",
+  ["Upgrade Badges"] = "Стрелки улучшений",
 })

@@ -954,4 +954,6 @@ BIT.RegisterLocale("deDE", {
     "Schalter wirken vollständig erst nach /reload.",
   ["All classes"] = "Alle Klassen",
   ["Class: %s"] = "Klasse: %s",
+  ["Frames & Profiles"] = "Rahmen & Profile",
+  ["Upgrade Badges"] = "Upgrade-Abzeichen",
 })

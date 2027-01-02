@@ -622,6 +622,7 @@ if Reg then
     id = UPG_PAGE,
     groupId = "tooltips",
     title = "Upgrade Badges (Bags, Loot, Quests)",
+    sidebarTitle = "Upgrade Badges",
     subtitle = "Green upgrade arrows, red downgrade arrows and beneficiary spec icons on bags, loot, rolls, merchants and quests.",
     order = 2,
     moduleName = "StatsInfo",

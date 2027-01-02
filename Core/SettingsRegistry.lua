@@ -114,7 +114,7 @@ Reg.RegisterGroup({ id = "healthbars", title = "Health Bars & Predictions",     
 Reg.RegisterGroup({ id = "actionbars", title = "Action Bars",                    order = 3 })
 Reg.RegisterGroup({ id = "tooltips",   title = "Tooltips & Gear Upgrades",       order = 4 })
 Reg.RegisterGroup({ id = "hud",        title = "Class HUD & Range",              order = 5 })
-Reg.RegisterGroup({ id = "system",     title = "Frames, Integrations & Profiles", order = 6 })
+Reg.RegisterGroup({ id = "system",     title = "Frames & Profiles", order = 6 })
 
 function Reg.RegisterPage(def)
   if type(def) ~= "table" or type(def.id) ~= "string" then return end

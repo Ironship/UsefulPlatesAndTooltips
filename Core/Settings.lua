@@ -416,10 +416,16 @@ local function createWindow()
   end)
   previewToggleBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
   window.previewToggleBtn = previewToggleBtn
-  local function updatePreviewButtonText()
+  local function updatePreviewButtonText(pageHasPreview)
     local on = isPreviewEnabled()
     previewToggleBtn:SetText(on and BIT.L("Preview: On") or BIT.L("Preview: Off"))
-    previewToggleBtn:SetKind(on and "active" or "subtle")
+    if on and pageHasPreview ~= false then
+      previewToggleBtn:SetKind("active")
+    elseif on then
+      previewToggleBtn:SetKind("ghost")
+    else
+      previewToggleBtn:SetKind("subtle")
+    end
     previewToggleBtn:Fit(88, 126)
   end
   updatePreviewButtonText()
@@ -723,7 +729,8 @@ local function createWindow()
             pBtn.label:SetPoint("LEFT", st and 23 or 14, 0)
             pBtn.label:SetPoint("RIGHT", irrelevant and -54 or -6, 0)
             pBtn.label:SetFontObject("GameFontHighlightSmall")
-            local title = p.literalTitle and (p.title or "") or BIT.L(p.title or "")
+            local title = p.sidebarTitle and BIT.L(p.sidebarTitle)
+              or (p.literalTitle and (p.title or "") or BIT.L(p.title or ""))
             pBtn.label:SetText(title)
             if isSel then
               pBtn.label:SetTextColor(1, 0.89, 0.49)
@@ -1109,9 +1116,11 @@ local function createWindow()
   end
 
   local function syncWorkspaceLayout()
-    updatePreviewButtonText()
     local page = currentPageId and Reg.GetPage(currentPageId) or nil
     local searching = activeSearch ~= ""
+    local pageSupportsPreview = (not searching) and page ~= nil and type(page.previewBuilder) == "function"
+      and (not page.moduleName or Reg.IsModuleReady(page.moduleName))
+    updatePreviewButtonText(pageSupportsPreview)
 
     if searching then
       hideActivePreview()
@@ -1126,16 +1135,16 @@ local function createWindow()
     if not page then return end
     contentHolder:Show()
 
-    local canPreview = isPreviewEnabled() and type(page.previewBuilder) == "function"
-      and (not page.moduleName or Reg.IsModuleReady(page.moduleName))
+    local canPreview = isPreviewEnabled() and pageSupportsPreview
 
     if canPreview then
+      previewDock:Show()
       local entry = previewCache[page.id]
       if not entry then
         local holder = CreateFrame("Frame", nil, previewScroll.content)
         holder._inPreviewDock = true
         holder:SetPoint("TOPLEFT", previewScroll.content, "TOPLEFT", 0, 0)
-        holder:SetSize(CFG.PREVIEW_W - 2, 470)
+        holder:SetSize(CFG.PREVIEW_W - 2, 466)
         local ok, api = pcall(page.previewBuilder, holder, {
           refreshOptions = function()
             if renderer then renderer:RefreshValues() end
@@ -1144,11 +1153,11 @@ local function createWindow()
         if ok then
           entry = type(api) == "table" and api or {}
           entry.frame = holder
-          -- Ensure PreviewHint never collides with Simulate controls: measure logical height.
-          local minH = tonumber(entry.height) or 470
-          local viewH = math.max(minH, (previewScroll.scroll:GetHeight() or 470) - 2)
-          holder:SetHeight(viewH)
-          entry.contentHeight = viewH
+          local liveH = previewScroll.scroll:GetHeight()
+          if type(liveH) ~= "number" or liveH < 100 then liveH = 468 end
+          local minH = tonumber(entry.height) or 466
+          entry.contentHeight = math.max(minH, liveH - 2)
+          holder:SetHeight(entry.contentHeight)
           previewCache[page.id] = entry
         else
           holder:Hide()
@@ -1161,11 +1170,12 @@ local function createWindow()
           if activePreview.frame then activePreview.frame:Hide() end
         end
         activePreview = entry
-        local viewH = math.max(entry.contentHeight or 470, (previewScroll.scroll:GetHeight() or 470) - 2)
+        local liveH = previewScroll.scroll:GetHeight()
+        if type(liveH) ~= "number" or liveH < 100 then liveH = 468 end
+        local viewH = math.max(entry.contentHeight or 466, liveH - 2)
         entry.frame:SetHeight(viewH)
         entry.frame:Show()
         previewScroll:Fit(viewH)
-        previewDock:Show()
         if type(entry.onShow) == "function" then pcall(entry.onShow) end
         if type(entry.refresh) == "function" then pcall(entry.refresh) end
         contentHolder:ClearAllPoints()

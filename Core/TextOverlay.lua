@@ -65,8 +65,15 @@ local function syncSourceText(mine, theirs)
             mine._pt = "BOX"
             mine._styleAt = nil
             mine:ClearAllPoints()
+            if type(mine.SetWidth) == "function" then pcall(mine.SetWidth, mine, 0) end
             pcall(mine.SetPoint, mine, "TOPLEFT", theirs, "TOPLEFT")
             pcall(mine.SetPoint, mine, "BOTTOMRIGHT", theirs, "BOTTOMRIGHT")
+        end
+    elseif mine._pt == "BOX" and not mine._blizzPlate and type(theirs.IsTruncated) == "function" then
+        local okTr, tr = pcall(theirs.IsTruncated, theirs)
+        if okTr and not isSecret(tr) and tr == false then
+            mine._pt = nil
+            mine._styleAt = nil
         end
     end
 end
@@ -347,6 +354,32 @@ local function alreadyAboveOverlay(theirs, overlayFrame)
     return false
 end
 
+local function detectSmoothScaling(theirs)
+    if type(theirs.IsSmoothScaling) == "function" then
+        local ok, s = pcall(theirs.IsSmoothScaling, theirs)
+        if ok and not isSecret(s) and type(s) == "boolean" then return s end
+    elseif type(theirs.GetSmoothScaling) == "function" then
+        local ok, s = pcall(theirs.GetSmoothScaling, theirs)
+        if ok and not isSecret(s) and type(s) == "boolean" then return s end
+    end
+    if type(theirs.GetFont) == "function" then
+        local okF, _, _, fl = pcall(theirs.GetFont, theirs)
+        if okF and not isSecret(fl) and type(fl) == "string" and fl:upper():find("SLUG", 1, true) then
+            return true
+        end
+    end
+    if type(theirs.GetFontObject) == "function" then
+        local okO, obj = pcall(theirs.GetFontObject, theirs)
+        if okO and type(obj) == "table" and type(obj.GetFont) == "function" then
+            local okOF, _, _, ofl = pcall(obj.GetFont, obj)
+            if okOF and not isSecret(ofl) and type(ofl) == "string" and ofl:upper():find("SLUG", 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function copyFont(mine, theirs, blizzPlateHeight)
     local okObj, obj = pcall(theirs.GetFontObject, theirs)
     local height = blizzPlateHeight and plateTextHeight() or nil
@@ -363,14 +396,14 @@ local function copyFont(mine, theirs, blizzPlateHeight)
                 local fl = type(tf) == "string" and tf or ""
                 if mine._fontObj ~= nil or mine._fontPath ~= tp or mine._fontSize ~= ts or mine._fontFlags ~= fl then
                     mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = nil, tp, ts, fl
-                    mine._textH, mine._lineH = nil, nil
+                    mine._textH, mine._lineH, mine._smooth = nil, nil, nil
                     pcall(mine.SetFont, mine, tp, ts, fl)
                 end
             end
         end
         if not overridden and mine._fontObj ~= obj then
             mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = obj, nil, nil, nil
-            mine._textH, mine._lineH = nil, nil
+            mine._textH, mine._lineH, mine._smooth = nil, nil, nil
             mine._tcR, mine._scR, mine._soX, mine._jH, mine._jV = nil, nil, nil, nil, nil
             pcall(mine.SetFontObject, mine, obj)
         end
@@ -381,9 +414,16 @@ local function copyFont(mine, theirs, blizzPlateHeight)
             local fl = (not isSecret(flags) and type(flags) == "string") and flags or ""
             if mine._fontObj ~= nil or mine._fontPath ~= path or mine._fontSize ~= size or mine._fontFlags ~= fl then
                 mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = nil, path, size, fl
-                mine._textH, mine._lineH = nil, nil
+                mine._textH, mine._lineH, mine._smooth = nil, nil, nil
                 pcall(mine.SetFont, mine, path, size, fl)
             end
+        end
+    end
+    if type(mine.SetSmoothScaling) == "function" then
+        local wantSmooth = detectSmoothScaling(theirs)
+        if mine._smooth ~= wantSmooth then
+            mine._smooth = wantSmooth
+            pcall(mine.SetSmoothScaling, mine, wantSmooth)
         end
     end
     if height and mine._textH ~= height and type(mine.SetTextHeight) == "function" then
@@ -544,14 +584,29 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
             end
         end
 
+        mine._blizzPlate = blizzPlateHeight
+        local isTrunc
+        if type(theirs.IsTruncated) == "function" then
+            local okTr, tr = pcall(theirs.IsTruncated, theirs)
+            if okTr and not isSecret(tr) and type(tr) == "boolean" then isTrunc = tr end
+        end
+        if type(theirs.CanNonSpaceWrap) == "function" and type(mine.SetNonSpaceWrap) == "function" then
+            local okNSW, nsw = pcall(theirs.CanNonSpaceWrap, theirs)
+            if okNSW and not isSecret(nsw) and type(nsw) == "boolean" and mine._nsw ~= nsw then
+                mine._nsw = nsw
+                pcall(mine.SetNonSpaceWrap, mine, nsw)
+            end
+        end
+
         if wholeLine then
             if mine._wrap ~= false then
                 mine._wrap = false
                 pcall(mine.SetWordWrap, mine, false)
             end
-            if mine._maxLines ~= 1 and type(mine.SetMaxLines) == "function" then
-                mine._maxLines = 1
-                pcall(mine.SetMaxLines, mine, 1)
+            local wantMax = (blizzPlateHeight or isTrunc == true) and 1 or 0
+            if mine._maxLines ~= wantMax and type(mine.SetMaxLines) == "function" then
+                mine._maxLines = wantMax
+                pcall(mine.SetMaxLines, mine, wantMax)
             end
         else
             if type(theirs.CanWordWrap) == "function" then
@@ -578,7 +633,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
         local pt
         if blizzPlateHeight and wholeLine then
             pt = "ENDS"
-        elseif wholeLine or isBoundedFontString(theirs) then
+        elseif (wholeLine and isTrunc ~= false) or (not wholeLine and isTrunc ~= false and isBoundedFontString(theirs)) then
             pt = "BOX"
         else
             local vPart = (okJV and not isSecret(jv) and (jv == "TOP" or jv == "BOTTOM")) and jv or ""
@@ -593,9 +648,11 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                 pcall(mine.SetPoint, mine, "LEFT", theirs, "LEFT")
                 pcall(mine.SetPoint, mine, "RIGHT", theirs, "RIGHT")
             elseif pt == "BOX" then
+                if type(mine.SetWidth) == "function" then pcall(mine.SetWidth, mine, 0) end
                 pcall(mine.SetPoint, mine, "TOPLEFT", theirs, "TOPLEFT")
                 pcall(mine.SetPoint, mine, "BOTTOMRIGHT", theirs, "BOTTOMRIGHT")
             else
+                if type(mine.SetWidth) == "function" then pcall(mine.SetWidth, mine, 0) end
                 pcall(mine.SetPoint, mine, pt, theirs, pt)
             end
         end
