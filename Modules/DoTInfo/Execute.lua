@@ -660,8 +660,8 @@ local function plateIconFor(host, plate, healthBar, pooled)
             p.bar:SetFrameStrata(strata)
         end
         local level = readable("number", healthBar.GetFrameLevel, healthBar) or FALLBACK_LEVEL
-        p.window:SetFrameLevel(level + PLATE_LEVEL_ABOVE)
-        p.bar:SetFrameLevel(level + PLATE_LEVEL_ABOVE + 1)
+        p.window:SetFrameLevel(math.min(level + PLATE_LEVEL_ABOVE, 9998))
+        p.bar:SetFrameLevel(math.min(level + PLATE_LEVEL_ABOVE + 1, 9999))
     end
     local size = db.execPlateSize or 22
     local pos = db.execPlatePosition or "right"

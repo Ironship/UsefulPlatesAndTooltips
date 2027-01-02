@@ -160,6 +160,13 @@ local function prepareSettings()
   for _, key in ipairs({ "spells", "log", "lethalOff", "lethalOther" }) do
     if settings[key] == DEFAULTS[key] then settings[key] = {} end
   end
+  if BIT.Clamp then
+    local bounds = { executePct = { 5, 60 }, healPct = { 10, 90 }, size = { 100, 250 }, opacity = { 10, 100 } }
+    for k, b in pairs(bounds) do
+      local n = tonumber(settings[k])
+      settings[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+    end
+  end
   migrateLethalKeys()
   ns.settings = settings
 end
@@ -519,35 +526,42 @@ end
 
 local function autoBarSpell(button)
   local ab = _G.AutoBar
-  if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
-  if type(button.GetAttribute) ~= "function" then return nil end
-  local kind = abReadAttr(button, "type") or abReadAttr(button, "type1")
-  if type(kind) ~= "string" or kind == "" then return nil end
-  if abReadAttr(button, "itemId") == nil and abReadAttr(button, "AutoBarGUID") == nil and abReadAttr(button, "macroId") == nil and kind ~= "action" then
-    return nil
+  if type(ab) == "table" and ab.moveButtonsMode == true then return nil, false end
+  if type(button.GetAttribute) ~= "function" then return nil, false end
+  local sawSecret = false
+  local function readAttr(k)
+    local v, sec = abReadAttr(button, k)
+    if sec then sawSecret = true end
+    return v
+  end
+  local kind = readAttr("type") or readAttr("type1") or readAttr("abSavedType")
+  if type(kind) ~= "string" or kind == "" then return nil, sawSecret end
+  if readAttr("itemId") == nil and readAttr("AutoBarGUID") == nil and readAttr("macroId") == nil and kind ~= "action" and kind ~= "spell" then
+    return nil, sawSecret
   end
   if kind == "action" then
-    local slot = tonumber(abReadAttr(button, "action") or abReadAttr(button, "action1"))
-    if slot and slot > 0 then return spellOnSlot(slot) end
-    return nil
+    local slot = tonumber(readAttr("action") or readAttr("action1"))
+    if slot and slot > 0 then return spellOnSlot(slot), sawSecret end
+    return nil, sawSecret
   end
   if kind == "spell" then
-    return abResolveSpell(button, abReadAttr(button, "spell") or abReadAttr(button, "spell1"))
+    return abResolveSpell(button, readAttr("spell") or readAttr("spell1")), sawSecret
   elseif kind == "macro" then
-    local macro = abReadAttr(button, "macro")
+    local macro = readAttr("macro")
     if macro ~= nil and type(GetMacroSpell) == "function" then
       local okm, id = pcall(GetMacroSpell, macro)
-      if okm and not isSecret(id) and type(id) == "number" and id > 0 then return id end
+      if okm and isSecret(id) then sawSecret = true
+      elseif okm and type(id) == "number" and id > 0 then return id, sawSecret end
     end
-    local link = abReadAttr(button, "itemLink")
+    local link = readAttr("itemLink")
     if type(link) == "string" then
       local id = tonumber(link:match("spell:(%d+)"))
-      if id and id > 0 then return id end
+      if id and id > 0 then return id, sawSecret end
     end
-    local target = abReadAttr(button, "macro_action")
-    if type(target) == "string" and target ~= "" then return abResolveSpell(button, target) end
+    local target = readAttr("macro_action")
+    if type(target) == "string" and target ~= "" then return abResolveSpell(button, target), sawSecret end
   end
-  return nil
+  return nil, sawSecret
 end
 
 local lastSpell = setmetatable({}, { __mode = "k" })
@@ -571,7 +585,7 @@ local function rawButtonSpell(button)
   elseif labButtons[button] then
     return labSpell(button)
   elseif autoBarButtons[button] then
-    return autoBarSpell(button), false
+    return autoBarSpell(button)
   end
   local slot, slotSecret = slotOf(button)
   if slotSecret then return nil, true end

@@ -71,6 +71,8 @@ ns._const = {
     COMBO_CLASSES = { ROGUE = true, DRUID = true },
 }
 
+local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
+
 -- Only Rogue and Druid use combo-point direct finishers; skip finisher scanning/polling for all other classes.
 -- Returns true when class is unknown (unit-test mocks).
 function ns._usesComboPoints()
@@ -214,8 +216,6 @@ local function trace(msg)
     if settings.debug then print("|cff888888" .. msg .. "|r") end
 end
 ns.trace = trace
-
-local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
 local function number(v)
     return not isSecret(v) and type(v) == "number" and v or nil
@@ -1480,6 +1480,9 @@ local function layoutDamage(markerBar, clip, host)
     if not fill or not width or not height or width <= 0 or height <= 0 then return false end
     local vertical = read(host.GetOrientation, host) == "VERTICAL"
     local reverse = read(host.GetReverseFill, host) == true
+    if not reverse and BIT.Plate and type(BIT.Plate.FillsReversed) == "function" then
+        reverse = BIT.Plate.FillsReversed(host) == true
+    end
     local top, bottom = 0, 0
     if not vertical and BIT.Plate and BIT.Plate.BarInset then
         top, bottom = BIT.Plate.BarInset(host)
@@ -2305,7 +2308,7 @@ function ns._fx.checkKillPop(window, wantShown, lethal, hasReadableHealth, isPre
         window._wasLethal = false
         return
     end
-    local nowLethal = (not hasReadableHealth) or (lethal == true)
+    local nowLethal = hasReadableHealth and (lethal == true)
     if nowLethal and not window._wasLethal then
         window._wasLethal = true
         if not isPreview and BIT.BarFX and type(BIT.BarFX.PopIn) == "function"
@@ -3193,8 +3196,11 @@ local function refreshPlates(now, unit)
                     seenPlates[plate] = true
                     local pw = widgetsFor(plate, healthBar)
                     pw._plateToken = plateToken
-                    drawPlate(pw, cast.prediction.value, UnitHealthMax(unit),
-                        UnitHealth(unit), state)
+                    local okMax, maxHp = pcall(UnitHealthMax, unit)
+                    local okHp, curHp = pcall(UnitHealth, unit)
+                    if okMax and okHp then
+                        drawPlate(pw, cast.prediction.value, maxHp, curHp, state)
+                    end
                 end
                 -- Platynator's fixed target display (DoesItDie 6101b81): the same cast marker and kill icon there too.
                 if BIT.Plate and BIT.Plate.TargetDisplayBar then
@@ -3204,8 +3210,11 @@ local function refreshPlates(now, unit)
                         seenPlates[targetHost] = true
                         local tw = widgetsFor(targetHost, displayBar)
                         tw._plateToken = plateToken
-                        drawPlate(tw, cast.prediction.value, UnitHealthMax(unit),
-                            UnitHealth(unit), state)
+                        local okMax, maxHp = pcall(UnitHealthMax, unit)
+                        local okHp, curHp = pcall(UnitHealth, unit)
+                        if okMax and okHp then
+                            drawPlate(tw, cast.prediction.value, maxHp, curHp, state)
+                        end
                     end
                 end
             end
@@ -3574,8 +3583,22 @@ function ns.ensureDB()
     if type(settings.log) ~= "table" then settings.log = {} end
     if type(settings.talentForce) ~= "table" then settings.talentForce = {} end
     if type(settings.auraForce) ~= "table" then settings.auraForce = {} end
-    -- A number the settings want but a stale save holds as a string or nil.
-    settings.manualPowerValue = tonumber(settings.manualPowerValue) or 0
+    -- A number the settings want but a stale save holds as a string, nil, NaN or inf.
+    local mpv = tonumber(settings.manualPowerValue)
+    settings.manualPowerValue = (mpv and mpv == mpv and mpv >= 0 and mpv < math.huge) and mpv or 0
+    if BIT.Clamp then
+        local bounds = {
+            fillOpacity = { 0, 100 }, outlineOpacity = { 0, 100 },
+            killIconSize = { 12, 128 }, killIconOffsetX = { -120, 120 }, killIconOffsetY = { -120, 120 },
+            labelSize = { 8, 20 }, plateFillOpacity = { 0, 100 }, plateOutlineOpacity = { 0, 100 },
+            plateIconSize = { 12, 128 }, plateIconOffsetX = { -180, 180 }, plateIconOffsetY = { -120, 120 },
+            finisherOpacity = { 0, 100 },
+        }
+        for k, b in pairs(bounds) do
+            local n = tonumber(settings[k])
+            settings[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+        end
+    end
     ns.settings = settings
     return settings
 end

@@ -4276,6 +4276,22 @@ local function applyDefaults()
     for key, value in pairs(DEFAULTS) do
         if db[key] == nil then db[key] = value end
     end
+    -- Clamp numeric settings to slider ranges so corrupted/out-of-range saves self-heal on load.
+    if BIT.Clamp then
+        local bounds = {
+            skullSize = { 12, 128 }, killMargin = { 50, 100 }, skullOffsetX = { -120, 120 }, skullOffsetY = { -120, 120 },
+            fillOpacity = { 0, 100 }, markerHeight = { 25, 100 }, outlineThickness = { 1, 8 }, outlineOpacity = { 0, 100 },
+            glowSize = { 2, 16 }, shineInterval = { 2, 10 }, labelSize = { 8, 20 },
+            nameplateIconSize = { 12, 128 }, plateIconOffsetX = { -180, 180 }, plateIconOffsetY = { -120, 120 },
+            plateFillOpacity = { 0, 100 }, plateMarkerHeight = { 25, 100 }, plateOutlineThickness = { 1, 3 }, plateOutlineOpacity = { 0, 100 },
+            execSize = { 16, 64 }, execOffsetX = { -120, 120 }, execOffsetY = { -120, 120 },
+            execPlateSize = { 12, 48 }, execPlateOffsetX = { -180, 180 }, execPlateOffsetY = { -120, 120 },
+        }
+        for k, b in pairs(bounds) do
+            local n = tonumber(db[k])
+            db[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+        end
+    end
     if isFresh then
         if BIT.Art and type(BIT.Art.MapKillIcon) == "function" then
             local style = BIT.Art.Get()

@@ -299,6 +299,7 @@ local WORLD_EVENTS = {
   "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "CANCEL_ALL_LOOT_ROLLS",
   "MERCHANT_SHOW", "MERCHANT_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
   "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "GET_ITEM_INFO_RECEIVED",
+  "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE",
 }
 
 local function registerEvents()
@@ -326,7 +327,8 @@ local function installHooks()
       pcall(hooksecurefunc, "GroupLootFrame_OpenNewFrame", scheduleRolls)
     end
     -- ScrollBox element recycling calls Init on pooled frames without firing a loot event.
-    for _, mixin in ipairs({ LootFrameItemElementMixin, LootFrameElementMixin, LootFrameMixin }) do
+    for i = 1, 3 do
+      local mixin = (i == 1 and LootFrameItemElementMixin) or (i == 2 and LootFrameElementMixin) or LootFrameMixin
       if type(mixin) == "table" then
         if type(mixin.Init) == "function" then pcall(hooksecurefunc, mixin, "Init", scheduleLoot) end
         if mixin == LootFrameMixin and type(mixin.Open) == "function" then

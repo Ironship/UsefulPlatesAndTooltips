@@ -2412,6 +2412,13 @@ BIT.RegisterCommand("probe", function() M.Probe() end)
 
 local function prepareStatsSettings()
   settings = BIT.Settings("StatsInfo", DEFAULTS)
+  if BIT.Clamp then
+    local bounds = { bagArrowX = { -20, 20 }, bagArrowY = { -20, 20 }, bagArrowScale = { 50, 180 } }
+    for k, b in pairs(bounds) do
+      local n = tonumber(settings[k])
+      settings[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+    end
+  end
   M.settings = settings
 end
 if BIT.RegisterWaker then BIT.RegisterWaker("StatsInfo", prepareStatsSettings) end

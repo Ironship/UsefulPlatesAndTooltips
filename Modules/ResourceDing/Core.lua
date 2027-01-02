@@ -162,7 +162,12 @@ local function initializeDatabase()
   if type(Addon.db.manaLevels[Addon.manaClass]) ~= "number" then
     Addon.db.manaLevels[Addon.manaClass] = Addon.DefaultManaPercent and Addon.DefaultManaPercent() or 100
   end
-  Addon.db.manaPercent = Addon.db.manaLevels[Addon.manaClass]
+  local mp = Addon.db.manaLevels[Addon.manaClass]
+  if mp ~= mp or mp < 50 or mp > 100 then
+    mp = Addon.DefaultManaPercent and Addon.DefaultManaPercent() or 100
+    Addon.db.manaLevels[Addon.manaClass] = mp
+  end
+  Addon.db.manaPercent = mp
   if not Addon.SOUNDS[Addon.db.manaSound] then Addon.db.manaSound = Addon.SOUND_ORDER[1] end
 end
 if BIT.RegisterWaker then BIT.RegisterWaker("ResourceDing", initializeDatabase) end
@@ -304,7 +309,7 @@ local function nativeCanRepaintCombo()
   local frame = _G.ComboFrame
   if type(frame) ~= "table" then return false end
   local ok, maximum = pcall(readMaxCombo, frame)
-  return ok and maximum ~= nil
+  return ok and not (BIT.IsSecret and BIT.IsSecret(maximum)) and maximum ~= nil
 end
 
 local playerClass = BIT.PlayerClass or function()

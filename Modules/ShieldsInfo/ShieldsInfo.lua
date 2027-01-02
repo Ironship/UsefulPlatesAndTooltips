@@ -189,7 +189,7 @@ local usableBar = BIT.UsableFrame
 local ALPHA_MIN, ALPHA_MAX = 0.2, 1.0
 
 local function clampAlpha(v)
-  if type(v) ~= "number" or v ~= v then return 1.0 end
+  if type(v) ~= "number" or v ~= v then return DEFAULTS.overlayAlpha end
   if v < ALPHA_MIN then return ALPHA_MIN end
   if v > ALPHA_MAX then return ALPHA_MAX end
   return v
@@ -486,11 +486,24 @@ local function applyOverlayMode(o, edge, vertical)
     bar:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, 0)
     bar:SetWidth(BIT.Plate and BIT.Plate.SHIELD_EDGE or 4)
   elseif mode == "edgeH" then
-    bar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, 0)
-    bar:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, 0)
+    local topIn, botIn = 0, 0
+    if not o.plate and BIT.Plate and type(BIT.Plate.BarInset) == "function" then
+      topIn, botIn = BIT.Plate.BarInset(healthBar)
+    end
+    bar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, -topIn)
+    bar:SetPoint("TOPRIGHT", healthBar, "TOPRIGHT", 0, -topIn)
     bar:SetHeight(BIT.Plate and BIT.Plate.SHIELD_EDGE or 4)
   else
-    bar:SetAllPoints(healthBar)
+    local topIn, botIn = 0, 0
+    if not o.plate and BIT.UI and BIT.UI.BarMask and type(BIT.UI.BarMask.UnmaskedInset) == "function" then
+      topIn, botIn = BIT.UI.BarMask.UnmaskedInset(healthBar)
+    end
+    if topIn == 0 and botIn == 0 then
+      bar:SetAllPoints(healthBar)
+    else
+      bar:SetPoint("TOPLEFT", healthBar, "TOPLEFT", 0, -topIn)
+      bar:SetPoint("BOTTOMRIGHT", healthBar, "BOTTOMRIGHT", 0, botIn)
+    end
   end
   -- The thin edge sits on the frame's border art; only full unit-frame overlays take the mask (skip on plates).
   if BIT.UI and BIT.UI.BarMask then BIT.UI.BarMask.ApplyToBar(bar, healthBar, (not o.plate) and mode == "full") end
@@ -1103,9 +1116,16 @@ end
 
 -- Compact frames can display a party member's vehicle instead of that member.
 -- A present but hidden displayed token cannot safely fall back to a different unit.
+local function readPlainField(tbl, key)
+  local ok, v = pcall(function() return tbl[key] end)
+  if ok then return v end
+  return nil
+end
+
 local function memberUnit(frame)
-  local unit = frame.displayedUnit
-  if type(unit) == "nil" then unit = frame.unit end
+  if isSecret(frame) or type(frame) ~= "table" then return nil end
+  local unit = readPlainField(frame, "displayedUnit")
+  if type(unit) == "nil" then unit = readPlainField(frame, "unit") end
   if not isSecret(unit) and type(unit) == "string" then return unit end
 end
 
@@ -1155,9 +1175,11 @@ local function poolFrames(pool, bars)
   end
   local objects = type(pool.activeObjects) == "table" and pool.activeObjects or pool
   for k, v in pairs(objects) do
-    if type(v) == "table" and not isSecret(v.unit) and type(v.unit) == "string" then
+    local vu = (not isSecret(v) and type(v) == "table") and readPlainField(v, "unit") or nil
+    local ku = (not isSecret(k) and type(k) == "table") and readPlainField(k, "unit") or nil
+    if not isSecret(vu) and type(vu) == "string" then
       collectMember(v, bars)
-    elseif type(k) == "table" and not isSecret(k.unit) and type(k.unit) == "string" then
+    elseif not isSecret(ku) and type(ku) == "string" then
       collectMember(k, bars)
     end
   end
@@ -1172,10 +1194,12 @@ end
 -- never fired or a frame refreshed past them.
 local compactFrames = setmetatable({}, { __mode = "k" })
 local function compactGroup(frame)
-  if isSecret(frame) or type(frame) ~= "table" or isSecret(frame.unit) or type(frame.unit) ~= "string" then return false end
+  if isSecret(frame) or type(frame) ~= "table" then return false end
+  local unit = readPlainField(frame, "unit")
+  if isSecret(unit) or type(unit) ~= "string" then return false end
   if plainAsk(frame.IsForbidden, frame) == true then return false end
   if plainAsk(frame.IsVisible, frame) == false then return false end
-  return frame.unit == "player" or frame.unit:match("^party%d+$") or frame.unit:match("^raid%d+$") or frame.unit:match("^arena%d+$")
+  return unit == "player" or unit:match("^party%d+$") or unit:match("^raid%d+$") or unit:match("^arena%d+$")
 end
 
 local function groupEnabled(unit, kind)
@@ -1695,7 +1719,8 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
       local castGUID = (not isSecret(arg2) and type(arg2) == "string") and arg2 or nil
       local selfCast = pwsSentSelf and (pwsSentGUID == nil or castGUID == nil or castGUID == pwsSentGUID)
       pwsSentGUID, pwsSentSelf = nil, false
-      if selfCast and settings and settings.weakenedSoul == true and not sabDrawsWeakenedSoul() then
+      local pBar = playerBar()
+      if selfCast and settings and settings.weakenedSoul == true and not sabDrawsWeakenedSoul(pBar) then
         M._syncWeakenedSoulState()
         if soulFX and soulFX.enabled then soulFX:Start(15) end
       end
@@ -1842,6 +1867,13 @@ local function prepareShieldSettings()
   if (settings.defaultsRev or 0) < 5 then
     if settings.numberPosition == "left" then settings.numberPosition = "center" end
     settings.defaultsRev = 5
+  end
+  settings.overlayAlpha = clampAlpha(tonumber(settings.overlayAlpha))
+  local nsNum = tonumber(settings.numberSize)
+  settings.numberSize = (nsNum and nsNum == nsNum and nsNum > -math.huge and nsNum < math.huge)
+    and math.max(8, math.min(18, nsNum)) or DEFAULTS.numberSize
+  if settings.numberPosition ~= "left" and settings.numberPosition ~= "center" and settings.numberPosition ~= "right" then
+    settings.numberPosition = DEFAULTS.numberPosition
   end
   M.settings = settings
 end

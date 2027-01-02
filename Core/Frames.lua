@@ -76,7 +76,7 @@ function Frames.Resolve(path)
     end
     return object
   end)
-  if ok and type(object) == "table" and type(object.GetObjectType) == "function"
+  if ok and not isSecret(object) and type(object) == "table" and type(object.GetObjectType) == "function"
     and type(object.GetWidth) == "function" then
     return object
   end
@@ -84,11 +84,11 @@ end
 
 -- From a Blizzard nameplate down to a plate addon's bar: keys only, e.g. "unitFrame.healthBar".
 function Frames.ResolveFromPlate(plate, path)
-  if type(plate) ~= "table" or type(path) ~= "string" or strtrim(path) == "" then return nil end
+  if isSecret(plate) or type(plate) ~= "table" or type(path) ~= "string" or strtrim(path) == "" then return nil end
   local current = plate
   for key in string.gmatch(path, "[^%.]+") do
     local ok, value = pcall(function() return current[key] end)
-    if not ok or type(value) ~= "table" then return nil end
+    if not ok or isSecret(value) or type(value) ~= "table" then return nil end
     current = value
   end
   if current ~= plate and plain(current, "GetObjectType") == "StatusBar" then return current end

@@ -94,10 +94,12 @@ local abCountTimer = false
 local function flushAutoBarCounts()
   abCountTimer = false
   if not ns.db or type(updateButton) ~= "function" then return end
+  if core.beginSealMemo then core.beginSealMemo() end
   for btn in pairs(abPendingCountBtns) do
     abPendingCountBtns[btn] = nil
     if autoBarButtons[btn] then pcall(updateButton, btn, false) end
   end
+  if core.endSealMemo then core.endSealMemo() end
 end
 
 local function onAutoBarUpdateCount(abObj)
@@ -278,10 +280,11 @@ local function collectPetButtons()
     local b = _G["PetActionButton" .. i]
     if type(b) == "table" then add(b, readID(b) or i) end
   end
-  for _, bar in ipairs({ PetActionBar, PetActionBarFrame }) do
+  for i = 1, 2 do
+    local bar = (i == 1) and PetActionBar or PetActionBarFrame
     if type(bar) == "table" and type(bar.actionButtons) == "table" then
-      for i, b in ipairs(bar.actionButtons) do
-        if type(b) == "table" then add(b, readID(b) or i) end
+      for j, b in ipairs(bar.actionButtons) do
+        if type(b) == "table" then add(b, readID(b) or j) end
       end
     end
   end
@@ -697,6 +700,9 @@ local function buttonTextOf(view, reduction)
       if kind == "damage" and damage and damage >= minShown then
         return short(damage), Format.DAMAGE_COLOR, "+" .. fallback, Format.HEAL_COLOR
       end
+    end
+    if view.manaPercent then
+      return fallback, Format.HEAL_COLOR, tostring(view.manaPercent) .. "% mana", Format.WEAPON_COLOR, "stacked"
     end
     return fallback, Format.HEAL_COLOR
   end
@@ -1273,19 +1279,20 @@ local function autoBarContent(button)
   if type(ab) == "table" and ab.moveButtonsMode == true then return nil end
   if type(button.GetAttribute) ~= "function" then return nil end
   abSawSecret = false
-  local kind = abReadAttr(button, "type") or abReadAttr(button, "type1")
+  local kind = abReadAttr(button, "type") or abReadAttr(button, "type1") or abReadAttr(button, "abSavedType")
   if type(kind) ~= "string" or kind == "" then return nil, nil, nil, nil, abSawSecret end
-  -- When an AutoBar button runs out of items/spells in show_empty_buttons/alwaysShow mode,
+  -- When an AutoBar item button runs out of items in show_empty_buttons/alwaysShow mode,
   -- AutoBarButton:SetupButton clears itemId to nil without clearing type or itemLink.
+  -- Fallback castSpell buttons set type="spell" with spell/itemLink and itemId=nil.
   local rawItemId = abReadAttr(button, "itemId")
   local rawGuid = abReadAttr(button, "AutoBarGUID")
   local rawMacroId = abReadAttr(button, "macroId")
-  if rawItemId == nil and rawGuid == nil and rawMacroId == nil and kind ~= "action" then
+  if rawItemId == nil and rawGuid == nil and rawMacroId == nil and kind ~= "action" and kind ~= "spell" then
     return nil, nil, nil, nil, abSawSecret
   end
 
   if kind == "item" then
-    if rawItemId == nil then return nil, nil, nil, nil, abSawSecret end
+    if rawItemId == nil and rawGuid == nil then return nil, nil, nil, nil, abSawSecret end
     local id = abResolveItemID(rawItemId) or abResolveItemID(abReadAttr(button, "itemLink")) or abResolveItemID(abReadAttr(button, "item") or abReadAttr(button, "item1"))
     if not id then
       local bagslot = abReadAttr(button, "item")
@@ -1332,11 +1339,16 @@ local function autoBarContent(button)
       if iid and iid > 0 then return nil, nil, iid, abCountShown(button, iid), abSawSecret end
     end
     local target = abReadAttr(button, "macro_action")
+    local preferItem = false
     if type(target) ~= "string" or target == "" then
       local body = abReadAttr(button, "macrotext") or abReadAttr(button, "macroBody")
       if type(body) == "string" and body ~= "" then
-        local raw = body:match("#showtooltip%s+([^\r\n]+)") or body:match("#show%s+([^\r\n]+)")
-          or body:match("/cast%s+([^\r\n]+)") or body:match("/use%s+([^\r\n]+)")
+        local raw = body:match("#showtooltip[ \t]+([^\r\n]+)") or body:match("#show[ \t]+([^\r\n]+)")
+          or body:match("/cast[ \t]+([^\r\n]+)")
+        if not raw then
+          raw = body:match("/use[ \t]+([^\r\n]+)")
+          if raw then preferItem = true end
+        end
         if raw then
           if type(SecureCmdOptionParse) == "function" then
             local okp, parsed = pcall(SecureCmdOptionParse, raw)
@@ -1348,10 +1360,16 @@ local function autoBarContent(button)
       end
     end
     if type(target) == "string" and target ~= "" then
+      if preferItem then
+        local iid = abResolveItemID(target)
+        if iid then return nil, nil, iid, abCountShown(button, iid), abSawSecret end
+      end
       local sid = abResolveSpellID(button, target)
       if sid then return nil, sid, nil, abCountShown(button, nil), abSawSecret end
-      local iid = abResolveItemID(target)
-      if iid then return nil, nil, iid, abCountShown(button, iid), abSawSecret end
+      if not preferItem then
+        local iid = abResolveItemID(target)
+        if iid then return nil, nil, iid, abCountShown(button, iid), abSawSecret end
+      end
     end
   end
   return nil, nil, nil, nil, abSawSecret

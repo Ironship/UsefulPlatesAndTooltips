@@ -242,7 +242,7 @@ local reverseCache = setmetatable({}, { __mode = "k" })
 -- a StatusBar with reverse fill (mirrored unit frames), or X-Perl's inverse bars, which fill with the health
 -- that is missing and leave the health that remains at the right end.
 function Plate.FillsReversed(bar)
-  if type(bar) ~= "table" then return false end
+  if isSecret(bar) or type(bar) ~= "table" then return false end
   local now, cached = GetTime(), reverseCache[bar]
   if cached and now - cached.at < 1.0 then return cached.value end
   local reverse = read(bar.GetReverseFill, bar) == true
@@ -269,7 +269,7 @@ local insetCache = setmetatable({}, { __mode = "k" })
 local INSET_TTL = 1 -- the frame's layout does not change from one draw to the next: asked once a second per bar
 
 function Plate.BarInset(bar)
-  if type(bar) ~= "table" then return 0, 0 end
+  if isSecret(bar) or type(bar) ~= "table" then return 0, 0 end
   local now, cached = GetTime(), insetCache[bar]
   if cached and now - cached.at < INSET_TTL then return cached.top, cached.bottom end
   local top, bottom = Plate.ReadBarInset(bar)
@@ -1296,7 +1296,6 @@ clearPlateCaches = function()
   platyTargetLastScan = -math.huge
   platyTargetFails = 0
   platyUIParentCount = -1
-  platyUIParentDeepCount = -1
   for k in pairs(platySeen) do platySeen[k] = nil end
 end
 
@@ -1355,7 +1354,6 @@ do
       platyTargetLastScan = -math.huge
       platyTargetFails = 0
       platyUIParentCount = -1
-      platyUIParentDeepCount = -1
       return
     end
     if event == "PLAYER_FOCUS_CHANGED" then
@@ -1561,7 +1559,10 @@ function Plate.ExecuteShownOnPlate(plate)
   local dot = BIT.modules and BIT.modules.DoTInfo
   if type(dot) ~= "table" or type(dot.HasPlateExecute) ~= "function" then return false, 0 end
   local ok, shown, size = pcall(dot.HasPlateExecute, plate)
-  if ok and shown then return true, tonumber(size) or 22 end
+  if ok and shown then
+    local n = (not isSecret(size)) and tonumber(size) or nil
+    return true, n or 22
+  end
   return false, 0
 end
 
@@ -1669,9 +1670,10 @@ function Plate.Rows()
   local hasPoints = false
   if kind and type(resource.GetResourceState) == "function" then
     local ok, _, _, maximum = pcall(resource.GetResourceState)
-    hasPoints = ok and type(maximum) == "number" and maximum > 0
+    hasPoints = ok and not isSecret(maximum) and type(maximum) == "number" and maximum > 0
   end
   local class = type(UnitClass) == "function" and select(2, UnitClass("player"))
+  if isSecret(class) then class = nil end
   local catForm = false
   if class == "DRUID" and type(GetShapeshiftFormID) == "function" then
     local ok, form = pcall(GetShapeshiftFormID)

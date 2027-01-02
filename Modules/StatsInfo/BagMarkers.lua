@@ -1229,11 +1229,14 @@ local function visitVisibleButton(button)
   -- SLOT FIRST, BAG SECOND (native). A button without the native accessor takes the
   -- legacy GetBagID/GetID pair; one whose bag neither names is skipped, never guessed.
   if type(button.GetSlotAndBagID) == "function" then
-    local slot, bag = button:GetSlotAndBagID()
-    activeButtonCB(button, bag, slot)
-  else
-    local bag = type(button.GetBagID) == "function" and button:GetBagID() or nil
-    if bag ~= nil then activeButtonCB(button, bag, button:GetID()) end
+    local ok, slot, bag = pcall(button.GetSlotAndBagID, button)
+    if ok and not isSecret(slot) and not isSecret(bag) then activeButtonCB(button, bag, slot) end
+  elseif type(button.GetBagID) == "function" then
+    local okB, bag = pcall(button.GetBagID, button)
+    if okB and not isSecret(bag) and bag ~= nil and type(button.GetID) == "function" then
+      local okI, id = pcall(button.GetID, button)
+      if okI and not isSecret(id) then activeButtonCB(button, bag, id) end
+    end
   end
 end
 
@@ -1357,6 +1360,7 @@ local function unregisterEUI()
   if euiRegistered then ask(euiRegistered.UnregisterItemOverlayIcon, WIDGET_ID); euiRegistered = nil end
   for _, record in pairs(euiSlots) do
     if record.marker then M.PaintVerdictMarker(record.marker, nil) end
+    clearSlotMemo(record)
   end
 end
 
@@ -1865,8 +1869,10 @@ loader:SetScript("OnEvent", function(self, event, arg1)
     -- their markers, and the re-read re-evaluates anything the pool reshuffled
     if type(arg1) == "number" then
       for button in pairs(markers) do
-        local bag = type(button.GetBagID) == "function" and button:GetBagID() or nil
-        if bag == arg1 then hideMarker(button) end
+        if type(button.GetBagID) == "function" then
+          local okB, bag = pcall(button.GetBagID, button)
+          if okB and not isSecret(bag) and bag == arg1 then hideMarker(button) end
+        end
       end
     else
       hideAll() -- a close without a bag index (never sent by the client): clear all

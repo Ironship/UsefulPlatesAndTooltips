@@ -362,10 +362,13 @@ local STYLE_KEYS = {
 -- Pushes the look settings onto one plate's widgets when any of them changed since the last time.
 local function applyStyle(w, db)
     local reverse = db.plateFillDirection == "rtl"
-    if db.plateFillDirection ~= "ltr" and db.plateFillDirection ~= "rtl"
-        and type(w.healthBar.GetReverseFill) == "function" then
-        local ok, value = pcall(w.healthBar.GetReverseFill, w.healthBar)
-        reverse = ok and not isSecret(value) and value == true
+    if db.plateFillDirection ~= "ltr" and db.plateFillDirection ~= "rtl" then
+        if BIT.Plate and type(BIT.Plate.FillsReversed) == "function" then
+            reverse = BIT.Plate.FillsReversed(w.healthBar) == true
+        elseif type(w.healthBar.GetReverseFill) == "function" then
+            local ok, value = pcall(w.healthBar.GetReverseFill, w.healthBar)
+            reverse = ok and not isSecret(value) and value == true
+        end
     end
     if type(w.marker.SetReverseFill) ~= "function" then reverse = false end
     w.reverse = reverse
@@ -872,7 +875,7 @@ local function drawPlate(w, entries, total, maxHealth, health, db, iconOnly, uni
                 w.iconReveal = nil
                 if not w.markerReveal and not w.glintReveal then pendingMarkerReveals[w] = nil end
             end
-            if nowLethal and not w._wasLethal then
+            if nowLethal and (not w._wasLethal or w.iconPopPending) then
                 w._wasLethal = true
                 w.iconPopPending = nil
                 if unit ~= nil and BIT.BarFX and BIT.BarFX.PopIn
@@ -996,8 +999,10 @@ local function updatePlate(unit, plate, db)
     if not iconOnly and healthBar and BIT.Plate.DaylightDotDisplay then
         daylightTint, daylightSkull = BIT.Plate.DaylightDotDisplay("nameplate", unit, healthBar)
     end
-    drawPlate(w, entries, total,
-        UnitHealthMax(unit), UnitHealth(unit), db, iconOnly, unit, daylightTint, daylightSkull)
+    local okMax, maxHp = pcall(UnitHealthMax, unit)
+    local okHp, curHp = pcall(UnitHealth, unit)
+    if not (okMax and okHp) then return end
+    drawPlate(w, entries, total, maxHp, curHp, db, iconOnly, unit, daylightTint, daylightSkull)
 end
 
 -- For Focus.lua: the same widgets on another health bar (the focus frame's), hosted by a frame of its own.
@@ -1107,7 +1112,10 @@ local function updatePlatyTarget(unit, plate, db)
     seenPlates[host] = true
     local fw = widgetsFor(host, bar)
     fw.isFixedTarget = true
-    drawPlate(fw, entries, total, UnitHealthMax(unit), UnitHealth(unit), db, false, unit)
+    local okMax, maxHp = pcall(UnitHealthMax, unit)
+    local okHp, curHp = pcall(UnitHealth, unit)
+    if not (okMax and okHp) then return end
+    drawPlate(fw, entries, total, maxHp, curHp, db, false, unit)
 end
 
 local function refreshPlates()
@@ -1120,18 +1128,24 @@ local function refreshPlates()
     if db and db.nameplateMode ~= "off" and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
         -- The target's plate, by frame (UnitIsUnit is secret in dungeons), for Platynator's fixed target display.
         local targetPlate
-        if type(Platynator) == "table" and UnitExists("target") then
+        local okTE, targetExists = pcall(UnitExists, "target")
+        if type(Platynator) == "table" and okTE and not isSecret(targetExists) and targetExists then
             local ok, found = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-            if ok and type(found) == "table" then targetPlate = found end
+            if ok and not isSecret(found) and type(found) == "table" then targetPlate = found end
         end
         for unit in pairs(BIT.Plate and BIT.Plate.VisibleUnits or EMPTY_PLATES) do
-            if UnitExists(unit) then
+            local okE, exists = pcall(UnitExists, unit)
+            if okE and not isSecret(exists) and exists then
                 local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-                local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
-                if ok and plate and not forbidden then
+                local forbidden = false
+                if ok and not isSecret(plate) and type(plate) == "table" and type(plate.IsForbidden) == "function" then
+                    local okF, f = pcall(plate.IsForbidden, plate)
+                    forbidden = okF and not isSecret(f) and f == true
+                end
+                if ok and not isSecret(plate) and type(plate) == "table" and not forbidden then
                     seenPlates[plate] = true
-                    updatePlate(unit, plate, db)
-                    if plate == targetPlate then updatePlatyTarget(unit, plate, db) end
+                    pcall(updatePlate, unit, plate, db)
+                    if plate == targetPlate then pcall(updatePlatyTarget, unit, plate, db) end
                 end
             end
         end
@@ -1159,14 +1173,20 @@ function ns.refreshPlateForKey(key)
     local unit = key and ns._unitForKey and ns._unitForKey(key) or nil
     if not unit then return end
     local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-    local forbidden = ok and plate and plate.IsForbidden and plate:IsForbidden()
-    if not (ok and plate and not forbidden) then return end
+    local forbidden = false
+    if ok and not isSecret(plate) and type(plate) == "table" and type(plate.IsForbidden) == "function" then
+        local okF, f = pcall(plate.IsForbidden, plate)
+        forbidden = okF and not isSecret(f) and f == true
+    end
+    if not (ok and not isSecret(plate) and type(plate) == "table" and not forbidden) then return end
     local plateUnit = ns._plateTokenFor and ns._plateTokenFor(unit) or unit
-    if not plateUnit or not plateUnit:match("^nameplate%d+$") or not UnitExists(plateUnit) then return end
-    updatePlate(plateUnit, plate, db)
-    if type(Platynator) == "table" and UnitExists("target") then
+    local okE, exists = plateUnit and pcall(UnitExists, plateUnit)
+    if not plateUnit or not plateUnit:match("^nameplate%d+$") or not (okE and not isSecret(exists) and exists) then return end
+    pcall(updatePlate, plateUnit, plate, db)
+    local okTE, targetExists = pcall(UnitExists, "target")
+    if type(Platynator) == "table" and okTE and not isSecret(targetExists) and targetExists then
         local okT, targetPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-        if okT and targetPlate == plate then updatePlatyTarget(plateUnit, plate, db) end
+        if okT and targetPlate == plate then pcall(updatePlatyTarget, plateUnit, plate, db) end
     end
 end
 

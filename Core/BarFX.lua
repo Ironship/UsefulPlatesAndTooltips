@@ -86,6 +86,19 @@ local function plainLevel(frame, fallback)
     return fallback or 10
 end
 
+local function safeOverlayParent(parentFrame)
+    if type(InCombatLockdown) == "function" then
+        local okC, locked = pcall(InCombatLockdown)
+        if okC and locked == true and type(parentFrame) == "table" and type(parentFrame.IsProtected) == "function" then
+            local okP, prot = pcall(parentFrame.IsProtected, parentFrame)
+            if not okP or prot == true then
+                return UIParent, true
+            end
+        end
+    end
+    return parentFrame, false
+end
+
 local function safeSetParent(child, parent)
     if isSecret(child) or type(child) ~= "table" or isSecret(parent) or type(parent) ~= "table" then return false end
     if type(InCombatLockdown) == "function" then
@@ -544,7 +557,7 @@ function ParticleMT:SetHost(parentFrame, layerHost, barHost, visibilityHost, mas
         if safeSetParent(self.frame, parentFrame) then
             self.host = parentFrame
             self.frame:ClearAllPoints()
-            self.frame:SetAllPoints(parentFrame)
+            self.frame:SetAllPoints(self.barHost or parentFrame)
             if not self.barHost then
                 self.crackTex:ClearAllPoints()
                 self.crackTex:SetAllPoints(self.frame)
@@ -657,15 +670,26 @@ local function clampedAxisBounds(anchor, barHost, dir)
         or type(a1) ~= "number" or type(a2) ~= "number" or type(b1) ~= "number" or type(b2) ~= "number" then
         return nil
     end
-    local vis1, vis2 = max(a1, b1), min(a2, b2)
+    local aScale, bScale = 1, 1
+    if type(anchor.GetEffectiveScale) == "function" then
+        local okS, s = pcall(anchor.GetEffectiveScale, anchor)
+        if okS and not isSecret(s) and type(s) == "number" and s > 0 then aScale = s end
+    end
+    if type(barHost.GetEffectiveScale) == "function" then
+        local okS, s = pcall(barHost.GetEffectiveScale, barHost)
+        if okS and not isSecret(s) and type(s) == "number" and s > 0 then bScale = s end
+    end
+    local sa1, sa2 = a1 * aScale, a2 * aScale
+    local sb1, sb2 = b1 * bScale, b2 * bScale
+    local vis1, vis2 = max(sa1, sb1), min(sa2, sb2)
     if vis2 <= vis1 + 0.5 then return nil end
     local highEdge = (dir ~= "left" and dir ~= "bottom")
-    local ref = highEdge and a2 or a1
-    return vis1 - ref, vis2 - ref, highEdge
+    local ref = highEdge and sa2 or sa1
+    return (vis1 - ref) / aScale, (vis2 - ref) / aScale, highEdge
 end
 
 -- Crisp 2D stylized floating school icon (poison/shadow skull, frost snowflake, fire flame; zero 3D PlayerModel).
-function ParticleMT:_spawnFloatingIcon(w, h, st, wRead)
+function ParticleMT:_spawnFloatingIcon(w, h, st, wRead, hRead)
     local dir = self.direction
     local vert = dir == "top" or dir == "bottom"
     local vyMin = (st and st.iconVyMin) or 12
@@ -673,8 +697,9 @@ function ParticleMT:_spawnFloatingIcon(w, h, st, wRead)
     local falling = vyMax < 0
     local x, y
     if vert then
-        x = randRange(-w * 0.25, w * 0.25)
-        y = dir == "top" and randRange(-min(h, 40) * 0.5, 2) or randRange(-2, min(h, 40) * 0.5)
+        x = wRead == false and randRange(-2, 2) or randRange(-w * 0.25, w * 0.25)
+        y = hRead == false and (dir == "top" and randRange(-4, 2) or randRange(-2, 4))
+            or (dir == "top" and randRange(-min(h, 40) * 0.5, 2) or randRange(-2, min(h, 40) * 0.5))
     else
         local rightEdge = dir ~= "left"
         local cLo, cHi
@@ -720,7 +745,7 @@ function ParticleMT:_spawnAmbient(st, w, h, fromEdge, wRead, hRead)
         cLo, cHi, cHigh = clampedAxisBounds(self.anchorTex, self.barHost or self.host, dir)
     end
     if vert then
-        x = randRange(-w * 0.42, w * 0.42)
+        x = wRead == false and randRange(-2, 2) or randRange(-w * 0.42, w * 0.42)
         if cLo then
             if fromEdge then
                 y = cHigh and randRange(cHi - 4, cHi + 2) or randRange(cLo - 2, cLo + 4)
@@ -747,7 +772,7 @@ function ParticleMT:_spawnAmbient(st, w, h, fromEdge, wRead, hRead)
             local span = wRead == false and 8 or max(8, min(w, 120))
             x = rightEdge and randRange(-span, 0) or randRange(0, span)
         end
-        y = randRange(-h * 0.42, h * 0.42)
+        y = hRead == false and randRange(-2, 2) or randRange(-h * 0.42, h * 0.42)
     end
     local sprite = st.sprite
     if st.altSprite and random() < 0.35 then sprite = st.altSprite end
@@ -773,7 +798,7 @@ end
 function ParticleMT:Burst(count, strength)
     if not self.enabled and self.oneShotUntil <= 0 then return end
     local st = self.style or SCHOOL_STYLES.shadow
-    local w, h = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
+    local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
     local cLo, cHi, cHigh
     if self.clampToBar then
@@ -785,7 +810,7 @@ function ParticleMT:Burst(count, strength)
         local x, y, vx, vy
         if vert then
             local topEdge = self.direction == "top"
-            x = randRange(-w * 0.35, w * 0.35)
+            x = wRead == false and randRange(-2, 2) or randRange(-w * 0.35, w * 0.35)
             y = cLo and (cHigh and randRange(cHi - 6, cHi + 2) or randRange(cLo - 2, cLo + 6))
                 or (topEdge and randRange(-6, 3) or randRange(-3, 6))
             vx = randRange(-24, 24) * mult
@@ -794,7 +819,7 @@ function ParticleMT:Burst(count, strength)
             local rightEdge = self.direction ~= "left"
             x = cLo and (cHigh and randRange(cHi - 6, cHi + 2) or randRange(cLo - 2, cLo + 6))
                 or (rightEdge and randRange(-6, 3) or randRange(-3, 6))
-            y = randRange(-h * 0.35, h * 0.35)
+            y = hRead == false and randRange(-2, 2) or randRange(-h * 0.35, h * 0.35)
             vx = randRange(-26, 26) * mult
             vy = randRange(12, 34) * mult
             if st.vyMax < 0 then vy = randRange(-24, 14) * mult end
@@ -817,7 +842,7 @@ end
 
 function ParticleMT:TriggerCrit()
     local st = self.style or SCHOOL_STYLES.bleed
-    local w, h, wRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
+    local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 80, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
     local dirSign = (self.direction == "left" or self.direction == "bottom") and -1 or 1
     local isBleed = self.styleKey == "bleed"
@@ -829,13 +854,13 @@ function ParticleMT:TriggerCrit()
         if vert then
             local ang = randRange(-0.85, 0.85)
             local spd = randRange(38, 76)
-            x, y = randRange(-w * 0.30, w * 0.30), randRange(-2, 2)
+            x, y = wRead == false and randRange(-2, 2) or randRange(-w * 0.30, w * 0.30), randRange(-2, 2)
             vx = sin(ang) * spd * 0.85
             vy = cos(ang) * spd * dirSign
         else
             local ang = randRange(0.45, 1.05)
             local spd = randRange(42, 82)
-            x, y = randRange(-2, 2), randRange(-h * 0.25, h * 0.25)
+            x, y = randRange(-2, 2), hRead == false and randRange(-2, 2) or randRange(-h * 0.25, h * 0.25)
             vx = cos(ang) * spd * dirSign
             vy = sin(ang) * spd * (isBleed and 0.85 or 0.7)
         end
@@ -851,7 +876,7 @@ function ParticleMT:TriggerCrit()
     end
     self.energy = min(1.5, (self.energy or 0) + 0.8)
     if st.floatingIcon or st.floatingSkull then
-        self:_spawnFloatingIcon(w, h, st, wRead)
+        self:_spawnFloatingIcon(w, h, st, wRead, hRead)
     end
     self.flashAlpha = 0.85
     self.flashR, self.flashG, self.flashB = cf[1], cf[2], cf[3]
@@ -861,13 +886,13 @@ function ParticleMT:TriggerCrit()
 end
 
 function ParticleMT:TriggerAbsorb()
-    local w, h = safeSize(self.anchorTex or self.barHost or self.host, 120, 16)
+    local w, h, wRead, hRead = safeSize(self.anchorTex or self.barHost or self.host, 120, 16)
     local vert = self.direction == "top" or self.direction == "bottom"
     for _ = 1, 8 do
         local ang = randRange(-1.1, 1.1)
         local spd = randRange(26, 64)
-        local x, y = vert and randRange(-w * 0.4, w * 0.4) or randRange(-3, 3),
-            vert and randRange(-3, 3) or randRange(-h * 0.4, h * 0.4)
+        local x, y = vert and (wRead == false and randRange(-2, 2) or randRange(-w * 0.4, w * 0.4)) or randRange(-3, 3),
+            vert and randRange(-3, 3) or (hRead == false and randRange(-2, 2) or randRange(-h * 0.4, h * 0.4))
         local p = self:_spawn(
             x, y,
             cos(ang) * spd, sin(ang) * spd, -40,
@@ -1026,7 +1051,7 @@ function ParticleMT:_step(dt)
             self.skullAge = self.skullAge + dt
             if self.skullAge >= (st.iconInterval or 2.6) then
                 self.skullAge = 0
-                self:_spawnFloatingIcon(w, h, st, wRead)
+                self:_spawnFloatingIcon(w, h, st, wRead, hRead)
             end
         end
         if st.heartbeat then
@@ -1193,18 +1218,9 @@ function BarFX.AttachParticles(parentFrame, opts)
     opts = opts or {}
     local layerHost = opts.layerHost or parentFrame
     local barHost = opts.barHost
-    local actualParent = parentFrame
+    local actualParent, fellBack = safeOverlayParent(parentFrame)
     local fallbackVis = opts.visibilityHost
-    if type(InCombatLockdown) == "function" then
-        local okC, locked = pcall(InCombatLockdown)
-        if okC and locked == true and type(parentFrame) == "table" and type(parentFrame.IsProtected) == "function" then
-            local okP, prot = pcall(parentFrame.IsProtected, parentFrame)
-            if not okP or prot == true then
-                actualParent = UIParent
-                fallbackVis = fallbackVis or barHost or parentFrame
-            end
-        end
-    end
+    if fellBack then fallbackVis = fallbackVis or barHost or parentFrame end
     local f = createOverlayFrame("Frame", nil, actualParent)
     f:SetAllPoints(barHost or parentFrame)
     if BIT.OwnOverlays then BIT.OwnOverlays[f] = true end
@@ -2741,7 +2757,8 @@ end
 -- sparkSize (14), mask (MaskTexture for the flash), flashTexture, sparkTexture.
 function BarFX.CreateSpanPunch(parent, spanTex, opts)
     opts = opts or {}
-    local f = createOverlayFrame("Frame", nil, parent)
+    local actualParent = safeOverlayParent(parent)
+    local f = createOverlayFrame("Frame", nil, actualParent)
     f:SetAllPoints(parent)
     if BIT.OwnOverlays then BIT.OwnOverlays[f] = true end
     local layerHost = opts.layerHost or parent
@@ -3012,7 +3029,8 @@ end
 -- opts: levelOffset (5), vertical, alpha (0.85), duration (0.9), texture (FX Glow), mask.
 function BarFX.CreateGlint(parent, spanTex, opts)
     opts = opts or {}
-    local clip = createOverlayFrame("Frame", nil, parent)
+    local actualParent = safeOverlayParent(parent)
+    local clip = createOverlayFrame("Frame", nil, actualParent)
     clip:SetPoint("TOPLEFT", spanTex, "TOPLEFT", 0, 0)
     clip:SetPoint("BOTTOMRIGHT", spanTex, "BOTTOMRIGHT", 0, 0)
     if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
@@ -3174,8 +3192,15 @@ function ScrollMT:_step(dt)
         self._spanZero = false
         if vis then
             syncFrameLayer(self.clip, self.layerHost or self.parent, self.levelOffset)
-            -- Skip UV updates on plain zero-width bars (secret widths return nil and keep scrolling).
-            if type(self.span.GetWidth) == "function" then
+            -- Skip UV updates on plain zero-sized bars (secret sizes keep scrolling).
+            if self.vertical then
+                if type(self.span.GetHeight) == "function" then
+                    local okH, sh = pcall(self.span.GetHeight, self.span)
+                    if okH and not isSecret(sh) and type(sh) == "number" and sh <= 0.5 then
+                        self._spanZero = true
+                    end
+                end
+            elseif type(self.span.GetWidth) == "function" then
                 local okW, sw = pcall(self.span.GetWidth, self.span)
                 if okW and not isSecret(sw) and type(sw) == "number" and sw <= 0.5 then
                     self._spanZero = true
@@ -3226,7 +3251,8 @@ end
 -- mask (MaskTexture), maskBar (StatusBar for BIT.UI.BarMask), layer ("ARTWORK"), subLevel (2).
 function BarFX.AttachScroll(parent, spanTex, path, opts)
     opts = opts or {}
-    local clip = createOverlayFrame("Frame", nil, parent)
+    local actualParent = safeOverlayParent(parent)
+    local clip = createOverlayFrame("Frame", nil, actualParent)
     clip:SetAllPoints(spanTex)
     if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
     if BIT.OwnOverlays then BIT.OwnOverlays[clip] = true end
@@ -3256,6 +3282,7 @@ function BarFX.AttachScroll(parent, spanTex, path, opts)
     local obj = setmetatable({
         clip = clip, tex = tex, tex2 = tex2, parent = parent, layerHost = layerHost, barHost = barHost,
         visibilityHost = opts.visibilityHost, span = spanTex, path = path, levelOffset = off,
+        vertical = opts.vertical == true,
         tile = tile, tileH = (type(opts.tileH) == "number" and opts.tileH > 0) and opts.tileH or tile,
         speedU = opts.speedU or 0.12, speedV = opts.speedV or 0,
         energy = 0, energyDecay = false, u = random(), v = 0, u2 = random(), v2 = random(), alpha = 1, enabled = false,
@@ -3377,7 +3404,7 @@ function WaveFrontMT:SetColor(r, g, b, a)
         local tip = self.tips[i]
         if tip._bfxR ~= tr or tip._bfxG ~= tg or tip._bfxB ~= tb then
             tip._bfxR, tip._bfxG, tip._bfxB = tr, tg, tb
-            tip:SetVertexColor(tr, tg, tb, tip._bfxA or 0.35)
+            tip:SetVertexColor(tr, tg, tb, 1)
         end
     end
     if self.enabled and a >= CFG.ALPHA_CUTOFF then registerActive(self) end
@@ -3483,7 +3510,8 @@ end
 -- opts: barHost, heightHost, layerHost, levelOffset (2), reverse, maskBar.
 function BarFX.AttachWaveFront(parent, spanTex, opts)
     opts = opts or {}
-    local clip = createOverlayFrame("Frame", nil, parent)
+    local actualParent = safeOverlayParent(parent)
+    local clip = createOverlayFrame("Frame", nil, actualParent)
     if type(clip.SetClipsChildren) == "function" then pcall(clip.SetClipsChildren, clip, true) end
     if BIT.OwnOverlays then BIT.OwnOverlays[clip] = true end
     local layerHost = opts.layerHost or parent

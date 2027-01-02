@@ -663,6 +663,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
     local okA, alpha = pcall(theirs.GetAlpha, theirs)
     if not okA or (not isSecret(alpha) and type(alpha) ~= "number") then alpha = 1 end
     if secretShown then
+        mine._alpha = nil
         local okF = type(mine.SetAlphaFromBoolean) == "function"
             and (pcall(mine.SetAlphaFromBoolean, mine, shown, alpha, 0)
                 or pcall(mine.SetAlphaFromBoolean, mine, shown, 1, 0))
@@ -672,6 +673,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
             return
         end
     elseif isSecret(alpha) then
+        mine._alpha = nil
         pcall(mine.SetAlpha, mine, alpha)
     elseif mine._alpha ~= alpha then
         mine._alpha = alpha
@@ -1108,7 +1110,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
         frame:SetAllPoints(healthBar)
         frame:Hide()
         if BIT.OwnOverlays then BIT.OwnOverlays[frame] = true end
-        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = {}, _aboveCache = setmetatable({}, { __mode = "k" }), shown = false, active = false }
+        entry = { bar = healthBar, plate = plate, parent = parent, frame = frame, frameScale = 1, holds = {}, copies = setmetatable({}, { __mode = "k" }), _aboveCache = setmetatable({}, { __mode = "k" }), shown = false, active = false }
         entries[healthBar] = entry
         syncFrameParentAndScale(entry)
     elseif plate and entry.plate ~= plate then

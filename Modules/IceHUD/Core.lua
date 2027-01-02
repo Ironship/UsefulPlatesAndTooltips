@@ -102,6 +102,19 @@ local dotAPI, healAPI, castAPI = nil, nil, nil
 local function ensureSettings()
     if M.settings and M._prepared then return M.settings end
     M.settings = BIT.Settings("IceHUD", DEFAULTS)
+    if BIT.Clamp then
+        local bounds = {
+            incomingOpacity = { 0, 100 }, hotOpacity = { 0, 100 }, dotOpacity = { 0, 100 }, castOpacity = { 0, 100 },
+            skullSize = { 12, 48 },
+            target_skullX = { -200, 200 }, target_skullY = { -200, 200 },
+            focus_skullX = { -200, 200 }, focus_skullY = { -200, 200 },
+            targettarget_skullX = { -200, 200 }, targettarget_skullY = { -200, 200 },
+        }
+        for k, b in pairs(bounds) do
+            local n = tonumber(M.settings[k])
+            M.settings[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+        end
+    end
     M._prepared = true
     return M.settings
 end

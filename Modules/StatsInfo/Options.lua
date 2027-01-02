@@ -688,6 +688,8 @@ if Reg then
       for _, k in ipairs(UPG_RESET_KEYS) do apply(k, DEFAULTS[k], true) end
       if type(M.RefreshBags) == "function" then M.RefreshBags(true) end
       if type(M.RefreshWorldMarkers) == "function" then M.RefreshWorldMarkers() end
+      if type(M.ScheduleQuestRefresh) == "function" then M.ScheduleQuestRefresh()
+      elseif type(M.UpdateQuestRewards) == "function" then M.UpdateQuestRewards() end
       renderAllPreviews()
     end,
   })

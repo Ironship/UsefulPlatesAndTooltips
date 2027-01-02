@@ -1064,10 +1064,12 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       function row:Refresh()
         if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         self._updating = true
-        local v = type(opt.get) == "function" and tonumber(opt.get()) or minV
-        v = BIT.Clamp(v or minV, minV, maxV)
-        sl:SetValue(v)
-        showVal(math.floor(v / step + 0.5) * step)
+        local ok, v = pcall(function() return type(opt.get) == "function" and tonumber(opt.get()) or minV end)
+        if ok then
+          v = BIT.Clamp(v or minV, minV, maxV)
+          pcall(sl.SetValue, sl, v)
+          pcall(showVal, math.floor(v / step + 0.5) * step)
+        end
         self._updating = false
         applyRowDim(self, sl, nil, isOptionDisabled(opt))
       end
@@ -1162,7 +1164,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
       end)
 
       function row:Refresh()
-        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         local list = getList()
         local kind = list.kind
         local cur = type(opt.get) == "function" and opt.get() or nil
@@ -1288,11 +1290,11 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         end
       end
       function row:Refresh()
-        if type(opt.getLabel) == "function" then self.label:SetText(resolveLabel(opt)) end
+        if type(opt.getLabel) == "function" then self.label:SetText(displayLabel()) end
         if not (type(box.HasFocus) == "function" and box:HasFocus()) then
           self._updating = true
-          local cur = type(opt.get) == "function" and tostring(opt.get() or "") or ""
-          box:SetText(cur)
+          local ok, cur = pcall(function() return type(opt.get) == "function" and tostring(opt.get() or "") or "" end)
+          if ok then pcall(box.SetText, box, cur) end
           self._updating = false
         end
         applyRowDim(self, box, sub, isOptionDisabled(opt))
@@ -1511,6 +1513,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
         end
         if entry then
           seatIn(entry.frame, card)
+          entry.frame:SetWidth(innerW)
           entry.frame:ClearAllPoints()
           entry.frame:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -cy)
           entry.frame:Show()
@@ -1708,6 +1711,7 @@ function Reg.CreateRenderer(scrollCol, hostApi)
   end
 
   function renderer:Relayout()
+    if BIT.GamePadUI then BIT.GamePadUI.Clear() end
     if currentMode == "search" then
       self:RenderSearch(currentQuery)
     elseif currentMode == "page" and currentPageId then

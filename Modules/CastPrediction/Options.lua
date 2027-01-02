@@ -386,7 +386,7 @@ if Reg then
     local function finisherOff() return not db().finisherPreview end
 
     local RESET_KEYS = {
-        "showTargetFrame", "showFocusFrame", "showPartyFrames", "showRaidFrames", "nameplateMode",
+        "showTargetFrame", "showFocusFrame", "showPartyFrames", "showRaidFrames", "showNameplates", "nameplateMode",
         "targetOverMouseover", "showManaCost", "showMarker",
         "fillColor", "fillOpacity", "castTexture", "channelTexture", "outlineStyle", "outlineColor",
         "outlineOpacity", "pulseOutline", "particlesFx",
@@ -396,7 +396,7 @@ if Reg then
         "showLabel", "labelMode", "labelPosition", "labelSize", "labelColor",
         "plateFillColor", "plateFillOpacity", "plateOutlineStyle", "plateOutlineColor", "plateOutlineOpacity",
         "plateIconSize", "plateIconPosition", "plateIconOffsetX", "plateIconOffsetY",
-        "estimate", "castOnly", "finisherPreview", "learn", "manualPower", "manualPowerValue", "useAuras",
+        "estimate", "castOnly", "finisherPreview", "learn", "manualPower", "manualPowerValue", "useAuras", "useTalents",
         "talentForce", "auraForce",
     }
 

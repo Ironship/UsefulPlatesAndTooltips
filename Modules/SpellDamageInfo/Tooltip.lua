@@ -103,7 +103,9 @@ local function applyOwnedRows(tooltip, key, lines, pet)
       -- a smaller set leaves its surplus rows blanked but tracked, so a later larger set
       -- rewrites them instead of appending duplicates
       if #lines > #prev.rows then
-        appendOwnedRows(tooltip, prev, prev.rows, { select(#prev.rows + 1, unpack(lines)) }, pet)
+        local extra = {}
+        for i = #prev.rows + 1, #lines do extra[#extra + 1] = lines[i] end
+        appendOwnedRows(tooltip, prev, prev.rows, extra, pet)
       end
       return #lines
     end

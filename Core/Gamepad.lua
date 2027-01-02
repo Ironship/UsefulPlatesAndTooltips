@@ -154,9 +154,10 @@ local function isNavigable(frame)
 end
 
 local function candidates(root)
-  local out = {}
+  local out, seen = {}, {}
   local function visit(frame)
-    if not visible(frame) or rawget(frame, "gamepadSkip") then return end
+    if seen[frame] or not visible(frame) or rawget(frame, "gamepadSkip") then return end
+    seen[frame] = true
     if isNavigable(frame) then
       out[#out + 1] = frame
     end

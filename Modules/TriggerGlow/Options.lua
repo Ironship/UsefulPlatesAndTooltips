@@ -8,6 +8,7 @@ local Reg = BIT.SettingsRegistry
 local PREVIEW_WIDTH = 290
 local SIDE = 12
 local isRetail = BIT.IsRetail or function() return false end
+local isForever = BIT.IsForever or function() return false end
 
 local sampleButtons = {}
 local showAllLethalClasses = false

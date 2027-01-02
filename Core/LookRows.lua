@@ -242,9 +242,11 @@ function Rows.Slider(parent, labelText, min, max, step, get, set, opts)
     slider:SetScript("OnMouseWheel", function(self, delta) self:SetValue(self:GetValue() + delta * step) end)
     function row:Refresh()
         updating = true
-        local value = get()
-        slider:SetValue(value)
-        show(math.floor(value / step + 0.5) * step)
+        local ok, value = pcall(get)
+        if ok and value ~= nil then
+            pcall(slider.SetValue, slider, value)
+            pcall(show, math.floor(value / step + 0.5) * step)
+        end
         updating = false
         self:ApplyEnabled(slider)
     end

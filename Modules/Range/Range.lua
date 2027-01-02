@@ -391,6 +391,7 @@ local function update()
   if not want then
     if lastIconState ~= nil then
       icon:Hide()
+      M.shown = nil
       clearPlacementCache()
     end
     return
@@ -398,6 +399,7 @@ local function update()
   local plate = targetPlate()
   if not place(plate) then
     icon:Hide()
+    M.shown = nil
     clearPlacementCache()
     return
   end
@@ -607,7 +609,15 @@ end
 local function dimIcon(button)
   if not (settings.dimIcons and outOfRange[button]) and not dimmed[button] then return end
   local icon = button.icon
-  if type(icon) ~= "table" or isSecret(button.action) or type(button.action) ~= "number" then return end
+  if type(icon) ~= "table" then return end
+  if isSecret(button.action) or type(button.action) ~= "number" then
+    if dimmed[button] then
+      icon:SetDesaturated(false)
+      icon:SetVertexColor(1, 1, 1)
+      dimmed[button] = nil
+    end
+    return
+  end
   -- Usability colors: C_ActionBar.IsUsableAction on newer clients, the classic
   -- global IsUsableAction where it does not exist (Forever). Without either,
   -- fall back to plain white: range dimming below still applies.
@@ -763,6 +773,13 @@ local function prepareRangeSettings()
   -- "Checkmark in range" defaults to off; existing profiles that kept the old on default follow once.
   if prevVersion > 0 and prevVersion < 4 then
     if settings.showIn == true then settings.showIn = false end
+  end
+  if BIT.Clamp then
+    local bounds = { size = { 12, 64 }, offsetX = { -180, 180 }, offset = { -120, 140 } }
+    for k, b in pairs(bounds) do
+      local n = tonumber(settings[k])
+      settings[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+    end
   end
   settings.version = 4
   M.settings = settings

@@ -96,6 +96,10 @@ local function clearCache()
     for k in pairs(ns._core.itemViewMemo) do ns._core.itemViewMemo[k] = nil end
     ns._core.itemViewCount = 0
   end
+  if ns._core and ns._core.itemTextMemo then
+    for k in pairs(ns._core.itemTextMemo) do ns._core.itemTextMemo[k] = nil end
+    ns._core.itemTextCount = 0
+  end
   if ns._clearConsumables then ns._clearConsumables() end
   if ns._buttons and ns._buttons.clearSlotMemo then ns._buttons.clearSlotMemo() end
 end
@@ -1222,9 +1226,9 @@ local function itemUseSpell(itemID)
   local fn = (C_Item and C_Item.GetItemSpell) or GetItemSpell
   if type(fn) ~= "function" then return nil end
   local ok, name, id = pcall(fn, itemID)
-  if not ok or isSecret(name) or isSecret(id) then return nil end
-  if type(id) == "number" then return id end
-  if type(name) == "number" then return name end
+  if not ok then return nil end
+  if not isSecret(id) and type(id) == "number" then return id end
+  if not isSecret(name) and type(name) == "number" then return name end
   return nil
 end
 
@@ -1268,6 +1272,7 @@ local function itemUseText(itemID, tooltipData)
   if memo ~= nil then return memo ~= "" and memo or nil end
   local data = (type(tooltipData) == "table" and not isSecret(tooltipData)
     and type(tooltipData.lines) == "table" and not isSecret(tooltipData.lines)) and tooltipData or nil
+  local externalData = data ~= nil
   if not data then
     if type(C_TooltipInfo) ~= "table" or type(C_TooltipInfo.GetHyperlink) ~= "function" then return nil end
     local ok, fetched = pcall(C_TooltipInfo.GetHyperlink, "item:" .. tostring(itemID))
@@ -1310,8 +1315,8 @@ local function itemUseText(itemID, tooltipData)
     itemTextMemo[itemID] = joined
     return joined
   end
-  -- one line is the item's name alone: the tooltip has not built its text yet
-  if cacheable and shown >= 2 then
+  -- one line is the item's name alone: the tooltip has not built its text yet; never permanently cache "" from external tooltipData.
+  if cacheable and not externalData and shown >= 2 then
     if itemTextMemo[itemID] == nil and ns._core then
       local count = (ns._core.itemTextCount or 0) + 1
       if count > 500 then
@@ -1605,6 +1610,10 @@ function ns.ComputeItem(itemID)
     saveMemo(nil, view)
     return view, false
   end
+  if memoTbl and memoTbl[itemID] ~= nil then
+    memoTbl[itemID] = nil
+    ns._core.itemViewCount = math.max(0, (ns._core.itemViewCount or 1) - 1)
+  end
   return nil, false
 end
 
@@ -1643,6 +1652,7 @@ ns._core = {
   getTargetSpeed = function() return targetSpeed end,
   resetParseBudget = function(n) parseBudget, parseDeferred = n, false end,
   clearParseBudget = function() parseBudget = nil end,
+  itemTextMemo = itemTextMemo,
   itemTextCount = 0,
   itemViewMemo = {},
   itemViewCount = 0,
@@ -1986,7 +1996,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         register(e)
       end
     end
-    for _, bar in ipairs({ PetActionBar, PetActionBarFrame }) do
+    for i = 1, 2 do
+      local bar = (i == 1) and PetActionBar or PetActionBarFrame
       if type(bar) == "table" and type(bar.HookScript) == "function" then
         pcall(bar.HookScript, bar, "OnShow", function() ns.Refresh() end)
       end
@@ -2054,6 +2065,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         for id, saved in pairs(ns._core.itemViewMemo) do
           if saved.spellID == arg1 or (ov and saved.spellID == ov) then
             ns._core.itemViewMemo[id] = nil
+            ns._core.itemViewCount = math.max(0, (ns._core.itemViewCount or 1) - 1)
           end
         end
       end

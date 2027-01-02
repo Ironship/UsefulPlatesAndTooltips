@@ -931,7 +931,7 @@ function Looks.PickList(owner, list, current, pick)
     if not menu then build() end
     if menu:IsShown() and menu.owner == owner then menu:Hide() return end
     menu.owner, menu.pick, menu.current = owner, pick, current
-    local level = (owner.GetFrameLevel and owner:GetFrameLevel() or 0) + 20
+    local level = math.min((owner.GetFrameLevel and owner:GetFrameLevel() or 0) + 20, 9998)
     menu:SetFrameLevel(level)
     for _, button in ipairs(menu.buttons) do button:SetFrameLevel(level + 1) end
     menu.list = withHeaders(list)

@@ -212,8 +212,8 @@ local function resetModule(name)
   end
   local prevEnabled = store.enabled
   for key, value in pairs(defaults) do store[key] = BIT.DeepCopy(value) end
+  if prevEnabled ~= nil then store.enabled = prevEnabled end
   if name == "ResourceDing" then
-    if prevEnabled ~= nil then store.enabled = prevEnabled end
     local cls = playerClass()
     local rd = BIT.modules and BIT.modules.ResourceDing
     local defPct = (type(rd) == "table" and type(rd.DefaultManaPercent) == "function")
@@ -236,7 +236,11 @@ local function confirmResetPage(page)
       or string.format(BIT.L("Reset settings in \"%s\" to defaults?"), label)
     UI.Confirm(label, prompt, BIT.L(page.resetLabel or "Reset section"), function()
       page.onReset()
-      if window and window.renderer then window.renderer:RefreshValues() end
+      if window and window.renderer then
+        window.renderer:RefreshValues()
+        window.renderer:Relayout()
+      end
+      if window and window.refreshSidebar then window.refreshSidebar() end
       if activePreview and type(activePreview.refresh) == "function" then pcall(activePreview.refresh) end
     end)
     return
@@ -457,6 +461,7 @@ local function createWindow()
     BIT.Presets.Subscribe(function()
       if window and window.refreshPresetButton then window.refreshPresetButton() end
       if window and window.renderer then window.renderer:RefreshValues() end
+      if activePreview and type(activePreview.refresh) == "function" then pcall(activePreview.refresh) end
       if BIT._refreshOverviewPage then BIT._refreshOverviewPage() end
     end)
   end
@@ -846,7 +851,6 @@ local function createWindow()
   local hdrClearSearch = UI.FlatButton(pageHeader, BIT.L("Clear search"), 96, function()
     activeSearch = ""
     searchBox:ClearQuery()
-    if window.applySearch then window.applySearch() end
   end, { height = 22, kind = "subtle" })
   hdrClearSearch:Fit(90, 130)
   hdrClearSearch:SetPoint("RIGHT", pageHeader, "RIGHT", -12, 0)
@@ -904,6 +908,7 @@ local function createWindow()
     if not opt or not opt.pageId then return end
     local targetPage = Reg.GetPage(opt.pageId)
     if not targetPage then return end
+    local hadPadFocus = BIT.GamePadUI and BIT.GamePadUI.SelectedNode() ~= nil
     activeSearch = ""
     searchBox:ClearQuery()
     groupCollapsed[targetPage.groupId] = false
@@ -913,7 +918,7 @@ local function createWindow()
     selectPage(opt.pageId, true)
     if renderer and opt.id then
       local focusWidget = renderer:ScrollToOption(opt.id)
-      if focusWidget and BIT.GamePadUI and BIT.GamePadUI.SelectedNode() then
+      if focusWidget and hadPadFocus and BIT.GamePadUI then
         BIT.GamePadUI.FocusNode(window, focusWidget, "content")
       end
     end
@@ -1116,10 +1121,7 @@ local function createWindow()
   end
 
   local layoutBusy = false
-  local function syncWorkspaceLayout()
-    if layoutBusy then return end
-    layoutBusy = true
-    if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(true) end
+  local function syncWorkspaceLayoutBody()
     local page = currentPageId and Reg.GetPage(currentPageId) or nil
     local searching = activeSearch ~= ""
     local pageSupportsPreview = (not searching) and page ~= nil and type(page.previewBuilder) == "function"
@@ -1133,16 +1135,10 @@ local function createWindow()
       contentHolder:SetAllPoints(workspace)
       local shown, total = renderer:RenderSearch(activeSearch)
       refreshHeader(shown, total)
-      if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
-      layoutBusy = false
       return
     end
 
-    if not page then
-      if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
-      layoutBusy = false
-      return
-    end
+    if not page then return end
     contentHolder:Show()
 
     local canPreview = isPreviewEnabled() and pageSupportsPreview
@@ -1204,8 +1200,17 @@ local function createWindow()
 
     renderer:RenderPage(page.id)
     refreshHeader()
+  end
+  local function syncWorkspaceLayout()
+    if layoutBusy then return end
+    layoutBusy = true
+    if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(true) end
+    local ok, err = pcall(syncWorkspaceLayoutBody)
     if renderer and renderer.SetSuppressResize then renderer:SetSuppressResize(false) end
     layoutBusy = false
+    if not ok and BIT.Say then
+      BIT.Say("Settings render failed: " .. tostring(err))
+    end
   end
   window.applyLayout = syncWorkspaceLayout
   window.applySearch = function()
@@ -1247,7 +1252,6 @@ local function createWindow()
     if activeSearch ~= "" then
       activeSearch = ""
       searchBox:ClearQuery()
-      window.applySearch()
       return
     end
     self:Hide()
@@ -1314,7 +1318,6 @@ local function createWindow()
         elseif activeSearch ~= "" then
           activeSearch = ""
           searchBox:ClearQuery()
-          window.applySearch()
         else
           self:Hide()
         end

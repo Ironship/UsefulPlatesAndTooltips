@@ -1436,7 +1436,9 @@ local function display(entry, unit, enabled, refresh)
         if enabled then
             if throttle and ns.dotBreakdownForUnit then entries = ns.dotBreakdownForUnit(unit) end
             geom = entryGeomScratch
-            geom.maxHealth = UnitHealthMax(unit)
+            local okMax, maxHp = pcall(UnitHealthMax, unit)
+            if not okMax then return end
+            geom.maxHealth = maxHp
             geom.width = ask(entry.bar.GetWidth, entry.bar)
             geom.barScale = ask(entry.bar.GetEffectiveScale, entry.bar)
             geom.ownScale = ask(entry.container.GetEffectiveScale, entry.container)

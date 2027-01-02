@@ -314,6 +314,8 @@ local function applyPreset(preset)
     end
     if not canonical then copyMarkerStyleToPlates() end
     updatePreview()
+    if ns.refreshPlates then pcall(ns.refreshPlates) end
+    if ns.refreshFocus then pcall(ns.refreshFocus) end
     ns.print(string.format(BIT.L("%s preset applied to the target frame and nameplates."), BIT.L(preset.label)))
 end
 
@@ -440,6 +442,8 @@ local function buildPreview(pane)
             syncDisplayHost()
             refreshPreviewSliders()
             updatePreview()
+            if ns.refreshPlates then pcall(ns.refreshPlates) end
+            if ns.refreshFocus then pcall(ns.refreshFocus) end
         end,
         onHide = function()
             stopSimulation()
@@ -619,6 +623,8 @@ if Reg then
                 end
             end
             updatePreview()
+            if ns.refreshPlates then pcall(ns.refreshPlates) end
+            if ns.refreshFocus then pcall(ns.refreshFocus) end
         end,
     })
 

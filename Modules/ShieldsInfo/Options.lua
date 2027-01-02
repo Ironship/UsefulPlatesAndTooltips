@@ -286,7 +286,7 @@ local function buildLivePreview(pane)
       scene.overlay:SetParent(kit.bar)
       scene.overlay:SetAllPoints(kit.bar)
       scene.overlay:SetFrameLevel((kit.bar:GetFrameLevel() or 0) + 1)
-      BIT.UI.BarMask.ApplyToBar(scene.overlay, kit.bar, true)
+      BIT.UI.BarMask.ApplyToBar(scene.overlay, kit.bar, m.id ~= "nameplate")
       scene.overlay:SetMinMaxValues(0, 100)
       scene.overlay:SetValue(absPct)
       styleOverlay(scene.overlay)
@@ -541,8 +541,8 @@ if Reg then
       min = 8, max = 18, step = 1, suffix = " px",
       disabled = function() return not numberOn() end,
       keywords = { "number size", "font size", "px" },
-      get = function() return tonumber(s().numberSize) or DEFAULTS.numberSize end,
-      set = function(v) M.settings.numberSize = v; changed() end },
+      get = function() return math.max(8, math.min(18, tonumber(s().numberSize) or DEFAULTS.numberSize)) end,
+      set = function(v) M.settings.numberSize = math.max(8, math.min(18, tonumber(v) or DEFAULTS.numberSize)); changed() end },
   })
 
   -- Section 4: Advanced Shared Appearance Override

@@ -207,11 +207,12 @@ local function detectLongRange()
     local maxRange
     if type(GetSpellInfo) == "function" then
         local ok, _, _, _, _, _, mr = pcall(GetSpellInfo, 75)
-        if ok and not isSecret(mr) then maxRange = mr end
-    elseif type(C_Spell) == "table" and type(C_Spell.GetSpellInfo) == "function" then
+        if ok and not isSecret(mr) and type(mr) == "number" and mr > 0 then maxRange = mr end
+    end
+    if (not maxRange) and type(C_Spell) == "table" and type(C_Spell.GetSpellInfo) == "function" then
         local ok, info = pcall(C_Spell.GetSpellInfo, 75)
-        local mr = ok and type(info) == "table" and info.maxRange or nil
-        if not isSecret(mr) then maxRange = mr end
+        local mr = (ok and not isSecret(info) and type(info) == "table") and info.maxRange or nil
+        if not isSecret(mr) and type(mr) == "number" and mr > 0 then maxRange = mr end
     end
     if type(maxRange) == "number" and maxRange > 0 then
         detectedAutoMax = maxRange
@@ -1121,7 +1122,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     prepareHunterSettings()
     detectLongRange()
     local _, class = UnitClass("player")
-    if class == "HUNTER" then
+    if class == "HUNTER" and not (BIT.IsRetail and BIT.IsRetail()) then
         start()
     else
         -- The rail is a hunter's; any other class gets no display and no events.

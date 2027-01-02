@@ -428,12 +428,14 @@ local function layoutOverlay(o, healthBar, hasDirectHeal, hasOthers)
         topInset, bottomInset = topInset * scaleRatio, bottomInset * scaleRatio
     end
     local visibleHeight = math.max(2, height - topInset - bottomInset)
-    local fraction = (tonumber(db().heightPercent) or 100) / 100
+    local fraction = math.max(0.15, math.min(1, (tonumber(db().heightPercent) or 100) / 100))
     local fullHeight = fraction >= 1
     local segmentHeight = math.max(2, math.floor(visibleHeight * fraction + 0.5))
     -- Bars that fill right to left (e.g. EllesmereUI's inverted drain) mirror the bands: they grow
     -- left from the green's left end, the same layDirection DoesItLive uses for its heal bar.
-    local reversed = plainAsk(healthBar.GetReverseFill, healthBar) == true
+    local reversed = (BIT.Plate and type(BIT.Plate.FillsReversed) == "function")
+        and (BIT.Plate.FillsReversed(healthBar) == true)
+        or (plainAsk(healthBar.GetReverseFill, healthBar) == true)
     local orientation = ask(healthBar.GetOrientation, healthBar)
     local vertical = not isSecret(orientation) and orientation == "VERTICAL"
     local overEnabled = db().overheal == true
@@ -1833,6 +1835,16 @@ local function migrateSettings(s)
         if s.overheal == true then s.overheal = false end
         s.overhealDefaultVersion = 2
     end
+    if BIT.Clamp then
+        local bounds = {
+            hotHorizon = { 1, 15 }, fillOpacity = { 0, 100 }, heightPercent = { 15, 100 },
+            textSize = { 8, 18 }, otherOpacity = { 0, 100 }, hotOpacity = { 0, 100 }, overOpacity = { 0, 100 },
+        }
+        for k, b in pairs(bounds) do
+            local n = tonumber(s[k])
+            s[k] = (n and n == n and n > -math.huge and n < math.huge) and BIT.Clamp(n, b[1], b[2]) or DEFAULTS[k]
+        end
+    end
 end
 
 local frame = CreateFrame("Frame")
@@ -1872,6 +1884,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     if not settings then return end
     if event == "PLAYER_DEAD" then
         hideMana()
+        local po = overlays and overlays.player
+        if po then hideOverlay(po) end
         return
     end
     if event == "UNIT_DISPLAYPOWER" then
