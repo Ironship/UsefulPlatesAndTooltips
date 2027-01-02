@@ -752,18 +752,13 @@ end
 local function prepareRangeSettings()
   local saved = BIT.DB().modules.Range
   local legacyAbove = type(saved) == "table" and saved.position == nil and saved.offset ~= nil
-  local prevVersion = type(saved) == "table" and tonumber(saved.version) or 0
   settings = BIT.Settings("Range", DEFAULTS)
   M.settings = settings
   if legacyAbove then
     settings.position = "above"
     settings.offsetX = 0
   end
-  -- "Checkmark in range" defaults to off; existing profiles that kept the old on default follow once.
-  if prevVersion > 0 and prevVersion < 4 then
-    if settings.showIn == true then settings.showIn = false end
-  end
-  settings.version = 4
+  settings.version = 4 -- 4: "Checkmark in range" is off by default, for new profiles only
   M.settings = settings
 end
 if BIT.RegisterWaker then BIT.RegisterWaker("Range", prepareRangeSettings) end

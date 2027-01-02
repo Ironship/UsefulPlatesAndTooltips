@@ -1291,7 +1291,6 @@ clearPlateCaches = function()
   platyTargetLastScan = -math.huge
   platyTargetFails = 0
   platyUIParentCount = -1
-  platyUIParentDeepCount = -1
   for k in pairs(platySeen) do platySeen[k] = nil end
 end
 
@@ -1350,7 +1349,6 @@ do
       platyTargetLastScan = -math.huge
       platyTargetFails = 0
       platyUIParentCount = -1
-      platyUIParentDeepCount = -1
       return
     end
     if event == "PLAYER_FOCUS_CHANGED" then

@@ -124,6 +124,7 @@ local controls = {} -- every settings/preview row, refreshed after each change
 local tabs, activeTab = {}, nil
 local menu -- shared dropdown list
 local simulation
+local stopSimulation -- forward declaration: syncDisplayHost stops a running simulation when combat starts
 
 -- Preview numbers, in % of the mock target's max health.
 local preview = {
@@ -259,7 +260,7 @@ local function updatePreview()
 end
 
 local savedSimulation
-local function stopSimulation()
+stopSimulation = function()
     if simulation then
         simulation:Cancel()
         simulation = nil
@@ -664,6 +665,9 @@ local function buildTabs()
     plates:choice("plateMarkerAnchor", "Vertical position", lists.markerAnchors,
         { enabledIf = function(s) return platesOn(s) and (s.plateMarkerHeight or 100) < 100 end,
           tooltip = "Where the reduced-height marker sits on nameplates and the focus frame." })
+    plates:checkbox("plateFlash", "Flash on new DoT",
+        { enabledIf = function(s) return s.showMarkers and s.nameplateMode ~= "off" end,
+          tooltip = "Brightens the target's nameplate marker for a moment when a DoT lands or is refreshed." })
     plates:header("OUTLINE")
     plates:choice("plateOutlineStyle", "Outline", lists.outlines, { enabledIf = platesOn })
     plates:choice("plateDashLength", "Dash length", lists.dashLengths,

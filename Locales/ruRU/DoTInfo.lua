@@ -83,6 +83,8 @@ BIT.RegisterLocale("ruRU", {
   ["The marker grows in when it appears and glides to new values instead of jumping."] =
     "Маркер плавно появляется и перемещается к новым значениям, а не прыгает.",
   ["Flash on new DoT"] = "Вспышка при новом DoT",
+  ["Brightens the target's nameplate marker for a moment when a DoT lands or is refreshed."] =
+    "Ненадолго подсвечивает маркер на индикаторе здоровья цели, когда DoT накладывается или обновляется.",
   ["Spark"] = "Искра",
   ["A bright flare on the marker's edge when a DoT lands."] =
     "Яркая вспышка на краю маркера при попадании DoT.",

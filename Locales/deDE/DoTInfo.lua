@@ -83,6 +83,8 @@ BIT.RegisterLocale("deDE", {
   ["The marker grows in when it appears and glides to new values instead of jumping."] =
     "Die Markierung wächst beim Erscheinen heran und gleitet zu neuen Werten, statt zu springen.",
   ["Flash on new DoT"] = "Aufblitzen bei neuem DoT",
+  ["Brightens the target's nameplate marker for a moment when a DoT lands or is refreshed."] =
+    "Hellt die Markierung auf der Namensplakette des Ziels kurz auf, wenn ein DoT trifft oder erneuert wird.",
   ["Spark"] = "Funke",
   ["A bright flare on the marker's edge when a DoT lands."] =
     "Ein heller Lichtblitz am Rand der Markierung, wenn ein DoT sein Ziel trifft.",

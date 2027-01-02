@@ -660,6 +660,16 @@ local function globalDB()
       activeProfile = ensureProfileShape(root.profiles[wanted])
       root.profiles[wanted] = activeProfile
     end
+    -- Nothing saved yet: a new installation. Kept in the saved settings until the preset picker was answered, so a
+    -- /reload before that does not turn it into an existing one.
+    if root.presetPickerVersion == nil and next(root.modules) == nil and next(root.profiles) == nil then
+      local fresh = true
+      for _, globalName in pairs(PORTED_LEGACY) do
+        local tbl = rawget(_G, globalName)
+        if type(tbl) == "table" and next(tbl) ~= nil then fresh = false end
+      end
+      if fresh then root.presetPickerPending = true end
+    end
     profileDirty = false
     boundRoot = root
   end

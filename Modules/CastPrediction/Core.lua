@@ -71,6 +71,8 @@ ns._const = {
     COMBO_CLASSES = { ROGUE = true, DRUID = true },
 }
 
+local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
+
 -- Only Rogue and Druid use combo-point direct finishers; skip finisher scanning/polling for all other classes.
 -- Returns true when class is unknown (unit-test mocks).
 function ns._usesComboPoints()
@@ -214,8 +216,6 @@ local function trace(msg)
     if settings.debug then print("|cff888888" .. msg .. "|r") end
 end
 ns.trace = trace
-
-local isSecret = BIT.IsSecret or function(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
 
 local function number(v)
     return not isSecret(v) and type(v) == "number" and v or nil
@@ -3510,29 +3510,12 @@ function ns.ensureDB()
         settings.showKillSpellIcon = true
         settings.killingSpellIconDefaultVersion = 1
     end
-    -- Cast kill icons default to off to reduce portrait/nameplate clutter; existing profiles follow once.
-    if settings.killIconDefaultVersion ~= 1 then
-        if settings.showKillIcon == true then settings.showKillIcon = false end
-        settings.killIconDefaultVersion = 1
-    end
-    -- Cast marker and nameplate outlines default to none; existing profiles follow once.
-    if settings.outlineDefaultVersion ~= 1 then
-        if settings.outlineStyle == "solid" then settings.outlineStyle = "none" end
-        if settings.plateOutlineStyle == "solid" then settings.plateOutlineStyle = "none" end
-        settings.outlineDefaultVersion = 1
-    end
-    -- Cast damage text defaults to off to keep health bars clean; existing profiles follow once.
-    if settings.labelDefaultVersion ~= 1 then
-        if settings.showLabel == true then settings.showLabel = false end
-        settings.labelDefaultVersion = 1
-    end
-    -- Keep nameplateMode consistent with showKillIcon defaulting to off.
-    if settings.nameplateModeDefaultVersion ~= 1 then
-        if settings.showKillIcon == false and settings.nameplateMode == "markerIcon" then
-            settings.nameplateMode = "marker"
-        end
-        settings.nameplateModeDefaultVersion = 1
-    end
+    -- Later changes of defaults (kill icon off, no outlines, no damage text, nameplate marker without the icon) are for
+    -- new profiles only: an existing profile keeps the look it has. The stamps tell that it has been dealt with.
+    settings.killIconDefaultVersion = 1
+    settings.outlineDefaultVersion = 1
+    settings.labelDefaultVersion = 1
+    settings.nameplateModeDefaultVersion = 1
     if settings.markerStyleVersion ~= 2 then
         settings.fillColor, settings.plateFillColor = "school", "school"
         settings.markerStyleVersion = 2
