@@ -59,6 +59,16 @@ local function syncSourceText(mine, theirs)
         mine._lastText = txt
         pcall(mine.SetText, mine, txt)
     end
+    if mine._pt ~= "ENDS" and mine._pt ~= "BOX" and type(theirs.IsTruncated) == "function" then
+        local okTr, tr = pcall(theirs.IsTruncated, theirs)
+        if okTr and not isSecret(tr) and tr == true then
+            mine._pt = "BOX"
+            mine._styleAt = nil
+            mine:ClearAllPoints()
+            pcall(mine.SetPoint, mine, "TOPLEFT", theirs, "TOPLEFT")
+            pcall(mine.SetPoint, mine, "BOTTOMRIGHT", theirs, "BOTTOMRIGHT")
+        end
+    end
 end
 
 local function onTheirsTextChanged(theirs)
@@ -171,6 +181,63 @@ local function regionOverlapsBar(region, bar)
     local padX = math.min(1, (br - bl) * 0.2)
     local padY = math.min(1, (bt - bb) * 0.2)
     return rl < br - padX and rr > bl + padX and rb < bt - padY and rt > bb + padY
+end
+
+-- Pure anchor-point fallback when GetRect() is unavailable/secret (e.g. Plater unitName anchored above healthBar).
+local function anchorOutsideBar(region, bar)
+    if type(region.GetNumPoints) ~= "function" or type(region.GetPoint) ~= "function" then return false end
+    local okN, n = pcall(region.GetNumPoints, region)
+    if not okN or isSecret(n) or n ~= 1 then return false end
+    local okP, pt, relTo, relPt = pcall(region.GetPoint, region, 1)
+    if not okP or isSecret(pt) or isSecret(relTo) or isSecret(relPt) or relTo ~= bar then return false end
+    if type(pt) ~= "string" or type(relPt) ~= "string" then return false end
+    if pt:find("BOTTOM", 1, true) and relPt:find("TOP", 1, true) then return true end
+    if pt:find("TOP", 1, true) and relPt:find("BOTTOM", 1, true) then return true end
+    if pt == "LEFT" and relPt == "RIGHT" then return true end
+    if pt == "RIGHT" and relPt == "LEFT" then return true end
+    return false
+end
+
+local function isBlizzPlateBar(plate, bar)
+    if isSecret(plate) or type(plate) ~= "table" or isSecret(bar) or type(bar) ~= "table" then return false end
+    local uf = safeField(plate, "UnitFrame")
+    if type(uf) ~= "table" then return false end
+    if safeField(uf, "healthBar") == bar or safeField(uf, "HealthBar") == bar then return true end
+    local hc = safeField(uf, "HealthBarsContainer")
+    if type(hc) == "table" and (safeField(hc, "healthBar") == bar or safeField(hc, "HealthBar") == bar) then return true end
+    local cur = bar
+    for _ = 1, 8 do
+        if cur == uf then return true end
+        if isSecret(cur) or type(cur) ~= "table" or type(cur.GetParent) ~= "function" then break end
+        local okP, p = pcall(cur.GetParent, cur)
+        if not okP or isSecret(p) or type(p) ~= "table" or p == cur then break end
+        cur = p
+    end
+    return false
+end
+
+local function isBoundedFontString(theirs)
+    if type(theirs.GetNumPoints) == "function" then
+        local okN, n = pcall(theirs.GetNumPoints, theirs)
+        if okN and not isSecret(n) and type(n) == "number" and n >= 2 then return true end
+    end
+    if type(theirs.IsTruncated) == "function" then
+        local okTr, tr = pcall(theirs.IsTruncated, theirs)
+        if okTr and not isSecret(tr) and tr == true then return true end
+    end
+    if type(theirs.GetNumLines) == "function" then
+        local okL, lines = pcall(theirs.GetNumLines, theirs)
+        if okL and not isSecret(lines) and type(lines) == "number" and lines > 1 then return true end
+    end
+    if type(theirs.GetWidth) == "function" and type(theirs.GetUnboundedStringWidth) == "function" then
+        local okW, w = pcall(theirs.GetWidth, theirs)
+        local okUW, uw = pcall(theirs.GetUnboundedStringWidth, theirs)
+        if okW and okUW and not isSecret(w) and not isSecret(uw)
+            and type(w) == "number" and type(uw) == "number" and w > 0 and uw > w + 0.5 then
+            return true
+        end
+    end
+    return false
 end
 
 -- Outermost ancestor (including `frame` itself) that flattens render layers (e.g. Platynator's
@@ -299,7 +366,7 @@ local function copyFont(mine, theirs, blizzPlateHeight)
             local okO, op, os, of = pcall(obj.GetFont, obj)
             if okT and okO and not isSecret(tp) and not isSecret(ts) and not isSecret(op) and not isSecret(os)
                 and not isSecret(tf) and not isSecret(of)
-                and type(tp) == "string" and type(ts) == "number"
+                and (type(tp) == "string" or type(tp) == "number") and type(ts) == "number"
                 and (tp ~= op or math.abs(ts - (os or 0)) > 0.01 or (tf or "") ~= (of or "")) then
                 overridden = true
                 local fl = type(tf) == "string" and tf or ""
@@ -313,11 +380,12 @@ local function copyFont(mine, theirs, blizzPlateHeight)
         if not overridden and mine._fontObj ~= obj then
             mine._fontObj, mine._fontPath, mine._fontSize, mine._fontFlags = obj, nil, nil, nil
             mine._textH, mine._lineH = nil, nil
+            mine._tcR, mine._scR, mine._soX, mine._jH, mine._jV = nil, nil, nil, nil, nil
             pcall(mine.SetFontObject, mine, obj)
         end
     elseif type(theirs.GetFont) == "function" then
         local okF, path, size, flags = pcall(theirs.GetFont, theirs)
-        if okF and type(path) == "string" and type(size) == "number"
+        if okF and (type(path) == "string" or type(path) == "number") and type(size) == "number"
             and not isSecret(path) and not isSecret(size) then
             local fl = (not isSecret(flags) and type(flags) == "string") and flags or ""
             if mine._fontObj ~= nil or mine._fontPath ~= path or mine._fontSize ~= size or mine._fontFlags ~= fl then
@@ -342,6 +410,16 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
         end
         return
     end
+    if not secretShown and type(theirs.GetEffectiveAlpha) == "function" then
+        local okEA, ea = pcall(theirs.GetEffectiveAlpha, theirs)
+        if okEA and not isSecret(ea) and type(ea) == "number" and ea < 0.01 then
+            if mine._shown ~= false then
+                mine._shown = false
+                mine:Hide()
+            end
+            return
+        end
+    end
     local fullStyle = not mine._styleAt or (now - mine._styleAt) >= STYLE_INTERVAL or mine._anchor ~= theirs
     if fullStyle then
         mine._styleAt = now
@@ -353,9 +431,11 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                 pcall(mine.SetFontHeight, mine, lh)
             end
         end
+        local gotTextColor = false
         if type(theirs.GetTextColor) == "function" then
             local okC, r, g, b, a = pcall(theirs.GetTextColor, theirs)
             if okC then
+                gotTextColor = true
                 if isSecret(r) or isSecret(g) or isSecret(b) or isSecret(a) then
                     mine._tcR = nil
                     pcall(mine.SetTextColor, mine, r, g, b, a)
@@ -365,7 +445,7 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                 end
             end
         end
-        if type(theirs.GetVertexColor) == "function" then
+        if not gotTextColor and type(theirs.GetVertexColor) == "function" then
             local okC, r, g, b = pcall(theirs.GetVertexColor, theirs)
             if okC and (isSecret(r) or isSecret(g) or isSecret(b) or r ~= mine._vr or g ~= mine._vg or b ~= mine._vb) then
                 if isSecret(r) or isSecret(g) or isSecret(b) then
@@ -410,8 +490,9 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                 pcall(mine.SetJustifyH, mine, jh)
             end
         end
+        local okJV, jv = false, nil
         if type(theirs.GetJustifyV) == "function" then
-            local okJV, jv = pcall(theirs.GetJustifyV, theirs)
+            okJV, jv = pcall(theirs.GetJustifyV, theirs)
             if okJV then
                 if isSecret(jv) then
                     mine._jV = nil
@@ -420,6 +501,13 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                     mine._jV = jv
                     pcall(mine.SetJustifyV, mine, jv)
                 end
+            end
+        end
+        if type(theirs.GetSpacing) == "function" and type(mine.SetSpacing) == "function" then
+            local okSp, sp = pcall(theirs.GetSpacing, theirs)
+            if okSp and not isSecret(sp) and type(sp) == "number" and mine._spacing ~= sp then
+                mine._spacing = sp
+                pcall(mine.SetSpacing, mine, sp)
             end
         end
         if type(theirs.IsSnappingToPixelGrid) == "function" and type(mine.SetSnapToPixelGrid) == "function" then
@@ -474,26 +562,48 @@ local function copyFontString(mine, theirs, shown, wholeLine, blizzPlateHeight, 
                 mine._maxLines = 1
                 pcall(mine.SetMaxLines, mine, 1)
             end
-        elseif type(theirs.CanWordWrap) == "function" then
-            local okW, ww = pcall(theirs.CanWordWrap, theirs)
-            if okW then
-                if isSecret(ww) then
-                    mine._wrap = nil
-                    pcall(mine.SetWordWrap, mine, ww)
-                elseif mine._wrap ~= ww then
-                    mine._wrap = ww
-                    pcall(mine.SetWordWrap, mine, ww)
+        else
+            if type(theirs.CanWordWrap) == "function" then
+                local okW, ww = pcall(theirs.CanWordWrap, theirs)
+                if okW then
+                    if isSecret(ww) then
+                        mine._wrap = nil
+                        pcall(mine.SetWordWrap, mine, ww)
+                    elseif mine._wrap ~= ww then
+                        mine._wrap = ww
+                        pcall(mine.SetWordWrap, mine, ww)
+                    end
+                end
+            end
+            if type(theirs.GetMaxLines) == "function" and type(mine.SetMaxLines) == "function" then
+                local okM, ml = pcall(theirs.GetMaxLines, theirs)
+                if okM and not isSecret(ml) and type(ml) == "number" and mine._maxLines ~= ml then
+                    mine._maxLines = ml
+                    pcall(mine.SetMaxLines, mine, ml)
                 end
             end
         end
 
-        local pt = wholeLine and "ENDS" or (okJH and not isSecret(jh) and (jh == "LEFT" or jh == "RIGHT") and jh) or "CENTER"
+        local pt
+        if blizzPlateHeight and wholeLine then
+            pt = "ENDS"
+        elseif wholeLine or isBoundedFontString(theirs) then
+            pt = "BOX"
+        else
+            local vPart = (okJV and not isSecret(jv) and (jv == "TOP" or jv == "BOTTOM")) and jv or ""
+            local hPart = (okJH and not isSecret(jh) and (jh == "LEFT" or jh == "RIGHT")) and jh or ""
+            pt = (vPart .. hPart)
+            if pt == "" then pt = "CENTER" end
+        end
         if mine._anchor ~= theirs or mine._pt ~= pt then
             mine._anchor, mine._pt = theirs, pt
             mine:ClearAllPoints()
             if pt == "ENDS" then
                 pcall(mine.SetPoint, mine, "LEFT", theirs, "LEFT")
                 pcall(mine.SetPoint, mine, "RIGHT", theirs, "RIGHT")
+            elseif pt == "BOX" then
+                pcall(mine.SetPoint, mine, "TOPLEFT", theirs, "TOPLEFT")
+                pcall(mine.SetPoint, mine, "BOTTOMRIGHT", theirs, "BOTTOMRIGHT")
             else
                 pcall(mine.SetPoint, mine, pt, theirs, pt)
             end
@@ -690,6 +800,12 @@ local function syncEntry(entry, forceLayout)
         if syncFrameParentAndScale(entry) and applyTopHold then
             applyTopHold(entry)
         end
+    elseif entry.parent ~= bar then
+        local prevScale = entry.frameScale
+        if syncFrameParentAndScale(entry) and applyTopHold then
+            applyTopHold(entry)
+        end
+        if entry.frameScale ~= prevScale then checkLayout = true end
     end
     if not entry.shown then
         entry.shown = true
@@ -698,48 +814,57 @@ local function syncEntry(entry, forceLayout)
 
     for k in pairs(seenScratch) do seenScratch[k] = nil end
     local frame = entry.frame
-    local isPlate = entry.plate ~= nil
+    local plate = entry.plate
+    local isPlate = plate ~= nil
     if checkLayout or entry._platyDisplay == nil then
         entry._platyDisplay = isPlate and (platynatorDisplayFor(bar) or false) or false
     end
+    if checkLayout or entry._isBlizzPlate == nil then
+        entry._isBlizzPlate = isPlate and isBlizzPlateBar(plate, bar) or false
+    end
     local platyDisplay = entry._platyDisplay or nil
-    local blizzPlateHeight = isPlate and (platyDisplay == nil)
+    local isBlizzPlate = entry._isBlizzPlate == true
+    local blizzPlateHeight = isBlizzPlate
 
     -- 1. Named Blizzard texts on the bar itself AND its container (Blizzard modern HealthBarsContainer).
     for i = 1, #NAMED_KEYS do
         local key = NAMED_KEYS[i]
         mirrorOne(entry, frame, blizzPlateHeight, bar[key], false, now, checkLayout)
     end
-    if checkLayout or entry._barParent == nil then
-        if type(bar.GetParent) == "function" then
-            local okP, parent = pcall(bar.GetParent, bar)
-            entry._barParent = (okP and not isSecret(parent) and type(parent) == "table" and parent ~= UIParent) and parent or false
-        else
-            entry._barParent = false
+    if not isPlate or isBlizzPlate then
+        if checkLayout or entry._barParent == nil then
+            if type(bar.GetParent) == "function" then
+                local okP, parent = pcall(bar.GetParent, bar)
+                entry._barParent = (okP and not isSecret(parent) and type(parent) == "table" and parent ~= UIParent) and parent or false
+            else
+                entry._barParent = false
+            end
         end
-    end
-    local parent = entry._barParent
-    if parent then
-        for i = 1, #NAMED_KEYS do
-            mirrorOne(entry, frame, blizzPlateHeight, parent[NAMED_KEYS[i]], false, now, checkLayout)
+        local parent = entry._barParent
+        if parent then
+            for i = 1, #NAMED_KEYS do
+                mirrorOne(entry, frame, blizzPlateHeight, parent[NAMED_KEYS[i]], false, now, checkLayout)
+            end
         end
     end
 
-    -- 2. Nameplate mob name when drawn inside the health bar (Forever / Retail Modern & Block styles).
-    -- Processed before bar:GetRegions() so a plate addon that parents `name` onto healthBar still gets wholeLine=true.
-    local plate = entry.plate
-    local uf = type(plate) == "table" and not isSecret(plate) and plate.UnitFrame or nil
-    local nameFS = type(uf) == "table" and not isSecret(uf) and uf.name or nil
-    if type(nameFS) == "table" and type(nameFS.GetText) == "function" then
-        local inside = nameInsideBar()
-        if inside == nil then inside = regionInsideBar(nameFS, bar) end
-        if inside then
-            mirrorOne(entry, frame, blizzPlateHeight, nameFS, true, now, checkLayout)
-        else
-            if mirroredEntry[nameFS] == entry then mirroredEntry[nameFS] = nil end
-            if entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
-                entry.copies[nameFS]._shown = false
-                entry.copies[nameFS]:Hide()
+    -- 2. Blizzard native nameplate mob name when drawn inside the health bar (Modern & Block styles).
+    -- Strictly gated to Blizzard's own plate healthBar so third-party addons (Plater, ElvUI, Kui, ...)
+    -- never have Blizzard's hidden/alpha-0 UnitFrame.name resurrected on top of their bars.
+    if isBlizzPlate then
+        local uf = type(plate) == "table" and not isSecret(plate) and plate.UnitFrame or nil
+        local nameFS = type(uf) == "table" and not isSecret(uf) and uf.name or nil
+        if type(nameFS) == "table" and type(nameFS.GetText) == "function" then
+            local inside = nameInsideBar()
+            if inside == nil then inside = regionInsideBar(nameFS, bar) end
+            if inside then
+                mirrorOne(entry, frame, blizzPlateHeight, nameFS, true, now, checkLayout)
+            else
+                if mirroredEntry[nameFS] == entry then mirroredEntry[nameFS] = nil end
+                if entry.copies[nameFS] and entry.copies[nameFS]._shown ~= false then
+                    entry.copies[nameFS]._shown = false
+                    entry.copies[nameFS]:Hide()
+                end
             end
         end
     end
@@ -812,8 +937,33 @@ local function syncEntry(entry, forceLayout)
     end
     local extras = entry._extraRegions
     if extras then
+        local insideCache
+        if isPlate then
+            insideCache = entry._extraInside
+            if not insideCache then
+                insideCache = setmetatable({}, { __mode = "k" })
+                entry._extraInside = insideCache
+            end
+        end
         for i = 1, #extras do
-            mirrorOne(entry, frame, blizzPlateHeight, extras[i], false, now, checkLayout)
+            local r = extras[i]
+            local mirror = true
+            if isPlate then
+                local inside = insideCache[r]
+                if checkLayout or inside == nil then
+                    local ov = regionOverlapsBar(r, bar)
+                    if ov ~= nil then
+                        inside = ov
+                    else
+                        inside = not anchorOutsideBar(r, bar)
+                    end
+                    insideCache[r] = inside
+                end
+                mirror = inside == true
+            end
+            if mirror then
+                mirrorOne(entry, frame, blizzPlateHeight, r, false, now, checkLayout)
+            end
         end
     end
 
@@ -914,6 +1064,7 @@ function TO.Hold(healthBar, ownerKey, strata, level, plate)
     elseif plate and entry.plate ~= plate then
         entry.plate = plate
         entry._platyDisplay = nil
+        entry._isBlizzPlate = nil
         plateChanged = true
     end
 
