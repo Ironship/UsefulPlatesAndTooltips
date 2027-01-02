@@ -669,7 +669,8 @@ function UI.SplitPane(parent, previewWidth, opts)
   if opts.divider ~= false then
     local y = opts.dividerY or -34
     divider = area:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(unpack(UI.COLOR.divider))
+    local dc = UI.COLOR.divider
+    divider:SetColorTexture(dc[1], dc[2], dc[3], dc[4])
     divider:SetHeight(1)
     divider:SetPoint("TOPLEFT", 8, y)
     divider:SetPoint("TOPRIGHT", -8, y)
