@@ -204,16 +204,7 @@ local function isBlizzPlateBar(plate, bar)
     if type(uf) ~= "table" then return false end
     if safeField(uf, "healthBar") == bar or safeField(uf, "HealthBar") == bar then return true end
     local hc = safeField(uf, "HealthBarsContainer")
-    if type(hc) == "table" and (safeField(hc, "healthBar") == bar or safeField(hc, "HealthBar") == bar) then return true end
-    local cur = bar
-    for _ = 1, 8 do
-        if cur == uf then return true end
-        if isSecret(cur) or type(cur) ~= "table" or type(cur.GetParent) ~= "function" then break end
-        local okP, p = pcall(cur.GetParent, cur)
-        if not okP or isSecret(p) or type(p) ~= "table" or p == cur then break end
-        cur = p
-    end
-    return false
+    return type(hc) == "table" and (safeField(hc, "healthBar") == bar or safeField(hc, "HealthBar") == bar)
 end
 
 local function isBoundedFontString(theirs)
@@ -827,11 +818,13 @@ local function syncEntry(entry, forceLayout)
     local blizzPlateHeight = isBlizzPlate
 
     -- 1. Named Blizzard texts on the bar itself AND its container (Blizzard modern HealthBarsContainer).
-    for i = 1, #NAMED_KEYS do
-        local key = NAMED_KEYS[i]
-        mirrorOne(entry, frame, blizzPlateHeight, bar[key], false, now, checkLayout)
-    end
+    -- Third-party nameplates (Plater, ElvUI, HydraUI, ...) flow through step 3's overlap filter instead,
+    -- so a named FontString like Health.Text positioned outside the bar is never mirrored.
     if not isPlate or isBlizzPlate then
+        for i = 1, #NAMED_KEYS do
+            local key = NAMED_KEYS[i]
+            mirrorOne(entry, frame, blizzPlateHeight, bar[key], false, now, checkLayout)
+        end
         if checkLayout or entry._barParent == nil then
             if type(bar.GetParent) == "function" then
                 local okP, parent = pcall(bar.GetParent, bar)
